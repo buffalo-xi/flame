@@ -22,7 +22,7 @@ Sends one HTTP request, supporting JSON / form bodies and SSE streaming response
     "mode": {"type": "string", "description": "response mode"},
     "status": {"type": "number", "description": "HTTP status code"},
     "headers": {"type": "string", "description": "response headers"},
-    "sse_events": {"type": "array[string]", "description": "SSE event list"},
+    "sse_events": {"type": "array[object]", "description": "SSE event list"},
     "stream_finished": {"type": "boolean", "description": "whether streaming finished"}
   }
 }
@@ -47,7 +47,20 @@ Sends one HTTP request, supporting JSON / form bodies and SSE streaming response
 ## Output variables
 
 Fixed: `mode` / `status` / `headers` / `body` / `sse_events` / `stream_finished`.
-The `handler` runs once in complete mode, and in SSE mode once per event plus once at the end; it may only write custom variables.
+The `handler` runs once in complete mode, and in SSE mode once per event plus once at the end; it may only write **custom**
+variables — returning `status` / `body` / `headers` / `sse_events` is ignored (the node writes them), and a custom key must
+already be declared in `config.outputs` or the write fails with `output var <name> is not defined`.
+
+`sse_events` is an **array of objects**, not strings: `{id?, event?, data}` — `data` is always there, `id` / `event` only when
+the frame carried them. In SSE mode `body` stays an **empty string** (the payload was consumed as a stream): read
+`sse_events`, or concatenate the `data` fields in a handler if downstream wants one string.
+
+## A 4xx / 5xx fails the node
+
+`status`, `headers` and `body` are written **before** the failure is decided, so an `on_error` handler still sees what the
+server answered. The error code follows the status: `401` / `403` → `auth`, `404` → `not_found`, `408` / `504` → `timeout`,
+`5xx` → `connection`, any other `4xx` → `other`. When "404" is a normal answer rather than an error, catch it with
+`on_error.skip.codes: ["not_found"]` (or a handler that returns `skip`).
 
 ## Outgoing edges
 
@@ -72,7 +85,12 @@ installer has to fill them in again), and carrying them across tenants is a leak
 ## Common errors
 
 - `url is required` — `url` is missing (or renders empty).
-- Connection failure / timeout → `connection` / `timeout`; to handle them, list those two codes in `on_error.retry.codes`.
-- Downstream cannot get `body` in an SSE scenario — when streaming, the body is in `sse_events` and `body` may be empty.
+- `HTTP 404 Not Found: {...}` / `auth` / `other` — the server answered with an error status; the mapping is above, and the
+  message carries the first 200 characters of the body.
+- `connection` / `timeout` — a network failure, a name that does not resolve, or a timeout. A bad host is reported as
+  `host not found: <host>` within a few seconds (resolution and dial have their own limits, they do not wait for the node
+  timeout). To retry either one, list both codes in `on_error.retry.codes`.
+- Downstream cannot get `body` in an SSE scenario — when streaming, the payload is in `sse_events` and `body` is a fixed
+  empty string.
 
 Source: `service/flow/executors/http.go`

@@ -19,6 +19,19 @@ func TestEnsureFixedOutputsFillsHTTPVars(t *testing.T) {
 			t.Errorf("merged is missing the fixed variable %s", name)
 		}
 	}
+
+	// A fixed variable's type is the executor's: a node saved by an older panel declares sse_events as array[string] while
+	// the executor has always written objects, and the panel shows (and the author codes against) the declared type.
+	ev, _ := merged["sse_events"].(map[string]interface{})
+	if got := ev["type"]; got != "array[object]" {
+		t.Errorf("sse_events type = %v, want array[object]", got)
+	}
+	// Every other field belongs to the node.
+	declared := map[string]interface{}{"sse_events": map[string]interface{}{"type": "array[string]", "description": "keep me"}}
+	kept, _ := ensureFixedOutputs(declared, httpFixedOutputVars)["sse_events"].(map[string]interface{})
+	if got := kept["description"]; got != "keep me" {
+		t.Errorf("description = %v, want the node's own description kept", got)
+	}
 }
 
 // A script returning a fixed variable must be ignored: body means append, and stitching once more after the

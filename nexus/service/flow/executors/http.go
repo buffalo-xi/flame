@@ -5,10 +5,12 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"flame/nexus/service/flow/core"
 	"fmt"
 	"io"
 	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -23,7 +25,7 @@ var httpFixedOutputVars = map[string]string{
 	"status":          "number",
 	"headers":         "string",
 	"body":            "string",
-	"sse_events":      "array[string]",
+	"sse_events":      "array[object]",
 	"stream_finished": "boolean",
 }
 
@@ -99,7 +101,7 @@ func (e *HttpExecutor) Execute(node *flow.Node, ctx *flow.ExecContext, processID
 
 	resp, doErr := doHTTPRequest(httpCtx, req)
 	if doErr != nil {
-		return failf(nr, flow.ErrCodeConnection, doErr.Error())
+		return httpRequestError(nr, doErr, reqTimeout)
 	}
 	defer resp.Body.Close()
 
@@ -183,6 +185,13 @@ func (e *HttpExecutor) handleComplete(
 			nr.Finish(flow.StatusFailed, err.ErrCode, err.ErrMsg)
 			return err
 		}
+	}
+
+	// 3. A 4xx/5xx is a failure, decided after the handler ran: the fixed variables are already written, so an on_error
+	// handler still sees status / headers / body, and the handler can lift an error payload into custom variables. Before
+	// this every response was a success, and the only way to act on a 404 was to branch on status downstream.
+	if err := failOnStatus(nr, resp.StatusCode, bodyStr); err != nil {
+		return err
 	}
 
 	nr.Finish(flow.StatusSuccess, "", "")
@@ -305,6 +314,10 @@ func (e *HttpExecutor) handleSSEStream(
 
 	if err := nr.SetOutputVarWithFire("stream_finished", true); err != nil {
 		return failf(nr, flow.ErrCodeVar, fmt.Sprintf("failed to write stream_finished: %v", err))
+	}
+	// The stream was consumed before this point, so sse_events / stream_finished are already there for on_error.
+	if err := failOnStatus(nr, resp.StatusCode, ""); err != nil {
+		return err
 	}
 	nr.Finish(flow.StatusSuccess, "", "")
 	return nil
@@ -493,25 +506,80 @@ func parseKeyValuePairs(cfg map[string]interface{}, field string, tmplCtx map[st
 	return result
 }
 
+// httpTransport bounds the two phases that used to be limited only by the node deadline: name resolution and the dial.
+// A host that does not resolve therefore fails in a few seconds with a message naming it, instead of consuming the whole
+// node timeout and reporting a generic "connection" error that reads as "the network is slow".
+func httpTransport() *http.Transport {
+	base, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		base = &http.Transport{}
+	}
+	t := base.Clone()
+	dialer := &net.Dialer{
+		Timeout:   5 * time.Second,
+		KeepAlive: 30 * time.Second,
+		// One resolver connection per attempt, short: the system resolver's own retry sequence is what made a dead
+		// nameserver eat the entire node timeout.
+		Resolver: &net.Resolver{
+			PreferGo: true,
+			Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+				return (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, network, address)
+			},
+		},
+	}
+	t.DialContext = dialer.DialContext
+	return t
+}
+
+// httpClient is shared by every run: a client per request drops the connection pool, and a retried node resolves the host
+// again. The deadline stays with the request context (see Execute), not with the client.
+var httpClient = &http.Client{Transport: httpTransport()}
+
 // doHTTPRequest performs the HTTP request
 func doHTTPRequest(ctx context.Context, req *http.Request) (*http.Response, error) {
-	client := &http.Client{
-		Timeout: 0, // the timeout is controlled by the context
+	return httpClient.Do(req.WithContext(ctx))
+}
+
+// httpRequestError turns a transport failure into a node error whose code a retry rule can match.
+//
+// All three outcomes used to be "connection": a node-level timeout, a name that does not resolve, and a real network
+// failure. The timeout case is the one that matters for on_error - retry.codes: ["timeout"] could never match.
+func httpRequestError(nr *flow.NodeResult, err error, timeoutSeconds int) error {
+	// net/http wraps this in *url.Error, and errors.Is sees through the wrapper.
+	if errors.Is(err, context.DeadlineExceeded) {
+		if timeoutSeconds > 0 {
+			return failf(nr, flow.ErrCodeTimeout, fmt.Sprintf("request timed out after %ds", timeoutSeconds))
+		}
+		return failf(nr, flow.ErrCodeTimeout, "request timed out")
 	}
-	return client.Do(req.WithContext(ctx))
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		if dnsErr.IsTimeout {
+			return failf(nr, flow.ErrCodeTimeout, fmt.Sprintf("name resolution timed out for %s", dnsErr.Name))
+		}
+		return failf(nr, flow.ErrCodeConnection, fmt.Sprintf("host not found: %s", dnsErr.Name))
+	}
+	return failf(nr, flow.ErrCodeConnection, err.Error())
 }
 
 // determineResponseMode decides the response mode
 func determineResponseMode(httpCfg map[string]interface{}, resp *http.Response) (string, error) {
 	forced, _ := httpCfg["response_mode"].(string)
 
+	switch forced {
+	case "", "complete", "sse_stream":
+	default:
+		return "", fmt.Errorf("unsupported response_mode: %s (expected complete or sse_stream)", forced)
+	}
+
+	// An error response is read as a plain body even when SSE was forced: the payload is the server's explanation (almost
+	// always JSON), and parsing it as a stream would report "no SSE data frame" instead of the status that caused it.
+	if resp.StatusCode >= http.StatusBadRequest {
+		return "complete", nil
+	}
+
 	if forced != "" {
-		switch forced {
-		case "complete", "sse_stream":
-			return forced, nil
-		default:
-			return "", fmt.Errorf("unsupported response_mode: %s (expected complete or sse_stream)", forced)
-		}
+		return forced, nil
 	}
 
 	// Automatic detection: treat it as SSE only when the Content-Type is text/event-stream
@@ -554,6 +622,52 @@ func isTextContent(contentType string) bool {
 	default:
 		return false
 	}
+}
+
+// failOnStatus turns a 4xx/5xx response into a node failure carrying a code on_error can match.
+//
+// It runs after the body has been read and the fixed variables written, never before: the caller keeps the server's answer
+// (status, headers, body) and can act on it from on_error or its handler. Treating every status as a success left "branch
+// on status" as the only option and made on_error.retry.codes unable to see an HTTP failure at all.
+func failOnStatus(nr *flow.NodeResult, status int, body string) error {
+	if status < http.StatusBadRequest {
+		return nil
+	}
+	msg := fmt.Sprintf("HTTP %d %s", status, http.StatusText(status))
+	if excerpt := bodyExcerpt(body); excerpt != "" {
+		msg += ": " + excerpt
+	}
+	return failf(nr, statusErrorCode(status), msg)
+}
+
+// statusErrorCode maps a status onto the node's vocabulary. auth and not_found are the two with an unambiguous meaning
+// (and were already declared by Capabilities but never emitted); the rest collapse into categories on_error can still act
+// on rather than one opaque code.
+func statusErrorCode(status int) string {
+	switch {
+	case status == http.StatusUnauthorized || status == http.StatusForbidden:
+		return flow.ErrCodeAuth
+	case status == http.StatusNotFound:
+		return flow.ErrCodeNotFound
+	case status == http.StatusRequestTimeout || status == http.StatusGatewayTimeout:
+		return flow.ErrCodeTimeout
+	case status >= http.StatusInternalServerError:
+		return flow.ErrCodeConnection
+	default:
+		return flow.ErrCodeOther
+	}
+}
+
+// bodyExcerpt keeps an error message readable: the first 200 runes, newlines flattened.
+func bodyExcerpt(body string) string {
+	body = strings.TrimSpace(body)
+	if body == "" {
+		return ""
+	}
+	if runes := []rune(body); len(runes) > 200 {
+		body = string(runes[:200]) + "..."
+	}
+	return strings.ReplaceAll(body, "\n", " ")
 }
 
 // resolveTimeout resolves the request timeout; -1 when not enabled, leaving it to the run context.

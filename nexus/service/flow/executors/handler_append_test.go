@@ -90,7 +90,7 @@ func TestApplyHandlerAppend(t *testing.T) {
 	t.Run("an undeclared variable fails the write", func(t *testing.T) {
 		nr, _ := newAppendResult(t, map[string]any{"custom": map[string]any{"type": "string"}})
 		err := applyHandlerAppend(nr, map[string]any{"nope": "x"}, deny)
-		if err == nil || !strings.Contains(err.Error(), "output var nope not defined") {
+		if err == nil || !strings.Contains(err.Error(), "output var nope is not defined") {
 			t.Errorf("error = %v, want the undeclared-variable error", err)
 		}
 	})

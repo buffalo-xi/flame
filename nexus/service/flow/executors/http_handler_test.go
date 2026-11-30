@@ -229,9 +229,10 @@ func TestHTTPExecutorBinaryBodyIsBase64(t *testing.T) {
 	}
 }
 
-// An HTTP error status is data, not a node failure: the flow decides with `status` in a branch, and the node itself
-// succeeds.
-func TestHTTPExecutorNon2xxIsData(t *testing.T) {
+// An HTTP error status is a node failure with a code on_error can match - but the status and the error body are still
+// written, so a branch downstream (or an on_error handler) can read what the server said. Treating it as data meant the
+// only way to react to a 404 was a branch on `status`, with on_error unable to see it at all.
+func TestHTTPExecutorNon2xxIsAFailure(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 		_, _ = w.Write([]byte(`{"error":"boom"}`))
@@ -241,9 +242,16 @@ func TestHTTPExecutorNon2xxIsData(t *testing.T) {
 	node := newExecNode("2", "http", map[string]any{"http": map[string]any{"url": srv.URL}})
 	ctx := newExecContext()
 	nr := newExecResult(node, ctx)
-	if err := (&HttpExecutor{}).Execute(node, ctx, "1", nr); err != nil {
-		t.Fatalf("Execute = %v (code %q), want the status kept as data", err, nr.ErrCode)
+	if err := (&HttpExecutor{}).Execute(node, ctx, "1", nr); err == nil {
+		t.Fatalf("Execute = nil (code %q), want a failure for a 500", nr.ErrCode)
 	}
+	if nr.Status != flow.StatusFailed {
+		t.Errorf("status = %q, want failed", nr.Status)
+	}
+	if nr.ErrCode != flow.ErrCodeConnection {
+		t.Errorf("ErrCode = %q, want connection for a 5xx", nr.ErrCode)
+	}
+	// The data is still there: written before the failure, which is what makes an on_error handler useful.
 	if got := fmt.Sprint(nr.OutputVars["status"]); got != "500" {
 		t.Errorf("status = %v, want 500", nr.OutputVars["status"])
 	}

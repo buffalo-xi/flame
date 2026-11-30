@@ -544,7 +544,7 @@ func (nr *NodeResult) SetOutputVar(path string, value interface{}) error {
 	varName := strings.Split(path, ".")[0]
 	varName = strings.Split(varName, "[")[0]
 	if _, exists := nr.OutputVars[varName]; !exists {
-		return fmt.Errorf("output var %s not defined", varName)
+		return fmt.Errorf("output var %s is not defined (declare it under config.outputs first)", varName)
 	}
 	return SetVarByPath(nr.OutputVars, path, value)
 }
@@ -618,7 +618,7 @@ func (nr *NodeResult) AppendOutputVarWithFire(path string, chunk interface{}) er
 	varName = strings.Split(varName, "[")[0]
 	if _, exists := nr.OutputVars[varName]; !exists {
 		nr.mu.Unlock()
-		return fmt.Errorf("output var %s not defined", varName)
+		return fmt.Errorf("output var %s is not defined (declare it under config.outputs first)", varName)
 	}
 
 	// Read the current value.

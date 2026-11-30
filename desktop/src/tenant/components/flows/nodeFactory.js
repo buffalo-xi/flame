@@ -22,7 +22,7 @@ export const HTTP_OUTPUTS = {
   status: { type: 'number', get description() { return t('flow.nodeFactory.varStatus') } },
   headers: { type: 'string', get description() { return t('flow.nodeFactory.varHeaders') } },
   body: { type: 'string', get description() { return t('flow.nodeFactory.varBody') } },
-  sse_events: { type: 'array[string]', get description() { return t('flow.nodeFactory.varSseEvents') } },
+  sse_events: { type: 'array[object]', get description() { return t('flow.nodeFactory.varSseEvents') } },
   stream_finished: { type: 'boolean', get description() { return t('flow.nodeFactory.varStreamFinished') } }
 }
 

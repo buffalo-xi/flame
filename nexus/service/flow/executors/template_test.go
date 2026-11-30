@@ -193,16 +193,23 @@ func TestBuildScriptTemplateContext(t *testing.T) {
 }
 
 // Topping the declaration up is covered per executor (see TestEnsureFixedOutputsFillsHTTPVars); what this pins
-// is the merge rule: an existing declaration always wins, and the caller's map is never modified.
+// is the merge rule: the executor owns a fixed variable's type (an older panel can have saved a wrong one), every other
+// field of that declaration is the node's and is kept, and the caller's map is never modified.
 func TestEnsureFixedOutputsKeepsExistingDeclarations(t *testing.T) {
 	declared := map[string]any{
 		"custom": map[string]any{"type": "string", "description": "kept"},
-		"output": map[string]any{"type": "object"},
+		"output": map[string]any{"type": "object", "description": "kept too"},
 	}
 	merged := ensureFixedOutputs(declared, map[string]string{"output": "string", "extra": "number"})
 
-	if got, _ := merged["output"].(map[string]any)["type"]; got != "object" {
-		t.Errorf("output type = %v, want the existing declaration to win", got)
+	if got, _ := merged["output"].(map[string]any)["type"]; got != "string" {
+		t.Errorf("output type = %v, want the fixed type to win", got)
+	}
+	if got, _ := merged["output"].(map[string]any)["description"]; got != "kept too" {
+		t.Errorf("output description = %v, want the node's own fields kept", got)
+	}
+	if got, _ := declared["output"].(map[string]any)["type"]; got != "object" {
+		t.Errorf("the caller's declaration = %v, want it unchanged", got)
 	}
 	if got, _ := merged["custom"].(map[string]any)["description"]; got != "kept" {
 		t.Errorf("custom = %v, want the caller's declaration untouched", merged["custom"])

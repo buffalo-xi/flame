@@ -179,7 +179,7 @@ func TestAssignExecutorUndeclaredOutputFails(t *testing.T) {
 	if nr.ErrCode != flow.ErrCodeVar {
 		t.Errorf("ErrCode = %q, want var", nr.ErrCode)
 	}
-	if !strings.Contains(nr.ErrMsg, "output var b not defined") {
+	if !strings.Contains(nr.ErrMsg, "output var b is not defined") {
 		t.Errorf("ErrMsg = %q, want it to name the variable", nr.ErrMsg)
 	}
 }

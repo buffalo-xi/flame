@@ -353,7 +353,7 @@ create_flow(
          "mode": {"type": "string", "description": "response mode"},
          "status": {"type": "number", "description": "HTTP status code"},
          "headers": {"type": "string", "description": "response headers"},
-         "sse_events": {"type": "array[string]", "description": "SSE event list"},
+         "sse_events": {"type": "array[object]", "description": "SSE event list"},
          "stream_finished": {"type": "boolean", "description": "whether streaming finished"}
        }
      }},
