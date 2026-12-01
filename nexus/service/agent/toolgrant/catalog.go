@@ -42,6 +42,7 @@ const (
 	UnavailablePluginInactive = "plugin_inactive" // the platform did not disable it; the tenant has not enabled it
 	UnavailableConnection     = "connection"      // the MCP / RPC connection is not enabled
 	UnavailableEndpoint       = "endpoint"        // the local rpc endpoint is not exposed
+	UnavailableTenantPolicy   = "tenant_policy"   // the tenant switched this class of write tools off (shared/tenantpolicy)
 )
 
 // The **codes** for unavailable reasons (ToolInfo.UnavailableCode / GroupInfo.UnavailableCode).
@@ -61,6 +62,7 @@ const (
 	UnavailableCodeMcpConnection  = "mcp_conn_disabled"    // param: connection
 	UnavailableCodeRpcConnection  = "rpc_conn_disabled"    // param: connection
 	UnavailableCodeEndpoint       = "endpoint_not_exposed" // param: endpoint
+	UnavailableCodeTenantPolicy   = "tenant_policy_off"    // param: switch
 )
 
 // unavail is one "unavailable reason": a code plus params for frontend localisation, and a short reason for diagnostics.
@@ -111,6 +113,11 @@ type ToolInfo struct {
 	// but external tools (mcp / plugin) have no such fallback - a plugin tool must carry its schema,
 	// otherwise the model is declared an empty input.
 	Parameters map[string]any `json:"parameters,omitempty"`
+	// TenantPolicy is the tenant policy switch that governs this tool (keys in shared/tenantpolicy), empty = the
+	// tenant has no say over it. Filled for built-in tools by tools.TenantPolicyOf; mcp / rpc / custom tools are
+	// tenant-owned already, so no switch applies. Resolve reads it to report `policy_off`; the switch itself is
+	// enforced at the call site (see tools/tenantpolicy.go).
+	TenantPolicy string `json:"tenant_policy,omitempty"`
 }
 
 // GroupInfo is a referenceable group.
@@ -211,6 +218,10 @@ type Catalog struct {
 	// directory), draft mode uses the draft.
 	// The default (zero value) is draft - the admin grant panel must see "what is being edited".
 	mode tools.DefinitionMode
+	// tenantPolicy answers "does this tenant allow this class of write tools" (see shared/tenantpolicy.Lookup).
+	// nil = no gate, which is what a caller without a tenant row (unit tests, an unreadable policy) keeps - the
+	// availability mark is a display hint here; Resolve and the tools themselves do the actual gating.
+	tenantPolicy func(key string) bool
 }
 
 // policyMapFunc fetches every effective policy of one tenant at once (see shared/pluginpolicy.List).
@@ -258,6 +269,17 @@ func (c *Catalog) WithCapabilities(allowed map[string]bool) *Catalog {
 	return c
 }
 
+// WithTenantPolicy injects the tenant's policy switches (see shared/tenantpolicy.Lookup).
+//
+// It marks a built-in write tool the tenant switched off as unavailable, with a code the UI localises. Marking (rather than
+// hiding) is the same rule as capability / plugin: a tool that silently disappears from the grant panel reads as "it was
+// removed", and the operator then looks for it in the wrong place. The enforcement does not depend on this mark: Resolve
+// drops the tool and the tool itself refuses the write.
+func (c *Catalog) WithTenantPolicy(policy func(key string) bool) *Catalog {
+	c.tenantPolicy = policy
+	return c
+}
+
 // capabilityBlocked reports whether the platform blocked a capability (a nil view = nothing is blocked).
 func (c *Catalog) capabilityBlocked(key string) (bool, unavail) {
 	if c.caps == nil || key == "" || c.caps[key] {
@@ -294,25 +316,31 @@ func (c *Catalog) auth() *auth.AuthInfo { return &auth.AuthInfo{Schema: c.schema
 // BuiltinCategories is the set of built-in categories (the builtin:<category> groups).
 //
 // tools.CategorySuper is listed but **owns no tools**: it is the aggregated category from before the split, kept only as a
-// resolution entry for existing grant rows (builtin:super), expanding into the union of the five management groups (see
+// resolution entry for existing grant rows (builtin:super), expanding into the union of the six management groups (see
 // builtinByCategory).
 // It is not part of builtinGroupCategories, so the panel gains no extra card duplicating the four groups.
 func BuiltinCategories() map[string]bool {
 	return map[string]bool{
-		tools.CategoryFile:       true,
-		tools.CategoryExec:       true,
-		tools.CategoryShell:      true,
-		tools.CategoryScript:     true,
-		tools.CategoryBrowser:    true,
-		tools.CategoryAgent:      true,
-		tools.CategorySkill:      true,
-		tools.CategorySkillOwn:   true,
-		tools.CategoryAgentAdmin: true,
-		tools.CategorySkillAdmin: true,
-		tools.CategoryToolGrant:  true,
-		tools.CategoryCustomTool: true,
-		tools.CategoryFlowAdmin:  true,
-		tools.CategorySuper:      true,
+		tools.CategoryFile:              true,
+		tools.CategoryExec:              true,
+		tools.CategoryShell:             true,
+		tools.CategoryScript:            true,
+		tools.CategoryBrowser:           true,
+		tools.CategoryAgent:             true,
+		tools.CategorySkill:             true,
+		tools.CategorySkillOwn:          true,
+		tools.CategoryAgentAdmin:        true,
+		tools.CategoryAgentEndpoint:     true,
+		tools.CategoryAgentVersion:      true,
+		tools.CategorySkillVersion:      true,
+		tools.CategorySkillAdmin:        true,
+		tools.CategoryToolGrant:         true,
+		tools.CategoryCustomTool:        true,
+		tools.CategoryCustomToolVersion: true,
+		tools.CategoryFlowAdmin:         true,
+		tools.CategoryFlowEndpoint:      true,
+		tools.CategoryFlowVersion:       true,
+		tools.CategorySuper:             true,
 	}
 }
 
@@ -341,6 +369,7 @@ func BuiltinTools() []ToolInfo {
 			Source:         source,
 			SupervisorOnly: tools.IsSupervisorOnlyCategory(category),
 			Parameters:     m.Parameters,
+			TenantPolicy:   tools.TenantPolicyOf(m.Name),
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Ref < out[j].Ref })
@@ -365,6 +394,14 @@ func (c *Catalog) builtinTools() []ToolInfo {
 		}
 		if blocked, why := c.capabilityBlocked(tools.CapabilityOf(builtinCategory(t))); blocked {
 			t.markUnavailable(UnavailableCapability, why)
+		} else if t.TenantPolicy != "" && c.tenantPolicy != nil && !c.tenantPolicy(t.TenantPolicy) {
+			// The tenant switched this class off. A missing platform capability wins over this one: fixing the platform
+			// gate is a precondition, and swapping the reason would send the operator to the wrong page.
+			t.markUnavailable(UnavailableTenantPolicy, unavail{
+				code:   UnavailableCodeTenantPolicy,
+				params: map[string]string{"switch": t.TenantPolicy},
+				reason: "the tenant has turned this class of write off: only a person can turn it back on in Settings → agent permissions",
+			})
 		}
 		out = append(out, t)
 	}
@@ -376,9 +413,39 @@ func builtinCategory(t ToolInfo) string {
 	return strings.TrimPrefix(t.Source, ScopeBuiltin+":")
 }
 
+// blockedMembers returns the first unavailable member and whether every member is unavailable (an empty list is not
+// "all blocked": a group with no tools is a different problem, reported by the caller's own length check).
+func blockedMembers(items []ToolInfo) (ToolInfo, bool) {
+	if len(items) == 0 {
+		return ToolInfo{}, false
+	}
+	for _, it := range items {
+		if it.Available {
+			return ToolInfo{}, false
+		}
+	}
+	return items[0], true
+}
+
+// liftBlockedMembers copies an all-blocked conclusion from the leaves onto the card.
+//
+// Without it the panel offers a card whose every member is unusable (typically: the tenant switched the class off), the
+// operator grants it, and nothing binds - the "granted but missing" shape. Only when *every* member is blocked: a card
+// that still contains a usable tool (a version card keeps its list_*_versions) stays grantable, and the frontend marks the
+// dead members individually.
+func (g *GroupInfo) liftBlockedMembers(items []ToolInfo) {
+	first, all := blockedMembers(items)
+	if !all {
+		return
+	}
+	g.markUnavailable(first.UnavailableKind, unavail{
+		code: first.UnavailableCode, params: first.UnavailableParams, reason: first.UnavailableReason,
+	})
+}
+
 // builtinByCategory is the tools of one built-in category (view-filtered).
 //
-// builtin:super is special-cased as "the union of the five management groups": it is the aggregated category from before the split
+// builtin:super is special-cased as "the union of the management groups": it is the aggregated category from before the split
 // and no tool belongs to it now, but existing grant rows may still say builtin:super - without the expansion those agents would
 // silently lose every management capability.
 // This is transitional code; remove it together with tools.CategorySuper once existing data is clean.
@@ -976,12 +1043,14 @@ func (c *Catalog) AllTools() (map[string]ToolInfo, error) {
 // skipped as empty anyway. When that category gains tools, the test above fails first and reminds you to add it.
 //
 // CategorySuper is not listed either: it owns no tools and is only the compatibility expansion entry for builtin:super (see
-// builtinByCategory). Listing it would add a card duplicating the five management groups.
+// builtinByCategory). Listing it would add a card duplicating the six management groups.
 var builtinGroupCategories = []string{
 	tools.CategoryFile, tools.CategoryExec, tools.CategoryShell, tools.CategoryBrowser,
 	tools.CategoryAgent, tools.CategorySkill, tools.CategorySkillOwn,
-	tools.CategoryAgentAdmin, tools.CategorySkillAdmin, tools.CategoryToolGrant, tools.CategoryCustomTool,
-	tools.CategoryFlowAdmin,
+	tools.CategoryAgentAdmin, tools.CategoryAgentEndpoint, tools.CategoryAgentVersion,
+	tools.CategorySkillVersion, tools.CategorySkillAdmin,
+	tools.CategoryToolGrant, tools.CategoryCustomTool, tools.CategoryCustomToolVersion,
+	tools.CategoryFlowAdmin, tools.CategoryFlowEndpoint, tools.CategoryFlowVersion,
 }
 
 // Groups is the referenceable group catalog (built-in categories / connections / local endpoints / presets / custom groups).
@@ -1006,6 +1075,8 @@ func (c *Catalog) Groups() ([]GroupInfo, error) {
 		}
 		if blocked, why := c.capabilityBlocked(tools.CapabilityOf(category)); blocked {
 			g.markUnavailable(UnavailableCapability, why)
+		} else {
+			g.liftBlockedMembers(items)
 		}
 		out = append(out, g)
 	}
@@ -1019,10 +1090,13 @@ func (c *Catalog) Groups() ([]GroupInfo, error) {
 		if len(items) == 0 {
 			continue
 		}
-		out = append(out, GroupInfo{
+		pgv := GroupInfo{
 			Ref: ScopePreset + ":" + pg.Name, Name: pg.Label, Kind: ScopePreset,
 			Description: pg.Description, Available: true, Items: items,
-		})
+		}
+		// Same lift as the built-in cards: a preset whose members are all blocked must not look grantable.
+		pgv.liftBlockedMembers(items)
+		out = append(out, pgv)
 	}
 
 	// Disk plugins: same-kind tools merge into one "category card", and the container itself is not grantable (Synthetic).
@@ -1184,16 +1258,28 @@ func builtinCategoryLabel(category string) string {
 		return "Private skills: create / modify / delete **your own** skills (this writes your own capability surface and is not granted by default)"
 	case tools.CategoryAgentAdmin:
 		return "Agent administration (super agent only): create / modify / delete agents and bind skills to them"
+	case tools.CategoryAgentEndpoint:
+		return "Agent endpoints (super agent only): add / delete an agent's mcp / rpc slots and expose / retract them - exposing opens a door to callers outside the tenant, so it is a separate switch from authoring"
+	case tools.CategoryAgentVersion:
+		return "Agent versions (super agent only): list / read / release / roll back / take offline / apply / delete an agent's released versions (reading one version never touches the draft; a release freezes AGENT.md and the private skills)"
+	case tools.CategorySkillVersion:
+		return "Skill versions (super agent only): list / read / release / roll back / take offline / apply / delete the released versions of a tenant-level skill (reading one version never touches the draft; a private skill is frozen with its owning agent)"
 	case tools.CategorySkillAdmin:
 		return "Skill administration (super agent only): create / modify / delete **shared (tenant-level)** skills, and create / modify / delete **private** skills for other agents"
 	case tools.CategoryToolGrant:
 		return "Grant administration (super agent only): grant / revoke an agent's tools and the call relationships between agents"
 	case tools.CategoryCustomTool:
 		return "Custom tool administration (super agent only): create / modify / delete / list this tenant's custom tools"
+	case tools.CategoryCustomToolVersion:
+		return "Custom tool versions (super agent only): list / read / release / roll back / take offline / apply / delete the released versions of a custom tool (reading one version never touches the draft; a release freezes the scripts and TOOL.json, never the runtime configs)"
 	case tools.CategoryFlowAdmin:
-		return "Flow administration (super agent only): create / list / read / delete / test-run flows, inspect run records, and expose a flow as an mcp / rpc endpoint"
+		return "Flow administration (super agent only): create / list / read / validate / delete / test-run flows, inspect run records, declare flow and global variables. Authoring alone exposes nothing - see flow-endpoint"
+	case tools.CategoryFlowEndpoint:
+		return "Flow endpoints (super agent only): add / delete a workflow's mcp slot and expose / retract its mcp / rpc endpoints - exposing needs a released version and opens a door to callers outside the tenant"
+	case tools.CategoryFlowVersion:
+		return "Flow versions (super agent only): list / read / release / roll back / take offline / apply / delete the released versions of a workflow (reading one version never touches the draft; a release also decides sub-flow draft following)"
 	case tools.CategorySuper:
-		return "Super agent only (transitional aggregate group, equivalent to the union of the five management groups)"
+		return "Super agent only (transitional aggregate group, equivalent to the union of the management groups)"
 	default:
 		return "Uncategorised built-in tools"
 	}

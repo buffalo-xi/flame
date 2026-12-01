@@ -67,7 +67,7 @@ import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
-import { getToken } from '../../../utils/auth.js'
+import { api } from '../../../config/api.js'
 
 /**
  * 入站鉴权配置（MCP / RPC 各一张表，按 auth_type 分行）。
@@ -96,12 +96,7 @@ const config = ref({ auth_type: 'apikey', is_active: false, auth_config: {} })
 const loadConfig = async () => {
   loading.value = true
   try {
-    const token = getToken()
-    const response = await fetch(props.api.get(authType.value), {
-      headers: { Authorization: `Bearer ${token}` }
-    })
-    if (!response.ok) throw new Error(t('settings.inboundAuth.loadFailedShort'))
-    const data = await response.json()
+    const data = await api.request(props.api.get(authType.value))
     const cfg = data?.data || {}
     config.value = {
       auth_type: cfg.auth_type || authType.value,
@@ -137,13 +132,10 @@ const onRefresh = async () => {
 const onActiveChange = async (val) => {
   if (authType.value !== 'apikey') return
   try {
-    const token = getToken()
-    const resp = await fetch(props.api.update, {
+    await api.request(props.api.update, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ auth_type: 'apikey', is_active: val, auth_config: {} })
+      body: { auth_type: 'apikey', is_active: val, auth_config: {} }
     })
-    if (!resp.ok) throw new Error(t('settings.inboundAuth.updateFailed'))
     ElMessage.success({
       message: val ? t('settings.inboundAuth.enabled') : t('settings.inboundAuth.disabled'),
       offset: 20
@@ -161,19 +153,13 @@ const onActiveChange = async (val) => {
 const saveConfig = async () => {
   saving.value = true
   try {
-    const token = getToken()
     const payload = {
       auth_type: authType.value,
       is_active: config.value.is_active,
       // apikey：auth_config 固定为空对象（密钥与用户绑定在 svc_auth_bindings 管理）
       auth_config: authType.value === 'apikey' ? {} : config.value.auth_config
     }
-    const response = await fetch(props.api.update, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify(payload)
-    })
-    if (!response.ok) throw new Error(t('settings.inboundAuth.saveFailedShort'))
+    await api.request(props.api.update, { method: 'PUT', body: payload })
     ElMessage.success({ message: t('settings.inboundAuth.saved'), offset: 20 })
     await loadConfig()
     emit('refresh-count')

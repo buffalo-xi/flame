@@ -98,6 +98,14 @@ func BuildRunRecord(ec *flow.ExecContext, flowErr error) *models.FlowRunRecord {
 
 	runType := runTypeOf(ec)
 
+	// A production call executes the released version, so the record can name it. A debug / preview run works on the
+	// draft: the instance still carries the online version number, so recording it would claim the run executed
+	// something it never touched.
+	flowVersion := 0
+	if runType == "call" && ec.Flow.Instance != nil {
+		flowVersion = ec.Flow.Instance.CurrentVersion
+	}
+
 	all := ec.ExecutedProcessMap.GetAll()
 
 	// node_count is deduplicated by processID + nodeID (retries merge; loop/branch/concurrent branches
@@ -186,6 +194,7 @@ func BuildRunRecord(ec *flow.ExecContext, flowErr error) *models.FlowRunRecord {
 		UserID:               ec.UserID,
 		Status:               status,
 		RunType:              runType,
+		FlowVersion:          flowVersion,
 		Result:               ec.GetResult(),
 		ErrMsg:               errMsg,
 		NodeCount:            nodeCount,

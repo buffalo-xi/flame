@@ -22,7 +22,7 @@
     "statusDirty": "Current version v{v}: the draft has unreleased changes, live is still v{v}",
     "statusClean": "Current version v{v}: matches the draft",
     "loadFailed": "Failed to load version history",
-    "releasePrompt": "What changed in this release? (optional)",
+    "releasePrompt": "Releasing switches production to this version immediately: live calls run it right away. What changed? (optional)",
     "releaseTitle": "Release version",
     "release": "Release",
     "releasePlaceholder": "e.g. fix the skill description",
@@ -39,6 +39,7 @@
     "applyFailed": "Load failed",
     "applied": "Loaded v{v} into the draft",
     "deleteConfirm": "The history record of v{v} will be deleted permanently. The live version and the draft are unaffected.",
+    "lastOne": "The only version cannot be deleted: the history would be left empty. Delete the entity itself to clear the whole history",
     "deleteTitle": "Delete version",
     "confirmDelete": "Delete",
     "deleteFailed": "Delete failed",
@@ -47,6 +48,14 @@
     "unreleaseTitle": "Unrelease v{v}",
     "unreleaseConfirm": "Unrelease v{v}? Official calls (MCP / RPC / endpoint / agent / other workflows) will immediately report \"no released version\"; version history, the draft, the endpoints and permissions stay as they are, and you can release again later.\n\nThis is the prerequisite for deleting the entity: a delete must not double as a service stop.",
     "unreleaseFailed": "Unrelease failed",
-    "unreleased": "Unreleased v{v}; nothing runs online any more"
+    "unreleased": "Unreleased v{v}; nothing runs online any more",
+    "view": "View",
+    "viewTitle": "v{v} · read-only preview",
+    "viewIntro": "This is what the version froze at release, read-only: the draft, the live version and this history record stay as they are.",
+    "viewEmpty": "This directory is empty",
+    "viewPickFile": "Pick a file on the left to read it",
+    "viewReadonly": "Read-only",
+    "viewLoadFailed": "Failed to list this version's files",
+    "viewFileFailed": "Failed to read the file"
   }
 }

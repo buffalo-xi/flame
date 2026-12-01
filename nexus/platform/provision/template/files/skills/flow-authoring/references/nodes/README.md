@@ -45,8 +45,8 @@ context.
 | Key | Who reads it | Meaning |
 |---|---|---|
 | `inputs` | everyone except `process` / `function` / `call` / `memory` / control signals | variable declarations `{type, source_type, source_key, source_ref}`; use `{{ .input.<name> }}` in templates. A `source_type: node` row's `source_key` must be an output the source node really declares (its own `outputs` plus the fixed ones its type writes, for `call` the target function's `outputs`) — the diagram check reports `source_key` otherwise, because the value would be empty with no error at run time. **The excluded types have no reader for the key at all**: `create_flow` / `create_node` / `update_node` delete a stray `config.inputs` there and return a warning, and `validate_flow` reports `ignored_inputs` on a diagram that already carries one |
-| `outputs` | everyone except `branch` / control signals / `result` / `progress` | output variable declarations `{type, description?, binding?}`; downstream `source_key` may only use names declared here |
-| `locals` | `code` / `loop` / `llm` / `process` / `function` | node-local variables |
+| `outputs` | everyone except `branch` / control signals / `result` / `progress` | output variable declarations `{type, description?, binding?}`; downstream `source_key` may only use names declared here. `type` seeds the zero value and documents the shape — the runtime neither validates nor converts a returned value (`assign` is the node that converts) |
+| `locals` | `loop` / `process` / `function` | container-local variables: children write them through `targets` and the container's condition / body reads them back (both the writer and the reader sit inside that body; a reference from outside reports `local_scope`). A name must not appear in both `outputs` and `locals` (`duplicate_var`): a read resolves outputs first while a write lands in the local, so the written value is never read. **A leaf node keeps none** - `create_flow` / `create_node` / `update_node` delete a stray block and return a warning, and `validate_flow` reports `ignored_locals` |
 | `targets` | `code` (return-value dispatch), `assign`; any node inside a container | writable target declarations: ancestor container outputs/locals (`source_type: node`, `source_ref: <container id>`) or flow variables (`source_type: flow`); `env`/`argument`/`builtin` are read-only |
 | `on_error` | all execution nodes | retry / skip / fallback script by error code, see `../on-error.md`. **The action must be within that node's declared capabilities** (`post` for `http` / `llm` / `code` / `mcp` / `rpc` / `call` / `process` / `loop`, `intent` supports `retry` only, `process`/`loop` support `skip`/`handler`/`post` only, `branch`/`assign`/`raise` support none), out-of-declaration config is dropped with a warning |
 | `parallel` | `process` / `loop` (the host) | concurrency scope settings `{max_concurrency, join, timeout}`; the members are direct children carrying `data.concurrent: true` on the body's entry chain, and the body's end joins them — see `nodes/process.md` |
@@ -59,8 +59,9 @@ a script — and **the return form depends on the language**: `return` in lua an
 object of declared variable names for `code` and handlers, a boolean for `branch` / `loop` conditions, a string for
 `result` / `progress` and binding transforms.
 
-Full table, examples and the two silent failures (`print` is not a return; `__return__` inside a function needs
-`global`): [`../script-languages.md`](../script-languages.md).
+Full table, examples and the three silent failures (`print` is not a return; returning nothing succeeds with every
+declared output at its zero value; `__return__` inside a function needs `global`):
+[`../script-languages.md`](../script-languages.md).
 
 A branch / loop **condition** is the one script the static check also reads as text, because a broken one fails the node on
 its first evaluation instead of just misbehaving: no return token at all is `condition_no_return` (an error in lua — a bare
@@ -86,8 +87,10 @@ treat every returned warning as a TODO rather than as advice.
 reports missing entries, cross-container edges, dangling `source_ref` / `call.target`, branch children with no
 routing edge (an error: the child can never run, and the run fails with a `config` error the moment its condition matches), an
 **input row the runner cannot resolve** (`input_source`: no `source_type`, an unknown `source_type`, no `source_key`, a builtin
-that does not exist, a `node` row without `source_ref` — `GetVariables` fails the whole block, so the step never runs and the
-node reports the failure on its first line rather than with a nil), `loop each` sources that `inputs` does not declare,
+that does not exist, a `node` row without `source_ref`, an `env` row naming a variable `flows.env_vars` does not declare
+(declare it with `update_flow_env_vars`, or in the canvas Variables panel) — the
+first ones make `GetVariables` fail the whole block, so the step never runs and the node reports the failure on its first line
+rather than with a nil; the env one fails the run with `config`, past `on_error`), `loop each` sources that `inputs` does not declare,
 unreachable nodes, an `on_error` block the node cannot honour (an action it does not declare is dropped at run time; a code it
 can never produce never matches), and — for a saved flow — the **entry-argument declaration against what the diagram reads**
 (`argument_undeclared`: a node reads an argument the declaration does not have; `argument_optional`: it is declared but not in

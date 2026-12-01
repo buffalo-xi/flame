@@ -62,18 +62,30 @@ func (f *fakeEndpointsAdmin) Delete(_ context.Context, _, target, protocol strin
 	return nil
 }
 
-// The eight tools must land in the two supervisor-only categories; a new tool in a plain category would show up in the
+// withEndpointSwitches stubs both endpoint switches for one test: the real check reads platform.tenant_settings, and an
+// unstubbed seam answers false (fail closed), so every test that reaches a write has to say which policy it runs under.
+func withEndpointSwitches(t *testing.T, write, expose bool) {
+	t.Helper()
+	prevWrite, prevExpose := writeEndpointsAllowed, exposeEndpointsAllowed
+	writeEndpointsAllowed = func(string) bool { return write }
+	exposeEndpointsAllowed = func(string) bool { return expose }
+	t.Cleanup(func() { writeEndpointsAllowed, exposeEndpointsAllowed = prevWrite, prevExpose })
+}
+
+// The ten tools must land in the two supervisor-only categories; a new tool in a plain category would show up in the
 // grant catalog of ordinary agents.
 func TestEndpointToolsAreSupervisorOnly(t *testing.T) {
 	want := map[string]string{
-		"create_agent_endpoint": CategoryAgentAdmin,
-		"delete_agent_endpoint": CategoryAgentAdmin,
-		"expose_agent_endpoint": CategoryAgentAdmin,
-		"retract_agent_endpoint": CategoryAgentAdmin,
-		"create_flow_endpoint":  CategoryFlowAdmin,
-		"delete_flow_endpoint":  CategoryFlowAdmin,
-		"expose_flow_endpoint":  CategoryFlowAdmin,
-		"retract_flow_endpoint": CategoryFlowAdmin,
+		"list_agent_endpoints":   CategoryAgentEndpoint,
+		"create_agent_endpoint":  CategoryAgentEndpoint,
+		"delete_agent_endpoint":  CategoryAgentEndpoint,
+		"expose_agent_endpoint":  CategoryAgentEndpoint,
+		"retract_agent_endpoint": CategoryAgentEndpoint,
+		"list_flow_endpoints":    CategoryFlowEndpoint,
+		"create_flow_endpoint":   CategoryFlowEndpoint,
+		"delete_flow_endpoint":   CategoryFlowEndpoint,
+		"expose_flow_endpoint":   CategoryFlowEndpoint,
+		"retract_flow_endpoint":  CategoryFlowEndpoint,
 	}
 	for name, category := range want {
 		tool, ok := Get(name)
@@ -89,8 +101,53 @@ func TestEndpointToolsAreSupervisorOnly(t *testing.T) {
 	}
 }
 
+// The read path must not depend on a switch: with both endpoint switches off, asking "is it exposed?" still has to work -
+// otherwise the only way to read the state would be a write, and with the switches off there would be no way at all.
+func TestListEndpointToolsNeedNoSwitch(t *testing.T) {
+	withEndpointSwitches(t, false, false)
+	f := &fakeEndpointsAdmin{list: []EndpointState{
+		{TargetType: "agent", Target: "poet", Protocol: "mcp", Exposed: true},
+		{TargetType: "agent", Target: "poet", Protocol: "rpc", Exposed: false},
+	}}
+
+	got, err := (&listAgentEndpointsTool{}).Execute(context.Background(), &Context{EndpointAdmin: f}, map[string]any{"name": "poet"})
+	if err != nil {
+		t.Fatalf("list_agent_endpoints = %v, want nil (reading has no tenant switch)", err)
+	}
+	m := got.(map[string]any)
+	if m["count"] != 2 {
+		t.Errorf("count = %v, want 2", m["count"])
+	}
+	if exposed, _ := m["exposed"].([]string); strings.Join(exposed, ",") != "mcp" {
+		t.Errorf("exposed = %v, want [mcp] (with the switch off rpc must not be reported as reachable)", m["exposed"])
+	}
+
+	// flow goes through the same helper; a name is still required.
+	if _, err := (&listFlowEndpointsTool{}).Execute(context.Background(),
+		&Context{EndpointAdmin: f}, map[string]any{"name": "weekly-report"}); err != nil {
+		t.Fatalf("list_flow_endpoints = %v, want nil", err)
+	}
+	if _, err := (&listAgentEndpointsTool{}).Execute(context.Background(),
+		&Context{EndpointAdmin: f}, map[string]any{}); err == nil {
+		t.Error("a missing name must be a tool error, not an empty success")
+	}
+}
+
+// An unknown target keeps the "check the name first" next step, and a context without the manager does not panic.
+func TestListEndpointToolsErrorPaths(t *testing.T) {
+	f := &fakeEndpointsAdmin{listErr: ErrTargetNotFound}
+	_, err := (&listAgentEndpointsTool{}).Execute(context.Background(), &Context{EndpointAdmin: f}, map[string]any{"name": "nope"})
+	if err == nil || !strings.Contains(err.Error(), "list_agents") {
+		t.Errorf("err = %v, want the ErrTargetNotFound next step naming list_agents", err)
+	}
+	if _, err := (&listAgentEndpointsTool{}).Execute(context.Background(), &Context{}, map[string]any{"name": "poet"}); err == nil {
+		t.Error("a context without EndpointAdmin must report it, not panic")
+	}
+}
+
 // protocol=rpc on a flow is a managed slot: the tool reports "nothing created" instead of writing.
 func TestCreateFlowEndpointRPCIsManaged(t *testing.T) {
+	withEndpointSwitches(t, true, true)
 	f := &fakeEndpointsAdmin{}
 	got, err := (&createFlowEndpointTool{}).Execute(context.Background(), &Context{EndpointAdmin: f}, map[string]any{
 		"name":     "weekly-report",
@@ -113,6 +170,7 @@ func TestCreateFlowEndpointRPCIsManaged(t *testing.T) {
 
 // An existing slot is reported, not re-created: the model then goes straight to expose / retract.
 func TestCreateAgentEndpointReportsExisting(t *testing.T) {
+	withEndpointSwitches(t, true, true)
 	f := &fakeEndpointsAdmin{list: []EndpointState{{TargetType: "agent", Target: "writer", Protocol: "mcp", Exposed: true}}}
 	got, err := (&createAgentEndpointTool{}).Execute(context.Background(), &Context{EndpointAdmin: f}, map[string]any{
 		"name":     "writer",
@@ -132,6 +190,7 @@ func TestCreateAgentEndpointReportsExisting(t *testing.T) {
 
 // Deleting an exposed endpoint has to name the next step instead of leaking a storage error.
 func TestDeleteAgentEndpointExposedAsksForRetract(t *testing.T) {
+	withEndpointSwitches(t, true, true)
 	f := &fakeEndpointsAdmin{deleteErr: fmt.Errorf("%w: the endpoint is still exposed", ErrEndpointExposed)}
 	_, err := (&deleteAgentEndpointTool{}).Execute(context.Background(), &Context{EndpointAdmin: f}, map[string]any{
 		"name":     "writer",
@@ -147,6 +206,7 @@ func TestDeleteAgentEndpointExposedAsksForRetract(t *testing.T) {
 
 // The flow RPC slot is refused before reaching storage, with the reason spelled out.
 func TestDeleteFlowEndpointRPCIsRefused(t *testing.T) {
+	withEndpointSwitches(t, true, true)
 	f := &fakeEndpointsAdmin{}
 	_, err := (&deleteFlowEndpointTool{}).Execute(context.Background(), &Context{EndpointAdmin: f}, map[string]any{
 		"name":     "weekly-report",
@@ -165,6 +225,7 @@ func TestDeleteFlowEndpointRPCIsRefused(t *testing.T) {
 
 // Protocols are lowercased and de-duplicated before they reach the manager; expose always names at least one.
 func TestExposeAgentEndpointNormalizesProtocols(t *testing.T) {
+	withEndpointSwitches(t, true, true)
 	f := &fakeEndpointsAdmin{}
 	_, err := (&exposeAgentEndpointTool{}).Execute(context.Background(), &Context{EndpointAdmin: f}, map[string]any{
 		"name":      "writer",
@@ -183,6 +244,7 @@ func TestExposeAgentEndpointNormalizesProtocols(t *testing.T) {
 
 // Retract without protocols means "all of them": the manager receives an empty list, not a single guess.
 func TestRetractFlowEndpointWithoutProtocolsMeansAll(t *testing.T) {
+	withEndpointSwitches(t, true, true)
 	f := &fakeEndpointsAdmin{list: []EndpointState{{Protocol: "mcp", Target: "weekly-report"}, {Protocol: "rpc", Target: "weekly-report"}}}
 	_, err := (&retractFlowEndpointTool{}).Execute(context.Background(), &Context{EndpointAdmin: f}, map[string]any{
 		"name": "weekly-report",
@@ -200,6 +262,7 @@ func TestRetractFlowEndpointWithoutProtocolsMeansAll(t *testing.T) {
 
 // A protocol outside mcp / rpc is refused at the tool layer, before any storage call.
 func TestEndpointToolsRejectUnknownProtocol(t *testing.T) {
+	withEndpointSwitches(t, true, true)
 	f := &fakeEndpointsAdmin{}
 	_, err := (&createAgentEndpointTool{}).Execute(context.Background(), &Context{EndpointAdmin: f}, map[string]any{
 		"name":     "writer",
@@ -215,6 +278,7 @@ func TestEndpointToolsRejectUnknownProtocol(t *testing.T) {
 
 // A missing target and a never-released flow both have to be actionable, not raw.
 func TestEndpointErrorsCarryNextStep(t *testing.T) {
+	withEndpointSwitches(t, true, true)
 	cases := []struct {
 		err  error
 		want string
@@ -239,6 +303,7 @@ func TestEndpointErrorsCarryNextStep(t *testing.T) {
 
 // A context without the manager must say so rather than panic.
 func TestEndpointToolsWithoutManager(t *testing.T) {
+	withEndpointSwitches(t, true, true)
 	_, err := (&exposeFlowEndpointTool{}).Execute(context.Background(), &Context{}, map[string]any{
 		"name":      "weekly-report",
 		"protocols": []any{"mcp"},
@@ -251,6 +316,7 @@ func TestEndpointToolsWithoutManager(t *testing.T) {
 // Creating with exposed=true before any release must still leave the slot behind: only the switch needs a version, and
 // failing outright forces a second create later - the caller has no way back to this point.
 func TestCreateAgentEndpointDefersExposureWithoutRelease(t *testing.T) {
+	withEndpointSwitches(t, true, true)
 	f := &fakeEndpointsAdmin{exposedErr: fmt.Errorf("%w: no released version", ErrEndpointNotReleased)}
 	out, err := (&createAgentEndpointTool{}).Execute(context.Background(), &Context{EndpointAdmin: f}, map[string]any{
 		"name":     "writer",
@@ -273,5 +339,58 @@ func TestCreateAgentEndpointDefersExposureWithoutRelease(t *testing.T) {
 	}
 	if f.createdExposed {
 		t.Error("the retry must create the slot unexposed")
+	}
+}
+
+// The write switch is the only thing between the model and a new slot: off must refuse before storage.
+func TestEndpointWriteRefusedWhenSwitchOff(t *testing.T) {
+	withEndpointSwitches(t, false, true)
+	f := &fakeEndpointsAdmin{}
+	if _, err := (&createAgentEndpointTool{}).Execute(context.Background(), &Context{Schema: "t0", EndpointAdmin: f}, map[string]any{
+		"name": "writer", "protocol": "mcp",
+	}); err == nil {
+		t.Fatal("creating an endpoint must be refused while agents_write_endpoints is off")
+	}
+	if _, err := (&deleteAgentEndpointTool{}).Execute(context.Background(), &Context{Schema: "t0", EndpointAdmin: f}, map[string]any{
+		"name": "writer", "protocol": "mcp",
+	}); err == nil {
+		t.Fatal("deleting an endpoint must be refused while agents_write_endpoints is off")
+	}
+	if f.createdProtocol != "" || f.deletedProtocol != "" {
+		t.Errorf("storage must not be touched, created=%q deleted=%q", f.createdProtocol, f.deletedProtocol)
+	}
+	if _, err := (&exposeAgentEndpointTool{}).Execute(context.Background(), &Context{Schema: "t0", EndpointAdmin: f}, map[string]any{
+		"name": "writer", "protocols": []any{"mcp"},
+	}); err != nil {
+		t.Fatalf("the exposure switch is separate and must stay usable: %v", err)
+	}
+}
+
+// Expose and retract sit on one switch; the slot itself can still be created, just unexposed.
+func TestExposeRefusedWhenSwitchOff(t *testing.T) {
+	withEndpointSwitches(t, true, false)
+	f := &fakeEndpointsAdmin{}
+	if _, err := (&exposeFlowEndpointTool{}).Execute(context.Background(), &Context{Schema: "t0", EndpointAdmin: f}, map[string]any{
+		"name": "weekly-report", "protocols": []any{"mcp"},
+	}); err == nil {
+		t.Fatal("exposing must be refused while agents_expose_endpoints is off")
+	}
+	if _, err := (&retractFlowEndpointTool{}).Execute(context.Background(), &Context{Schema: "t0", EndpointAdmin: f}, map[string]any{
+		"name": "weekly-report",
+	}); err == nil {
+		t.Fatal("retracting must be refused while agents_expose_endpoints is off")
+	}
+	if _, err := (&createAgentEndpointTool{}).Execute(context.Background(), &Context{Schema: "t0", EndpointAdmin: f}, map[string]any{
+		"name": "writer", "protocol": "mcp", "exposed": true,
+	}); err == nil {
+		t.Fatal("exposed=true is an exposure action and must be refused with the switch off")
+	}
+	if _, err := (&createAgentEndpointTool{}).Execute(context.Background(), &Context{Schema: "t0", EndpointAdmin: f}, map[string]any{
+		"name": "writer", "protocol": "mcp",
+	}); err != nil {
+		t.Fatalf("creating an unexposed slot should still work: %v", err)
+	}
+	if f.createdExposed {
+		t.Error("the created slot must be unexposed")
 	}
 }

@@ -43,7 +43,14 @@ Common mappings (**examples, not exhaustive**; the runtime list and the skill de
 | Create / update / delete / rename a **skill** (including shared-skill visibility) | `skill-authoring` | the three sets `*_own_skill` / `*_shared_skill` / `*_agent_skill` |
 | **Grant / revoke tools**, call grants, toggle "unrestricted tools" | `agent-authoring` | `grant_agent_tool` / `revoke_agent_tool` / `allow_agent_call` / `revoke_agent_call` |
 | Design / create / update a **custom tool** | `custom-tool-authoring` | `create_custom_tool` / `update_custom_tool` / `delete_custom_tool` / `list_custom_tools` |
-| Create / view / delete a **workflow**, add or remove entry arguments, expose mcp / rpc endpoints | `flow-authoring` | `create_flow` / `list_flows` / `read_flow` / `delete_flow` / `update_flow_arguments` |
+| Create / view / delete a **workflow**, add or remove entry arguments / flow variables / environment variables, expose mcp / rpc endpoints | `flow-authoring` | `create_flow` / `list_flows` / `read_flow` / `delete_flow` / `update_flow_arguments` / `update_flow_vars` / `update_flow_env_vars` |
+| Look up or change a tenant **global variable** (names / types, the value of one, or a write) | `flow-authoring` | `list_global_vars` / `read_global_var` / `update_global_var` |
+| **Release / roll back / take offline / load / delete a version** of a skill, an agent, a custom tool or a workflow (also "revert to the previous one", "take it off production") | the matching `skill-authoring` / `agent-authoring` / `custom-tool-authoring` / `flow-authoring` | that domain's six version tools, e.g. `list_skill_versions` / `release_skill_version` / `rollback_skill_version` / `unrelease_skill_version` / `apply_skill_version` / `delete_skill_version` |
+| **Expose / retract** an agent's or a workflow's endpoints, add / delete an endpoint slot, or just ask what is exposed ("let outside callers reach it" / "close it again" / "is it reachable from outside?") | `agent-authoring` / `flow-authoring` | `list_*_endpoints` / `create_*_endpoint` / `delete_*_endpoint` / `expose_*_endpoint` / `retract_*_endpoint` |
+
+There is no separate "release" or "endpoint" skill: the version and endpoint tools arrive with the domain's authoring
+skill. So an operational request ("put it back on v2", "close the outside door") is **not** a reason to say the capability is
+missing - `use_skill` the domain's skill, then call the tool.
 
 The same applies to any other skill in the list — if its description fits, call `use_skill` on it; do not claim it is
 impossible just because it is not in the table.
@@ -88,8 +95,8 @@ A file path starting with `/` is resolved from the **tenant root**: `/agents/<na
   `bound_agents` and the declared tool dependencies (`tool_deps`); change a single dependency with `grant_skill_tool` /
   `revoke_skill_tool`.
 
-The meta tools mentioned in this section (the three skill sets, tool / call grants, custom tools, workflows) are **not
-resident** — they are injected only after you `use_skill` the matching skill.
+The meta tools mentioned in this section (the three skill sets, tool / call grants, custom tools, workflows, every version
+and endpoint tool) are **not resident** — they are injected only after you `use_skill` the matching skill.
 
 ## Working rules
 

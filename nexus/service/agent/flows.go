@@ -135,7 +135,6 @@ func (m *flowsManager) Create(ctx context.Context, in tools.FlowInput) (string, 
 	return id, nil
 }
 
-
 // List lists every workflow of this tenant. Limit=-1 is the repository's "take everything" convention; the tool layer truncates for display.
 func (m *flowsManager) List(ctx context.Context) ([]tools.FlowInfo, error) {
 	list, _, err := m.repo.ListFlows(m.auth(), &flows.ListFlowsRequest{Page: 1, Limit: -1})
@@ -160,6 +159,26 @@ func (m *flowsManager) Get(ctx context.Context, id, name string) (*tools.FlowDet
 		return nil, err
 	}
 	detail := &tools.FlowDetail{FlowInfo: flowInfo(f), Diagram: json.RawMessage(diagram)}
+	// Always sent, possibly as "{}": an empty declaration is the fact "this flow has no flow variable", which is what makes
+	// a targets row writing one detectable before the run. Empty (omitted) would read as "not read".
+	if f.FlowVars.IsNil() {
+		detail.FlowVars = json.RawMessage("{}")
+	} else if vars, err := f.FlowVars.MarshalJSON(); err != nil {
+		return nil, err
+	} else {
+		detail.FlowVars = json.RawMessage(vars)
+	}
+	// Env vars are projected, not copied: name + type + description + has_value, and never the value. The agent needs the
+	// names to wire source_type=env; it must not receive a plaintext value (the console masks secrets for the same reason,
+	// and a value in a tool result is a value in a transcript). Always sent, "{}" included: a name that is missing here
+	// fails the run with config.
+	if f.EnvVars.IsNil() {
+		detail.EnvVars = tools.FlowEnvVarsProjection(json.RawMessage("{}"))
+	} else if vars, err := f.EnvVars.MarshalJSON(); err != nil {
+		return nil, err
+	} else {
+		detail.EnvVars = tools.FlowEnvVarsProjection(json.RawMessage(vars))
+	}
 	// Leave it empty (omitempty) when nothing was declared: the tool layer can then tell "no arguments" from "arguments that cannot be read".
 	if !f.Arguments.IsNil() {
 		args, err := f.Arguments.MarshalJSON()
@@ -204,6 +223,38 @@ func (m *flowsManager) UpdateArguments(ctx context.Context, id, name string, arg
 	return &info, nil
 }
 
+// UpdateFlowVars replaces only the flow-variable declaration: name / description / diagram / arguments are untouched.
+//
+// No endpoint schema derives from flow_vars, so nothing else has to move with it - unlike arguments, whose change also
+// rewrites svc_endpoints.input_schema in the repository.
+func (m *flowsManager) UpdateFlowVars(ctx context.Context, id, name string, flowVars json.RawMessage) (*tools.FlowInfo, error) {
+	f, err := m.find(ctx, id, name)
+	if err != nil || f == nil {
+		return nil, err
+	}
+	if err := m.repo.UpdateFlowVars(m.auth(), f.ID, xsql.JSONB{Data: flowVars}); err != nil {
+		return nil, err
+	}
+	info := flowInfo(f)
+	return &info, nil
+}
+
+// UpdateEnvVars patches the environment-variable table (set / remove) and leaves every other column alone.
+//
+// Unlike UpdateFlowVars it does not send a whole column: the tool only has the projection (no values), so the repository
+// merges the patch into the stored row inside a transaction. Values that were not sent stay as they are.
+func (m *flowsManager) UpdateEnvVars(ctx context.Context, id, name string, set json.RawMessage, remove []string) (*tools.FlowInfo, error) {
+	f, err := m.find(ctx, id, name)
+	if err != nil || f == nil {
+		return nil, err
+	}
+	if err := m.repo.UpdateFlowEnvVars(m.auth(), f.ID, set, remove); err != nil {
+		return nil, err
+	}
+	info := flowInfo(f)
+	return &info, nil
+}
+
 // Delete deletes a workflow and returns the deleted row; missing returns (nil, nil).
 //
 // The entity is returned so the tool layer can echo "the real id + name": the name may point at another definition after "rename / delete then
@@ -234,6 +285,187 @@ func (m *flowsManager) Delete(ctx context.Context, id, name string) (*tools.Flow
 	}
 	deleted := flowInfo(f)
 	return &deleted, nil
+}
+
+// Find resolves a workflow by id or name and returns the summary (no diagram exposed to the tool layer).
+func (m *flowsManager) Find(ctx context.Context, id, name string) (*tools.FlowInfo, error) {
+	f, err := m.find(ctx, id, name)
+	if err != nil || f == nil {
+		return nil, err
+	}
+	info := flowInfo(f)
+	return &info, nil
+}
+
+// ---- versions ---------------------------------------------------------------------------------------------------
+//
+// The five write operations are separate on purpose (release / rollback / apply / unrelease / delete): each one moves a
+// different thing, and merging any two costs either a draft or a history record. The tool layer only picks which one to
+// call. Reading is split the same way: ListVersions gives the index, ReadVersion gives one version's content, and neither
+// writes anything.
+
+// ListVersions returns the history, newest first, without diagram or file bodies.
+func (m *flowsManager) ListVersions(ctx context.Context, flowID string) ([]tools.FlowVersionInfo, error) {
+	list, err := m.repo.ListFlowVersions(m.auth(), flowID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]tools.FlowVersionInfo, 0, len(list))
+	for i := range list {
+		out = append(out, flowVersionInfo(&list[i]))
+	}
+	return out, nil
+}
+
+// VersionState reports which version production runs (0 = nothing released) and whether the draft differs from it.
+//
+// A separate call from ListVersions because it must not load the diagram: the answer is one row and two columns, and
+// the version tools ask for it on every list.
+func (m *flowsManager) VersionState(ctx context.Context, flowID string) (int, bool, error) {
+	return m.repo.FlowVersionState(m.auth(), flowID)
+}
+
+// ReadVersion answers read_flow_version: one frozen version whole, without writing anything.
+//
+// It is the counterpart of ApplyVersion, not a variant of it. Apply exists to keep editing from an old version and
+// therefore overwrites the draft; a reader that only wants to know what production runs must not pay that price. The
+// projection follows Get (the draft's reader): env vars by name / type / has_value and never by value, so "the two copies
+// differ" stays answerable while no secret reaches a tool result.
+func (m *flowsManager) ReadVersion(ctx context.Context, flowID string, version int) (*tools.FlowVersionDefinition, error) {
+	def, err := m.repo.GetFlowVersionDefinition(m.auth(), flowID, version)
+	if err != nil {
+		return nil, versionError(err, version)
+	}
+	out := &tools.FlowVersionDefinition{
+		Version:       def.Version,
+		Current:       def.IsCurrent,
+		Note:          def.Note,
+		CreatedByName: string(def.CreatedByName),
+		Name:          def.Name,
+		Description:   string(def.Description),
+		Timeout:       int(def.Timeout),
+		MaxExecCount:  int(def.MaxExecCount),
+		StoreRuns:     def.StoreRuns,
+		SessionMemory: def.SessionMemory,
+	}
+	if t := time.Time(def.CreatedAt); !t.IsZero() {
+		out.CreatedAt = t.Format(time.RFC3339)
+	}
+	diagram, err := def.Diagram.MarshalJSON()
+	if err != nil {
+		return nil, err
+	}
+	out.Diagram = json.RawMessage(diagram)
+	// Always sent, possibly as "{}": an empty declaration is the fact "this version had no flow variable", which is what
+	// makes "the draft declared one and production did not" visible.
+	if def.FlowVars.IsNil() {
+		out.FlowVars = json.RawMessage("{}")
+	} else if vars, err := def.FlowVars.MarshalJSON(); err != nil {
+		return nil, err
+	} else {
+		out.FlowVars = json.RawMessage(vars)
+	}
+	if def.EnvVars.IsNil() {
+		out.EnvVars = tools.FlowEnvVarsProjection(json.RawMessage("{}"))
+	} else if vars, err := def.EnvVars.MarshalJSON(); err != nil {
+		return nil, err
+	} else {
+		out.EnvVars = tools.FlowEnvVarsProjection(json.RawMessage(vars))
+	}
+	// Left empty (omitempty) when nothing was declared, the same as Get: the tool layer can then tell "no arguments" from
+	// "arguments that cannot be read".
+	if !def.Arguments.IsNil() {
+		args, err := def.Arguments.MarshalJSON()
+		if err != nil {
+			return nil, err
+		}
+		out.Arguments = json.RawMessage(args)
+	}
+	return out, nil
+}
+
+// ReleaseVersion freezes the draft into a new version and makes it current: production switches immediately.
+func (m *flowsManager) ReleaseVersion(ctx context.Context, flowID, note string) (*tools.FlowVersionInfo, error) {
+	note, err := versions.NormalizeNote(note)
+	if err != nil {
+		return nil, err
+	}
+	v, err := m.repo.ReleaseFlowVersion(m.auth(), flowID, note)
+	if err != nil {
+		return nil, versionError(err, 0)
+	}
+	info := flowVersionInfo(v)
+	return &info, nil
+}
+
+// RollbackVersion points production at an existing version; the draft is untouched.
+func (m *flowsManager) RollbackVersion(ctx context.Context, flowID string, version int) (*tools.FlowVersionInfo, error) {
+	v, err := m.repo.RollbackFlowVersion(m.auth(), flowID, version)
+	if err != nil {
+		return nil, versionError(err, version)
+	}
+	info := flowVersionInfo(v)
+	return &info, nil
+}
+
+// ApplyVersion writes a version back into the draft; production is untouched.
+func (m *flowsManager) ApplyVersion(ctx context.Context, flowID string, version int) error {
+	if err := m.repo.ApplyFlowVersionToDraft(m.auth(), flowID, version); err != nil {
+		return versionError(err, version)
+	}
+	return nil
+}
+
+// UnreleaseVersion clears is_current only and returns the version that was taken offline.
+func (m *flowsManager) UnreleaseVersion(ctx context.Context, flowID string) (int, error) {
+	version, err := m.repo.UnreleaseFlowVersion(m.auth(), flowID)
+	if err != nil {
+		return 0, versionError(err, 0)
+	}
+	return version, nil
+}
+
+// DeleteVersion deletes one historical version; the repository refuses the current one and the last remaining one.
+func (m *flowsManager) DeleteVersion(ctx context.Context, flowID string, version int) error {
+	if err := m.repo.DeleteFlowVersion(m.auth(), flowID, version); err != nil {
+		return versionError(err, version)
+	}
+	return nil
+}
+
+// flowVersionInfo projects a version row for a tool result: no diagram, no file bodies, no creator uuid.
+func flowVersionInfo(v *flows.FlowVersion) tools.FlowVersionInfo {
+	out := tools.FlowVersionInfo{
+		Version:       v.Version,
+		Current:       v.IsCurrent,
+		Note:          v.Note,
+		CreatedByName: string(v.CreatedByName),
+	}
+	if t := time.Time(v.CreatedAt); !t.IsZero() {
+		out.CreatedAt = t.Format(time.RFC3339)
+	}
+	return out
+}
+
+// versionError turns the repository's sentinels into something the model can act on. The generic "not found" keeps the
+// target version in the text, because the caller may have mistyped it.
+func versionError(err error, target int) error {
+	var lastVersion *flows.ErrLastVersion
+	if errors.As(err, &lastVersion) {
+		return fmt.Errorf("v%d is the only version and cannot be deleted: deleting the workflow is what takes its whole history", lastVersion.Version)
+	}
+	switch {
+	case errors.Is(err, flows.ErrNoReleasedVersion):
+		return errors.New("nothing is released, so there is nothing to unrelease")
+	case errors.Is(err, flows.ErrCannotDeleteCurrentVersion):
+		return errors.New("the current version cannot be deleted: switch production to another version first (rollback_flow_version), or unrelease the flow")
+	case errors.Is(err, sql.ErrNoRows):
+		if target > 0 {
+			return fmt.Errorf("version v%d does not exist: list_flow_versions has the real numbers", target)
+		}
+		return errors.New("the workflow does not exist")
+	}
+	return err
 }
 
 // RunTest is the trial run: after locating the flow it goes to the execution channel registered by executors and really runs it.
@@ -286,20 +518,21 @@ func (m *flowsManager) GetRun(ctx context.Context, runID string) (*tools.FlowRun
 
 	stopReason, stopNodeID := runStopSummary(nodes)
 	out := &tools.FlowRunDetail{
-		FlowID:     run.FlowID,
-		RunID:      run.ID,
-		Status:     run.Status,
-		RunType:    run.RunType,
-		ErrMsg:     run.ErrMsg,
-		Result:     run.Result,
-		StopReason: stopReason,
-		StopNodeID: stopNodeID,
-		DurationMs: run.DurationMs,
-		StartedAt:  formatRunTime(run.StartedAt),
-		RunArgs:    decodeRunVar(run.RunArgs),
-		FlowVars:   decodeRunVar(run.RunFlowVars),
-		NodeTotal:  len(nodes),
-		Nodes:      make([]tools.FlowRunNode, 0, len(nodes)),
+		FlowID:      run.FlowID,
+		RunID:       run.ID,
+		Status:      run.Status,
+		RunType:     run.RunType,
+		FlowVersion: run.FlowVersion,
+		ErrMsg:      run.ErrMsg,
+		Result:      run.Result,
+		StopReason:  stopReason,
+		StopNodeID:  stopNodeID,
+		DurationMs:  run.DurationMs,
+		StartedAt:   formatRunTime(run.StartedAt),
+		RunArgs:     decodeRunVar(run.RunArgs),
+		FlowVars:    decodeRunVar(run.RunFlowVars),
+		NodeTotal:   len(nodes),
+		Nodes:       make([]tools.FlowRunNode, 0, len(nodes)),
 	}
 	if run.FinishedAt != nil {
 		out.FinishedAt = formatRunTime(*run.FinishedAt)
@@ -344,6 +577,11 @@ func toFlowRunNode(n *models.FlowNodeRecord) tools.FlowRunNode {
 		LocalVars:    decodeRunVar(n.LocalVars),
 		Extra:        decodeRunVar(n.Extra),
 		Logs:         decodeRunLogs(n.RunLogs),
+		// Per field, because "this map has fewer keys than the step declares" is otherwise indistinguishable from "the step
+		// wrote fewer keys": storage drops whole top-level keys once a field passes 64KB.
+		InputVarsTruncated:  n.InputVarsTruncated,
+		OutputVarsTruncated: n.OutputVarsTruncated,
+		LocalVarsTruncated:  n.LocalVarsTruncated,
 		// Truncation already happened at write time: tell the caller "the value is not complete", so nobody asserts the data is only this
 		Truncated: n.InputVarsTruncated || n.OutputVarsTruncated || n.LocalVarsTruncated || n.RunLogsTruncated,
 	}

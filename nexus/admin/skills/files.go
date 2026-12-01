@@ -5,13 +5,16 @@ import (
 	"fmt"
 	"io"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 
 	"flame/nexus/admin/agents"
 	"flame/nexus/service/agent/tools"
 	"flame/nexus/shared/auth"
+	"flame/nexus/shared/db"
 	"flame/nexus/shared/globalvars"
+	"flame/nexus/shared/paths"
 	"flame/nexus/shared/storage"
 	"flame/tools/xhttp"
 
@@ -115,9 +118,84 @@ func isSkillEntry(clean string) bool {
 	return strings.EqualFold(clean, skillEntryFile)
 }
 
+// skillReadRoot is skillRoot for the two file **read** endpoints, plus the console's version preview: with ?version=N the
+// root becomes that frozen version directory instead of the draft.
+//
+// A private skill is refused: it has no version of its own, and its frozen copy lives in the owning agent's version - the
+// same sentence the version tools give. Write endpoints keep calling skillRoot, so they cannot address a version.
+func skillReadRoot(c *gin.Context) (storage.Storage, string, int, bool) {
+	authInfo, exists := c.Get("authInfo")
+	if !exists {
+		xhttp.ErrCode(c, "common.internal", nil, "Authentication info not found", "")
+		return nil, "", 0, false
+	}
+	info := authInfo.(*auth.AuthInfo)
+
+	s, err := skillRepo.Get(info.Schema, c.Param("id"))
+	if err != nil {
+		xhttp.ErrCode(c, "common.internal", nil, "failed to get the skill: "+err.Error(), "")
+		return nil, "", 0, false
+	}
+	if s == nil {
+		xhttp.ErrCode(c, "skill.not_found", nil, "Skill not found", "")
+		return nil, "", 0, false
+	}
+	st, serr := getStorage()
+	if serr != nil {
+		xhttp.ErrCode(c, "skill.storage_unavailable", nil, "storage not ready: "+serr.Error(), "")
+		return nil, "", 0, false
+	}
+
+	version, ok := versionQuery(c)
+	if !ok {
+		xhttp.ErrCode(c, "common.invalid_params", nil, "invalid version", "")
+		return nil, "", 0, false
+	}
+	if version == 0 {
+		agentName, aerr := resolveAgentName(info.Schema, string(s.AgentID))
+		if aerr != nil {
+			xhttp.ErrCode(c, "common.internal", nil, "failed to resolve the owner agent: "+aerr.Error(), "")
+			return nil, "", 0, false
+		}
+		return st, skillDirKey(info.Schema, agentName, s.Name), 0, true
+	}
+	if s.AgentID != "" {
+		owner, _ := resolveAgentName(info.Schema, string(s.AgentID))
+		xhttp.ErrCode(c, "skill.private_no_version", gin.H{"owner": owner},
+			"private skills have no version of their own: read the owning agent's version", "")
+		return nil, "", 0, false
+	}
+	var found bool
+	if err := db.DB.QueryRow(`SELECT EXISTS(SELECT 1 FROM `+info.Schema+`.skill_versions
+			WHERE skill_id = $1 AND version = $2)`, s.ID, version).Scan(&found); err != nil {
+		xhttp.ErrCode(c, "common.internal", nil, "failed to read the version: "+err.Error(), "")
+		return nil, "", 0, false
+	}
+	if !found {
+		xhttp.ErrCode(c, "version.not_found", nil, "version not found", "")
+		return nil, "", 0, false
+	}
+	return st, paths.VersionKey(info.Schema, paths.VersionSkills, s.Name, version), version, true
+}
+
+// versionQuery reads the optional ?version=N of a read endpoint; ok=false means it was not a positive integer.
+func versionQuery(c *gin.Context) (int, bool) {
+	raw := strings.TrimSpace(c.Query("version"))
+	if raw == "" {
+		return 0, true
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil || v <= 0 {
+		return 0, false
+	}
+	return v, true
+}
+
 // ListSkillFiles lists the entries of a skill content directory (an empty path means the root).
+//
+// GET /skills/:id/files?path=&version=
 func ListSkillFiles(c *gin.Context) {
-	st, rootKey, ok := skillRoot(c, false)
+	st, rootKey, version, ok := skillReadRoot(c)
 	if !ok {
 		return
 	}
@@ -130,7 +208,7 @@ func ListSkillFiles(c *gin.Context) {
 	entries, lerr := st.List(context.Background(), abs)
 	if lerr != nil {
 		// A missing directory counts as an empty list (on S3 an empty directory does not exist at all)
-		xhttp.OkJSON(c, "Success", gin.H{"path": clean, "entries": []any{}}, "")
+		xhttp.OkJSON(c, "Success", gin.H{"path": clean, "entries": []any{}, "version": version}, "")
 		return
 	}
 
@@ -141,19 +219,22 @@ func ListSkillFiles(c *gin.Context) {
 		}
 		p := path.Join(clean, e.Name)
 		items = append(items, gin.H{
-			"name":     e.Name,
-			"path":     p,
-			"is_dir":   e.IsDir,
-			"readonly": isSkillEntry(p), // entry file: editable but not deletable
+			"name":   e.Name,
+			"path":   p,
+			"is_dir": e.IsDir,
+			// entry file: editable but not deletable; a frozen version: nothing is editable
+			"readonly": version > 0 || isSkillEntry(p),
 			"size":     e.Size,
 		})
 	}
-	xhttp.OkJSON(c, "Success", gin.H{"path": clean, "entries": items}, "")
+	xhttp.OkJSON(c, "Success", gin.H{"path": clean, "entries": items, "version": version}, "")
 }
 
 // ReadSkillFile reads a file inside the skill directory.
+//
+// GET /skills/:id/file?path=&version=
 func ReadSkillFile(c *gin.Context) {
-	st, rootKey, ok := skillRoot(c, false)
+	st, rootKey, version, ok := skillReadRoot(c)
 	if !ok {
 		return
 	}
@@ -179,7 +260,8 @@ func ReadSkillFile(c *gin.Context) {
 		"path":     clean,
 		"content":  string(data),
 		"size":     len(data),
-		"readonly": false, // the entry file is editable too; only deleting it is refused
+		"version":  version,
+		"readonly": version > 0, // the entry file is editable too (only deleting it is refused); a frozen version is not
 	}, "")
 }
 

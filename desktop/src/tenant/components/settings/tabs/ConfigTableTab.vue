@@ -40,7 +40,7 @@ import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { Check, Refresh } from '@element-plus/icons-vue'
 import { getToken } from '../../../utils/auth.js'
-import { formatError } from '../../../../locales'
+import { api as apiClient } from '../../../config/api.js'
 
 /**
  * 「系统级值 + 租户覆盖值」的配置表：工作流运行参数与智能体运行参数共用这一份。
@@ -87,37 +87,32 @@ const formatValue = (key) => {
 const fetchConfigs = async () => {
   loading.value = true
   try {
-    const token = getToken()
-    if (!token) return
-    const response = await fetch(props.api.get, { headers: { Authorization: `Bearer ${token}` } })
-    if (!response.ok) return
-    const data = await response.json()
-    if (data.code === 200) {
-      systemConfig.value = data.data.system || {}
-      fallbackConfig.value = data.data.fallback || {}
-      const tenantRow = data.data.tenant || {}
-      const obj = {}
-      for (const f of props.fields) {
-        const v = tenantRow[f.key]
-        obj[f.key] = (v === null || v === undefined) ? '' : String(v)
-      }
-      tenantConfig.value = obj
+    if (!getToken()) return
+    const data = await apiClient.request(props.api.get)
+    systemConfig.value = data.data.system || {}
+    fallbackConfig.value = data.data.fallback || {}
+    const tenantRow = data.data.tenant || {}
+    const obj = {}
+    for (const f of props.fields) {
+      const v = tenantRow[f.key]
+      obj[f.key] = (v === null || v === undefined) ? '' : String(v)
+    }
+    tenantConfig.value = obj
 
-      // Flow limits have no "effective" key; agent limits do, and there a stored value can be above what runs.
-      const effective = data.data.effective || null
-      if (effective) {
-        const clamped = []
-        for (const f of props.fields) {
-          const stored = tenantRow[f.key]
-          const applied = effective[f.key]
-          if (stored === null || stored === undefined) continue
-          if (applied === null || applied === undefined) continue
-          if (Number(stored) > applied) clamped.push(`${f.label}: ${stored} → ${applied}`)
-        }
-        clampNote.value = clamped.join(' · ')
-      } else {
-        clampNote.value = ''
+    // Flow limits have no "effective" key; agent limits do, and there a stored value can be above what runs.
+    const effective = data.data.effective || null
+    if (effective) {
+      const clamped = []
+      for (const f of props.fields) {
+        const stored = tenantRow[f.key]
+        const applied = effective[f.key]
+        if (stored === null || stored === undefined) continue
+        if (applied === null || applied === undefined) continue
+        if (Number(stored) > applied) clamped.push(`${f.label}: ${stored} → ${applied}`)
       }
+      clampNote.value = clamped.join(' · ')
+    } else {
+      clampNote.value = ''
     }
   } catch (e) {
     console.error(`failed to load ${props.title}:`, e)
@@ -178,28 +173,14 @@ const saveConfigs = async () => {
 
   saving.value = true
   try {
-    const token = getToken()
-    if (!token) return
-    const response = await fetch(props.api.update, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify(body)
-    })
-    if (!response.ok) throw new Error(t('settings.configTable.saveFailed'))
-    const data = await response.json()
-    if (data.code === 200) {
-      ElMessage.success({ message: t('settings.configTable.saved', { title: props.title }), duration: 700 })
-      await fetchConfigs()
-    } else {
-      ElMessage.error({
-        message: t('settings.configTable.saveFailedDetail', { msg: formatError(data) }),
-        duration: 5000, offset: 20, showClose: true
-      })
-    }
+    if (!getToken()) return
+    await apiClient.request(props.api.update, { method: 'PUT', body })
+    ElMessage.success({ message: t('settings.configTable.saved', { title: props.title }), duration: 700 })
+    await fetchConfigs()
   } catch (e) {
     console.error(`save ${props.title} failed:`, e)
     ElMessage.error({
-      message: t('settings.configTable.saveFailedRetry'),
+      message: t('settings.configTable.saveFailedDetail', { msg: e.message || t('settings.configTable.saveFailed') }),
       duration: 5000, offset: 20, showClose: true
     })
   } finally {

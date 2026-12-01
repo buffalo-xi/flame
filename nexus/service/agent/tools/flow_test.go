@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -37,11 +38,30 @@ type fakeFlows struct {
 	runGetErr error
 	runGetID  string
 
-	// UpdateDiagram / UpdateArguments records and preset results (edge tools, entry arguments)
+	// UpdateDiagram / UpdateArguments / UpdateFlowVars records and preset results (edge tools, entry arguments, flow variables)
 	updateRef      [2]string
 	updatedDiagram json.RawMessage
 	updatedArgs    json.RawMessage
-	updateInfo     *FlowInfo
+	updatedVars    json.RawMessage
+	// UpdateEnvVars records the patch, not a whole column: the tool only ever sends the names it changes.
+	updatedEnvSet    json.RawMessage
+	updatedEnvRemove []string
+	updateInfo       *FlowInfo
+
+	// Version surface: records what the tools asked for, returns the preset results.
+	versionList    []FlowVersionInfo
+	versionCurrent int  // what production runs; 0 = nothing released
+	versionDraft   bool // whether the draft differs from it
+	versionErr     error
+	versionDef     *FlowVersionDefinition
+	versionRead    int // which version read_flow_version asked for; 0 = it was not called
+	releasedNote   string
+	released       *FlowVersionInfo
+	rolledBackTo   int
+	appliedVer     int
+	deletedVer     int
+	unreleased     bool
+	unreleasedVer  int
 }
 
 func (f *fakeFlows) Exists(context.Context, string) (bool, error) { return f.exists, nil }
@@ -106,13 +126,132 @@ func (f *fakeFlows) UpdateArguments(_ context.Context, id, name string, argument
 	return &FlowInfo{ID: id, Name: name}, nil
 }
 
+// UpdateFlowVars is UpdateArguments' counterpart for the flow-variable declaration.
+func (f *fakeFlows) UpdateFlowVars(_ context.Context, id, name string, flowVars json.RawMessage) (*FlowInfo, error) {
+	f.updatedVars = flowVars
+	if f.detail != nil {
+		f.detail.FlowVars = flowVars
+	}
+	if f.updateInfo != nil {
+		return f.updateInfo, nil
+	}
+	if f.detail != nil {
+		info := f.detail.FlowInfo
+		return &info, nil
+	}
+	return &FlowInfo{ID: id, Name: name}, nil
+}
+
+// Find resolves the workflow from detail, the way the manager resolves id-or-name without loading a diagram.
+func (f *fakeFlows) Find(context.Context, string, string) (*FlowInfo, error) {
+	if f.detail == nil {
+		return nil, nil
+	}
+	info := f.detail.FlowInfo
+	return &info, nil
+}
+
+func (f *fakeFlows) ListVersions(context.Context, string) ([]FlowVersionInfo, error) {
+	return f.versionList, f.versionErr
+}
+
+func (f *fakeFlows) VersionState(context.Context, string) (int, bool, error) {
+	return f.versionCurrent, f.versionDraft, f.versionErr
+}
+
+// ReadVersion records which version was read and returns the preset definition; it never writes, which is the whole point
+// of the tool (a fake that also mutated detail would hide a real implementation mistake).
+func (f *fakeFlows) ReadVersion(_ context.Context, _ string, version int) (*FlowVersionDefinition, error) {
+	f.versionRead = version
+	if f.versionErr != nil {
+		return nil, f.versionErr
+	}
+	if f.versionDef == nil {
+		return nil, fmt.Errorf("version v%d does not exist", version)
+	}
+	return f.versionDef, nil
+}
+
+func (f *fakeFlows) ReleaseVersion(_ context.Context, _, note string) (*FlowVersionInfo, error) {
+	f.releasedNote = note
+	if f.versionErr != nil {
+		return nil, f.versionErr
+	}
+	if f.released != nil {
+		return f.released, nil
+	}
+	return &FlowVersionInfo{Version: 3, Current: true}, nil
+}
+
+func (f *fakeFlows) RollbackVersion(_ context.Context, _ string, version int) (*FlowVersionInfo, error) {
+	f.rolledBackTo = version
+	if f.versionErr != nil {
+		return nil, f.versionErr
+	}
+	return &FlowVersionInfo{Version: version, Current: true}, nil
+}
+
+func (f *fakeFlows) ApplyVersion(_ context.Context, _ string, version int) error {
+	f.appliedVer = version
+	return f.versionErr
+}
+
+func (f *fakeFlows) UnreleaseVersion(context.Context, string) (int, error) {
+	f.unreleased = true
+	if f.versionErr != nil {
+		return 0, f.versionErr
+	}
+	return f.unreleasedVer, nil
+}
+
+func (f *fakeFlows) DeleteVersion(_ context.Context, _ string, version int) error {
+	f.deletedVer = version
+	return f.versionErr
+}
+
+// UpdateEnvVars records the patch (set / remove) instead of a whole column, and folds it into detail.EnvVars the way the
+// repository folds it into the row - the tool builds its receipt from that projection.
+func (f *fakeFlows) UpdateEnvVars(_ context.Context, id, name string, set json.RawMessage, remove []string) (*FlowInfo, error) {
+	f.updatedEnvSet = set
+	f.updatedEnvRemove = remove
+	if f.detail != nil {
+		decl := map[string]map[string]any{}
+		if len(f.detail.EnvVars) > 0 {
+			_ = json.Unmarshal(f.detail.EnvVars, &decl)
+		}
+		for _, n := range remove {
+			delete(decl, n)
+		}
+		var setMap map[string]map[string]any
+		_ = json.Unmarshal(set, &setMap)
+		for n, entry := range setMap {
+			value, _ := entry["value"].(string)
+			decl[n] = map[string]any{"type": entry["type"], "has_value": value != ""}
+			if desc, _ := entry["description"].(string); desc != "" {
+				decl[n]["description"] = desc
+			}
+		}
+		if merged, err := json.Marshal(decl); err == nil {
+			f.detail.EnvVars = merged
+		}
+	}
+	if f.updateInfo != nil {
+		return f.updateInfo, nil
+	}
+	if f.detail != nil {
+		info := f.detail.FlowInfo
+		return &info, nil
+	}
+	return &FlowInfo{ID: id, Name: name}, nil
+}
+
 // The flow meta tools must all sit in CategoryFlowAdmin: the category is the only supervisor-only criterion, and an untagged tool
 // opens "create / delete a flow + expose an endpoint" - actions that change the external capability surface - to every agent.
 func TestFlowMetaToolsAreSupervisorOnly(t *testing.T) {
 	for _, name := range []string{"create_flow", "list_flows", "read_flow", "delete_flow", "run_flow", "read_flow_run",
 		"create_edge", "update_edge", "delete_edge",
 		"create_node", "insert_node", "update_node", "delete_node",
-		"update_flow_arguments"} {
+		"update_flow_arguments", "update_flow_vars", "update_flow_env_vars"} {
 		tool, ok := Get(name)
 		if !ok {
 			t.Fatalf("%s is not registered", name)

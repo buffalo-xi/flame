@@ -1,24 +1,20 @@
 // 资产包导出 / 导入的前端公共动作（智能体 / 技能 / 工作流 / 自定义工具四类共用）。
 //
 // 为什么不能用 <a href> 直接下载：令牌在 Authorization 头里，导航式请求带不上。
-// 所以导出走 fetch + blob，导入走 FormData 上传。
+// 所以导出走请求层拿原始响应（raw）再存 blob，导入走 FormData 上传。
 //
-// 后端的错误响应是 HTTP 200 + { code: 400, msg, data }（见 tools/xhttp），
-// 导出因为可能是二进制，先看 content-type 再决定按 JSON 解析还是当文件保存。
+// 后端的失败响应带真实状态码与 JSON 信封（见 tools/xhttp）：成功是 200 + zip，失败是 4xx/507 + JSON，
+// 所以这里只看状态；导出成功时响应体是二进制，按 raw 取回再存 blob。
 
 import { ElMessage, ElMessageBox } from 'element-plus'
-import i18n, { formatError } from '../../locales'
+import i18n from '../../locales'
 import adminApi from '../config/admin.js'
-import { getToken } from './auth.js'
+import { api } from '../config/api.js'
+import { readJson, messageFor } from '../../net/client.js'
 
-// 这里产生的都是给用户看的句子（网络失败 / HTTP 码 / 导出提示），必须跟随当前界面语言；
-// 不是组件，拿不到 useI18n()，所以取全局实例（与 locales/index.js 的 formatError 同一套）。
+// 这里产生的都是给用户看的句子（导出提示），必须跟随当前界面语言；
+// 不是组件，拿不到 useI18n()，所以取全局实例（与 locales/index.js 同一套）。
 const t = (key, params) => i18n.global.t(key, params)
-
-const authHeaders = () => {
-  const t = getToken()
-  return t ? { Authorization: `Bearer ${t}` } : {}
-}
 
 // X-Export-Warnings：每条 URL 编码，用 "|" 分隔（header 只能放 ASCII）
 const decodeWarnings = (raw) => {
@@ -65,17 +61,12 @@ const saveBlob = (blob, filename) => {
 // exportAsset 下载资产包，返回需要提示的 warnings（脱敏 / 未带走的私有技能等）。
 // kind: skill | agent | workflow | custom_tool；ref: 前三者用 id，工具用名字。
 export const exportAsset = async (kind, ref) => {
-  let res
-  try {
-    res = await fetch(adminApi.share.exportAsset(kind, ref), { headers: authHeaders() })
-  } catch (err) {
-    throw new Error(t('assetTransfer.networkFailed', { msg: err.message }))
-  }
+  // raw：成功时响应体是 zip，不能按 JSON 解析；失败时才回一个 JSON 信封
+  const res = await api.request(adminApi.share.exportAsset(kind, ref), { raw: true })
 
-  const contentType = res.headers.get('content-type') || ''
-  if (!res.ok || contentType.includes('application/json')) {
-    const body = await res.json().catch(() => null)
-    throw new Error(formatError(body) || t('assetTransfer.exportFailedHttp', { status: res.status }))
+  // 失败一定有真实状态码（业务失败 400/507 也是），所以不必再嗅探 content-type 猜「这是不是错误体」。
+  if (!res.ok) {
+    throw new Error(messageFor(await readJson(res), res, t('assetTransfer.exportFailed')))
   }
 
   const blob = await res.blob()
@@ -127,22 +118,13 @@ export const importAsset = async (kind, file, { name = '', status, overwrite = f
   if (status) fd.append('status', String(status))
   if (overwrite) fd.append('overwrite', '1')
 
-  let res
   try {
-    res = await fetch(adminApi.share.importAsset, {
-      method: 'POST',
-      headers: authHeaders(),
-      body: fd
-    })
+    const body = await api.request(adminApi.share.importAsset, { method: 'POST', body: fd })
+    return body?.data || {}
   } catch (err) {
-    throw new Error(t('assetTransfer.networkFailed', { msg: err.message }))
+    // 重名时后端把 suggested_name 放在 data 里，对话框要拿它填建议名
+    throw new ImportError(err.message, err.data || null)
   }
-
-  const body = await res.json().catch(() => null)
-  if (!res.ok || !body || body.code !== 200) {
-    throw new ImportError(formatError(body) || t('assetTransfer.importFailedHttp', { status: res.status }), body?.data || null)
-  }
-  return body.data || {}
 }
 
 // 四类资产在文案 key 里的后缀（assetImport.kindAgent / overwriteDetailSkill / …）。
@@ -166,22 +148,11 @@ export const publishAssetVersion = async (kind, ref, note = '') => {
   }[kind]
   if (!urlOf || !ref) throw new Error(t('assetTransfer.publishUnsupported'))
 
-  let res
-  try {
-    res = await fetch(urlOf(ref), {
-      method: 'POST',
-      headers: { ...authHeaders(), 'Content-Type': 'application/json' },
-      // 版本说明缺省就是「从资产包装进来的」，让版本面板上看得出这一版的来历
-      body: JSON.stringify({ note: note || t('assetImport.publishNote') })
-    })
-  } catch (err) {
-    throw new Error(t('assetTransfer.networkFailed', { msg: err.message }))
-  }
-
-  const body = await res.json().catch(() => null)
-  if (!res.ok || !body || body.code !== 200) {
-    throw new Error(formatError(body) || t('assetTransfer.publishFailedHttp', { status: res.status }))
-  }
+  const body = await api.request(urlOf(ref), {
+    method: 'POST',
+    // 版本说明缺省就是「从资产包装进来的」，让版本面板上看得出这一版的来历
+    body: { note: note || t('assetImport.publishNote') }
+  })
   // 回包形状不同：技能 / 智能体是 {version:{version:n}}，工作流 / 自定义工具是版本对象本身
   const v = body.data?.version
   return (v && typeof v === 'object' ? v.version : v) ?? null
@@ -196,17 +167,11 @@ export const inspectImport = async (kind, file, { name = '' } = {}) => {
   if (kind) fd.append('kind', kind)
   if (name) fd.append('name', name)
 
-  let res
   try {
-    res = await fetch(adminApi.share.inspectImport, { method: 'POST', headers: authHeaders(), body: fd })
+    const body = await api.request(adminApi.share.inspectImport, { method: 'POST', body: fd })
+    return body?.data || {}
   } catch (err) {
-    throw new Error(t('assetTransfer.networkFailed', { msg: err.message }))
-  }
-
-  const body = await res.json().catch(() => null)
-  if (!res.ok || !body || body.code !== 200) {
     // 预检失败可能是「包本身不合法」，把后端原话带出去，别吞成一句「检查失败」
-    throw new ImportError(formatError(body) || t('assetTransfer.inspectFailedHttp', { status: res.status }), body?.data || null)
+    throw new ImportError(err.message, err.data || null)
   }
-  return body.data || {}
 }

@@ -281,9 +281,8 @@ import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { Tools, Check } from '@element-plus/icons-vue'
 import adminApi from '../../config/admin.js'
-import { getToken } from '../../utils/auth.js'
+import { api } from '../../config/api.js'
 import { useEscClose } from '../../composables/useEscClose'
-import { formatError } from '../../../locales'
 import { groupName, groupDesc } from '../../utils/groupText.js'
 
 const props = defineProps({
@@ -300,11 +299,6 @@ const emit = defineEmits(['close'])
 
 // 脚本侧文案（toast、校验）走 t()
 const { t, te } = useI18n()
-
-const authHeaders = () => ({
-  'Content-Type': 'application/json',
-  'Authorization': `Bearer ${getToken()}`
-})
 
 // 只读闸（与父组件同语义）：拦截并提示
 const blockIfReadonly = () => {
@@ -327,13 +321,7 @@ const putSkill = async (patch) => {
     command_tool: props.form.command_dispatch === 'tool' ? (props.form.command_tool || '') : '',
     ...patch
   }
-  const res = await fetch(adminApi.skills.update(props.skillId), {
-    method: 'PUT',
-    headers: authHeaders(),
-    body: JSON.stringify(payload)
-  })
-  const body = await res.json().catch(() => ({}))
-  if (body.code !== 200) throw new Error(formatError(body) || t('agent.saveFailed'))
+  await api.request(adminApi.skills.update(props.skillId), { method: 'PUT', body: payload })
 }
 
 //（选择面板是 4000 的 body 级浮层，悬空会压住面板里的 Element Plus 下拉）
@@ -427,9 +415,7 @@ const onDispatchChange = async (value) => {
 const loadVisibility = async () => {
   if (!props.skillId || props.form.scope === 'agent') return
   try {
-    const res = await fetch(adminApi.skills.visibility(props.skillId), { headers: authHeaders() })
-    const body = await res.json().catch(() => ({}))
-    if (body.code !== 200) return
+    const body = await api.request(adminApi.skills.visibility(props.skillId))
     props.form.restricted = !!body.data?.restricted
     props.form.bindingAgentIds = (body.data?.items || []).map((x) => x.agent_id)
   } catch { /* 忽略：取不到时保留默认（收窄） */ }
@@ -440,13 +426,10 @@ const saveVisibility = async () => {
   if (blockIfReadonly()) return
   if (!props.skillId || props.form.scope === 'agent') return
   try {
-    const res = await fetch(adminApi.skills.visibility(props.skillId), {
+    await api.request(adminApi.skills.visibility(props.skillId), {
       method: 'PUT',
-      headers: authHeaders(),
-      body: JSON.stringify({ restricted: !!props.form.restricted, agent_ids: visibleAgentIds.value })
+      body: { restricted: !!props.form.restricted, agent_ids: visibleAgentIds.value }
     })
-    const body = await res.json().catch(() => ({}))
-    if (body.code !== 200) throw new Error(formatError(body) || t('skill.visibilitySaveFailed'))
     ElMessage.success({ message: t('skill.visibilitySaved'), duration: 700 })
   } catch (e) {
     ElMessage.error(e.message || t('skill.visibilitySaveFailed'))
@@ -532,9 +515,8 @@ const shortDesc = (item) => {
 const loadToolCatalog = async () => {
   if (toolCatalog.value.length) return
   try {
-    const res = await fetch(adminApi.toolCatalog.list(), { headers: authHeaders() })
-    const body = await res.json().catch(() => ({}))
-    if (body.code === 200) toolCatalog.value = body.data?.groups || []
+    const body = await api.request(adminApi.toolCatalog.list())
+    toolCatalog.value = body.data?.groups || []
   } catch (e) {
     console.error('failed to load the tool catalog:', e)
   }
@@ -565,9 +547,7 @@ const loadDeps = async (force = false) => {
   if (!force && depsLoaded.value && depsSkillId.value === props.skillId) return
   await loadToolCatalog()
   try {
-    const res = await fetch(adminApi.skills.toolGrants(props.skillId), { headers: authHeaders() })
-    const body = await res.json().catch(() => ({}))
-    if (body.code !== 200) throw new Error(formatError(body) || t('skill.loadDepsFailed'))
+    const body = await api.request(adminApi.skills.toolGrants(props.skillId))
     depItems.value = (body.data?.items || []).map((it) => describeRef(it.ref, it.item_type))
     depsLoaded.value = true
     depsSkillId.value = props.skillId
@@ -615,16 +595,13 @@ const saveDeps = async () => {
   if (!props.skillId) return
   savingDeps.value = true
   try {
-    const res = await fetch(adminApi.skills.toolGrants(props.skillId), {
+    await api.request(adminApi.skills.toolGrants(props.skillId), {
       method: 'PUT',
-      headers: authHeaders(),
-      body: JSON.stringify({
+      body: {
         // 只提交 ref：item_type 由服务端按 ref 形态推导
         items: depItems.value.map((d) => ({ ref: d.ref }))
-      })
+      }
     })
-    const body = await res.json().catch(() => ({}))
-    if (body.code !== 200) throw new Error(formatError(body) || t('skill.saveDepsFailed'))
     depDirty.value = false
     ElMessage.success({ message: t('skill.depsSaved'), duration: 700 })
   } catch (e) {

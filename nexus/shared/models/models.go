@@ -317,6 +317,9 @@ func DefaultAgentToolGrants() []ToolGroupItem {
 //	builtin:skill        look at / use skills (3: list_skills / read_skill / use_skill)
 //	builtin:agent-admin  create / change / delete agents + bind skills (5)
 //
+// The four endpoint tools used to sit in agent-admin (24 tools in core). They are now CategoryAgentEndpoint, on demand with
+// agent-authoring: an endpoint slot can expose an agent to callers outside the tenant, which is not "author an agent".
+//
 // Background: the super agent used to be a privilege "all on, in code" (toolgrant.BuiltinTools in full), so "what the
 // super agent holds" was known only to the code, invisible in the database and impossible to adjust per tenant.
 // That baseline now lives in the required rows of agent_tool_grants, and the super agent speaks the same language as any
@@ -333,9 +336,11 @@ func DefaultAgentToolGrants() []ToolGroupItem {
 //     carries a login state", so it is a task capability.
 //     It **follows no skill**, so allow cannot be used to make it on-demand (allow only filters candidates; with no
 //     candidate it does nothing); an admin who wants it adds a required row directly and deletes it afterwards.
-//   - skill-own / skill-admin / tool-grant / custom-tool / flow-admin — they follow skills: activating skill-authoring
-//     through use_skill brings the first two groups, agent-authoring brings tool-grant (+ skill-admin), custom-tool-authoring
-//     brings custom-tool, flow-authoring brings flow-admin.
+//   - skill-own / skill-admin / skill-version / tool-grant / agent-version / custom-tool / custom-tool-version / flow-admin /
+//     flow-version / agent-endpoint / flow-endpoint — they follow skills: activating skill-authoring through use_skill brings
+//     the first three groups, agent-authoring brings tool-grant (+ skill-admin), agent-version and agent-endpoint,
+//     custom-tool-authoring brings custom-tool (+ custom-tool-version), flow-authoring brings flow-admin, flow-version and
+//     flow-endpoint.
 //     A binding only puts the skill into the prompt catalogue; it does not hand over the tools directly.
 //     The super agent does **not** keep these skills activated, it reads the body with use_skill when needed and the
 //     activation is reclaimed when the run ends — so the default context saves a whole set of management tool schemas (at
@@ -370,7 +375,8 @@ func SupervisorCoreGrants() []ToolGroupItem {
 // foundational skill appears that must not be deleted yet need not be bound by default, a merged form could not express
 // it.
 //
-// Why these four: the five classes of management tools (agent-admin / skill-admin / tool-grant / custom-tool / flow-admin)
+// Why these four: the management classes (agent-admin / agent-version / agent-endpoint / skill-admin / skill-version /
+// tool-grant / custom-tool / custom-tool-version / flow-admin / flow-version / flow-endpoint)
 // are all injected on demand with their skill (see the "Not in core (on demand)" paragraph of the SupervisorCoreGrantRefs
 // comment), and a binding only puts the skill into the prompt catalogue; without the binding a new supervisor holds only
 // the six resident groups, and "create a skill" / "change a grant" / "write a custom tool" / "build a workflow" can never
@@ -545,17 +551,20 @@ type FlowRunRecord struct {
 	// SessionID / UserID answer "in which conversation" and "who triggered this run", the same two dimensions the agent
 	// run log has always carried. They are nullable: a scheduled or directly-triggered run has no session, and an API-key
 	// caller resolved without a login user has no identity.
-	SessionID  string     `json:"session_id"`
-	UserID     string     `json:"user_id"`
-	Status     string     `json:"status"`   // success/failed/cancelled
-	RunType    string     `json:"run_type"` // debug (the debugger) / preview (a trial run) / task / call
-	Result     string     `json:"result"`
-	Progress   []byte     `json:"progress"` // jsonb, {"progress":[...],"result":[...]}
-	ErrMsg     string     `json:"err_msg"`
-	NodeCount  int        `json:"node_count"`
-	DurationMs int64      `json:"duration_ms"`
-	StartedAt  xsql.Time  `json:"started_at"`
-	FinishedAt *xsql.Time `json:"finished_at"`
+	SessionID string `json:"session_id"`
+	UserID    string `json:"user_id"`
+	Status    string `json:"status"`   // success/failed/cancelled
+	RunType   string `json:"run_type"` // debug (the debugger) / preview (a trial run) / task / call
+	// FlowVersion is the released version this run actually executed; 0 means it ran the draft (debug / preview).
+	// It answers "which version did this production run execute", which the timestamp alone cannot.
+	FlowVersion int        `json:"flow_version"`
+	Result      string     `json:"result"`
+	Progress    []byte     `json:"progress"` // jsonb, {"progress":[...],"result":[...]}
+	ErrMsg      string     `json:"err_msg"`
+	NodeCount   int        `json:"node_count"`
+	DurationMs  int64      `json:"duration_ms"`
+	StartedAt   xsql.Time  `json:"started_at"`
+	FinishedAt  *xsql.Time `json:"finished_at"`
 	// Snapshot of the run configuration
 	RunArgs              []byte `json:"run_args"`
 	RunLimits            []byte `json:"run_limits"`

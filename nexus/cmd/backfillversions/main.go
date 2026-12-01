@@ -229,6 +229,17 @@ func insertAgentVersion(schema, id string, files, skills []byte) error {
 		SELECT a.id, 1, a.name, a.description, a.config, a.tools_unrestricted, a.skill_discovery,
 		       a.default_language, $2, $3, true, $4, a.created_by
 		FROM `+schema+`.agents a WHERE a.id = $1`, id, files, skills, backfillNote)
+	if err != nil {
+		return err
+	}
+	return raiseVersionCounter(schema, "agents", id, 1)
+}
+
+// raiseVersionCounter keeps the release counter at or above the rows just written. The next release takes
+// last_version + 1, so a counter left at 0 would hand out v1 again and collide with the row this tool created.
+func raiseVersionCounter(schema, table, id string, version int) error {
+	_, err := db.DB.Exec(`UPDATE `+schema+`.`+table+`
+		SET last_version = GREATEST(last_version, $2) WHERE id = $1`, id, version)
 	return err
 }
 
@@ -303,6 +314,11 @@ func backfillSkills(ctx context.Context, st storage.Storage, schema string, dry 
 		if err != nil {
 			_ = st.DeletePrefix(ctx, dir)
 			fmt.Printf("  [skills] %s: failed to write the version row: %v\n", t.name, err)
+			out.failed++
+			continue
+		}
+		if err = raiseVersionCounter(schema, "skills", t.id, 1); err != nil {
+			fmt.Printf("  [skills] %s: version row written but the counter was not raised: %v\n", t.name, err)
 			out.failed++
 			continue
 		}
@@ -412,6 +428,11 @@ func backfillTools(ctx context.Context, st storage.Storage, schema string, dry b
 		if err != nil {
 			_ = st.DeletePrefix(ctx, dir)
 			fmt.Printf("  [customtools] %s: failed to write the version row: %v\n", t.name, err)
+			out.failed++
+			continue
+		}
+		if err = raiseVersionCounter(schema, "custom_tools", t.id, 1); err != nil {
+			fmt.Printf("  [customtools] %s: version row written but the counter was not raised: %v\n", t.name, err)
 			out.failed++
 			continue
 		}

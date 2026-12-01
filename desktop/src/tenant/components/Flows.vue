@@ -76,54 +76,74 @@
           @graph-change="scheduleFindings"
         />
 
-        <!-- 版本面板：与「试运行」同一个右侧浮层（同样的圆角 / 投影 / 上下留白），
-             所以放在 .full-screen-content 里、按 .run-panel 的规则定位。
-             不用 el-drawer —— 那是整屏抽屉，跟编辑器里的面板不是一套视觉语言 -->
+        <!-- version panel: the same right-hand float as the trial run (same radius / shadow / top-bottom gap), which is
+             why it lives in .full-screen-content and follows .run-panel's positioning.
+             Information structure follows the agent / skill / tool version window: a three-state line, then the release
+             block (action plus its explanations), then the history. Each row reads head (no / current tag / time), note,
+             meta, actions - actions get their own line instead of being mixed into the metadata. -->
         <div v-if="versionPanelVisible" class="version-panel">
           <div class="version-panel-header">
             <span class="version-panel-title">{{ t('flow.versionPanel.title') }}</span>
             <el-icon class="version-panel-close" @click="versionPanelVisible = false"><Close /></el-icon>
           </div>
           <div class="version-panel-body">
+            <!-- Three states, same source as the header badge: nothing released / released with unreleased changes /
+                 production matches the canvas -->
+            <div class="ver-status">{{ versionStatusLine }}</div>
+
             <div class="ver-release">
-              <el-input v-model="releaseNote" size="small" maxlength="200" clearable
-                        :placeholder="t('flow.versionPanel.notePlaceholder')" />
-              <el-button size="small" type="primary" :loading="releasing" @click="doRelease">
-                {{ t('flow.versionPanel.publish') }}
-              </el-button>
-              <!-- Unrelease clears is_current only; deleting the flow needs it done first (a release blocks the delete) -->
-              <el-button v-if="releasedVersion" size="small" :loading="unreleasing" @click="doUnrelease">
-                {{ t('flow.versionPanel.unrelease') }}
-              </el-button>
+              <!-- The two actions sit on one line, vertically centred: el-button is inline-flex, so the wrapper is what
+                   keeps them on a shared middle axis whatever their heights or padding turn out to be. -->
+              <div class="ver-release-actions">
+                <!-- The note is asked for in a dialog (see doRelease) instead of an input inside the panel: an inline
+                     input turns "publish" into "publish whatever happens to be in the box". Same shape as the agent /
+                     skill / tool release dialog. -->
+                <el-button size="small" type="primary" :loading="releasing" @click="doRelease">
+                  {{ t('flow.versionPanel.publish') }}
+                </el-button>
+                <!-- Unrelease clears is_current only; deleting the flow needs it done first (a release blocks the delete) -->
+                <el-button v-if="releasedVersion" size="small"
+                           :loading="unreleasing" @click="doUnrelease">
+                  {{ t('flow.versionPanel.unrelease') }}
+                </el-button>
+              </div>
+              <div class="ver-hint">
+                <p>{{ t('flow.versionPanel.publishHint') }}</p>
+                <p>{{ t('flow.versionPanel.publishHint2') }}</p>
+                <p>{{ t('flow.versionPanel.publishHint3') }}</p>
+              </div>
             </div>
-            <div class="ver-hint">
-              {{ t('flow.versionPanel.publishHint') }}
-              {{ t('flow.versionPanel.publishHint2') }}
-              {{ t('flow.versionPanel.publishHint3') }}
-            </div>
+
             <el-empty v-if="!versions.length && !versionLoading" :description="t('flow.versionPanel.empty')" />
             <div v-else v-loading="versionLoading" class="ver-list">
               <div v-for="v in versions" :key="v.version" class="ver-item">
-                <div class="ver-main">
+                <div class="ver-head">
                   <span class="ver-no">v{{ v.version }}</span>
                   <el-tag v-if="v.is_current" size="small" type="success">{{ t('flow.versionPanel.current') }}</el-tag>
-                  <span class="ver-note">{{ v.note || t('flow.versionPanel.noNote') }}</span>
+                  <span class="ver-time">{{ fmtVersionTime(v.created_at) }}</span>
                 </div>
+                <div v-if="v.note" class="ver-note">{{ v.note }}</div>
                 <div class="ver-meta">
-                  <span>{{ v.created_by_name || '—' }}</span>
-                  <span>{{ fmtVersionTime(v.created_at) }}</span>
-                  <!-- 两个动作别混：「切到线上」改的是线上跑的版本；「载入画布」改的是我的草稿。
-                       「载入画布」对当前版本同样有用：丢掉草稿、回到线上那一份 -->
-                  <el-button v-if="!v.is_current" link type="primary" size="small"
+                  <span v-if="v.created_by_name">{{ v.created_by_name }}</span>
+                </div>
+                <div class="ver-actions">
+                  <!-- Read-only preview: the only way to see what a version froze without loading it into the canvas -->
+                  <el-button size="small" text type="primary" @click="doViewVersion(v)">
+                    {{ t('flow.versionPanel.view') }}
+                  </el-button>
+                  <!-- 切到线上 = 只改 is_current：画布不动，适合「刚发布就发现不对」 -->
+                  <el-button size="small" type="primary" plain :disabled="v.is_current"
                              :loading="rollingBack === v.version" @click="doSwitchVersion(v)">
                     {{ t('flow.versionPanel.switchToOnline') }}
                   </el-button>
-                  <el-button link size="small"
-                             :loading="applyingVersion === v.version" @click="doApplyVersion(v)">
+                  <!-- 载入画布 = 该版本写回草稿（线上不动）；对当前版本同样有用：丢掉草稿、回到线上那一份 -->
+                  <el-button size="small" :loading="applyingVersion === v.version" @click="doApplyVersion(v)">
                     {{ t('flow.versionPanel.loadToCanvas') }}
                   </el-button>
-                  <!-- 删除只清历史行：线上（当前版本）与画布都不动，所以当前版本不给删 -->
-                  <el-button v-if="!v.is_current" link type="danger" size="small"
+                  <!-- 删除只清历史行：当前版本是正式调用的定义来源，唯一版本删了就没有历史可回退 -->
+                  <el-button size="small" text type="danger"
+                             :disabled="v.is_current || versions.length <= 1"
+                             :title="versions.length <= 1 && !v.is_current ? t('version.lastOne') : ''"
                              :loading="deletingVersion === v.version" @click="doDeleteVersion(v)">
                     {{ t('flow.versionPanel.delete') }}
                   </el-button>
@@ -211,19 +231,8 @@
       
       <div class="wf-instances-content">
         <div v-if="isLoading" class="loading">{{ t('flow.list.loading') }}</div>
-        <div v-else-if="filteredflows.length === 0" class="no-data">
-          <!-- Empty state has two shapes: the tenant has no flow at all (intro + one next step), or a filter /
-               search matched nothing (one line of text). -->
-          <EmptyGuide v-if="tenantHasNoFlows" class="flow-guide"
-                      :title="t('flow.list.emptyTitle')"
-                      :lead="t('flow.list.emptyTipWhat')"
-                      :steps="[t('flow.list.emptyTipChat'), t('flow.list.emptyTipManual')]">
-            <template #action>
-              <el-button size="small" type="primary" plain @click="addFlow">{{ t('flow.list.emptyCreateFlow') }}</el-button>
-            </template>
-          </EmptyGuide>
-          <template v-else>{{ emptyText }}</template>
-        </div>
+        <!-- 筛选 / 搜索没命中时只留一行提示；"一个工作流都没有"的引导放在列表下方，与技能、智能体列表同款 -->
+        <div v-else-if="filteredflows.length === 0" class="no-data">{{ emptyText }}</div>
         <div v-else class="wf-instances-list">
           <!-- 悬停提示：鼠标进入整张卡片即显示。
                鼠标压到卡片体上的操作浮层时关掉它（见 actionsHovered），避免与按钮自己的 tip 打架 -->
@@ -305,6 +314,20 @@
             </div>
           </el-tooltip>
         </div>
+
+        <!-- 没有任何工作流时，列表下方给出引导（与技能 / 智能体列表同款，按钮沿用页头的「新增工作流」） -->
+        <EmptyGuide v-if="tenantHasNoFlows" class="flow-guide"
+                    :title="t('flow.list.guideTitle')"
+                    :lead="t('flow.list.guideLead')"
+                    :points="[t('flow.list.guidePointCanvas'), t('flow.list.guidePointControl'),
+                              t('flow.list.guidePointNodes'), t('flow.list.guidePointVars'),
+                              t('flow.list.guidePointRun'), t('flow.list.guidePointCall'),
+                              t('flow.list.guidePointExpose')]"
+                    :steps="[t('flow.list.guideStepChat'), t('flow.list.guideStepManual')]">
+          <template #action>
+            <el-button size="small" type="primary" plain @click="addFlow">{{ t('flow.list.newFlow') }}</el-button>
+          </template>
+        </EmptyGuide>
       </div>
     </div>
 
@@ -332,6 +355,131 @@
         <el-button size="small" @click="descDialogVisible = false">{{ t('common.cancel') }}</el-button>
         <el-button size="small" type="primary" @click="confirmDescDialog">{{ t('common.confirm') }}</el-button>
       </template>
+    </el-dialog>
+
+    <!-- Read-only preview of one version: the frozen graph drawn by the canvas in read-only mode, with the definition
+         summary beside it. For a workflow the graph is the definition, so a preview without it could not answer "what did
+         this version look like" - and the only other way to see a graph is Load to canvas, which overwrites the draft.
+         The canvas mounted here is a second instance; the editor's canvas (the draft) is neither unmounted nor written. -->
+    <el-dialog v-model="previewVisible" width="min(1280px, 94vw)" top="5vh" append-to-body
+               class="wf-version-preview">
+      <template #header>
+        <div class="preview-head">
+          <div class="preview-head-text">
+            <span class="preview-title">{{ t('flow.versionPanel.viewTitle', { version: previewVersion }) }}</span>
+            <span class="preview-sub">{{ t('flow.versionPanel.viewIntro') }}</span>
+          </div>
+          <!-- The column is a reading surface, not the point of the preview: one click hands the graph the whole dialog,
+               the same click brings the summary back, and a node click reopens it by itself so nothing can be inspected
+               into a hidden panel. -->
+          <el-tooltip placement="bottom"
+                      :content="t(previewSideOpen ? 'flow.versionPanel.sideHide' : 'flow.versionPanel.sideShow')">
+            <el-button class="preview-side-toggle" text bg size="small"
+                       :aria-label="t(previewSideOpen ? 'flow.versionPanel.sideHide' : 'flow.versionPanel.sideShow')"
+                       :aria-expanded="previewSideOpen"
+                       @click="previewSideOpen = !previewSideOpen">
+              <el-icon><Fold v-if="previewSideOpen" /><Expand v-else /></el-icon>
+            </el-button>
+          </el-tooltip>
+        </div>
+      </template>
+      <div v-loading="previewLoading" class="wf-preview">
+        <template v-if="previewData">
+          <!-- Remounted per version: the canvas hydrates from instanceProps on mount and fits the view once -->
+          <div class="wf-preview-canvas">
+            <Flow :key="`preview-v${previewVersion}`" readonly :instance-props="previewDefinition"
+                  @node-inspect="onPreviewNodeInspect" />
+          </div>
+          <div v-show="previewSideOpen" class="wf-preview-side">
+            <!-- Two tabs, one column: what the version froze, and what one node of it was configured to do. -->
+            <el-tabs v-model="previewSideTab" class="wf-preview-tabs">
+              <el-tab-pane :label="t('flow.versionPanel.tabInfo')" name="info">
+                <!-- Identity is prose, not a field: a label column next to a name it already names costs width for
+                     nothing. The four limits are the opposite - short scalars, two per row - and a boolean reads faster
+                     as a coloured tag than as a two-character yes / no. -->
+                <div class="wf-preview-info">
+                  <div class="info-head">
+                    <div class="info-name">{{ previewData.name }}</div>
+                    <div class="info-desc" :class="{ 'info-muted': !previewData.description }">
+                      {{ previewData.description || t('flow.versionPanel.viewDescriptionEmpty') }}
+                    </div>
+                  </div>
+
+                  <div class="info-grid">
+                    <div class="info-cell">
+                      <span class="info-cell-label">{{ t('flow.versionPanel.viewTimeout') }}</span>
+                      <span class="info-cell-value">{{ previewLimitText(previewData.timeout) }}</span>
+                    </div>
+                    <div class="info-cell">
+                      <span class="info-cell-label">{{ t('flow.versionPanel.viewMaxExec') }}</span>
+                      <span class="info-cell-value">{{ previewLimitText(previewData.max_exec_count) }}</span>
+                    </div>
+                    <div class="info-cell">
+                      <span class="info-cell-label">{{ t('flow.versionPanel.viewStoreRuns') }}</span>
+                      <el-tag size="small" effect="plain" :type="previewData.store_runs ? 'success' : 'info'">
+                        {{ previewBoolText(previewData.store_runs) }}
+                      </el-tag>
+                    </div>
+                    <div class="info-cell">
+                      <span class="info-cell-label">{{ t('flow.versionPanel.viewSessionMemory') }}</span>
+                      <el-tag size="small" effect="plain" :type="previewData.session_memory ? 'success' : 'info'">
+                        {{ previewBoolText(previewData.session_memory) }}
+                      </el-tag>
+                    </div>
+                  </div>
+
+                  <!-- Variables as chips carrying their declared type: a comma-joined line loses the type and breaks a
+                       name across lines. Environment variable values never leave the backend, so only names are here. -->
+                  <div class="info-block">
+                    <span class="info-block-label">{{ t('flow.versionPanel.viewVars') }}</span>
+                    <div v-if="previewFlowVars.length" class="info-tags">
+                      <el-tag v-for="v in previewFlowVars" :key="v.name" size="small" type="info" effect="plain">
+                        {{ v.name }}<span v-if="v.type" class="info-tag-type">{{ v.type }}</span>
+                      </el-tag>
+                    </div>
+                    <span v-else class="info-muted">{{ t('flow.versionPanel.viewVarsEmpty') }}</span>
+                  </div>
+
+                  <div class="info-block">
+                    <span class="info-block-label">{{ t('flow.versionPanel.viewEnvVars') }}</span>
+                    <div v-if="previewEnvVars.length" class="info-tags">
+                      <el-tag v-for="v in previewEnvVars" :key="v.name" size="small" type="info" effect="plain">
+                        {{ v.name }}<span v-if="v.type" class="info-tag-type">{{ v.type }}</span>
+                      </el-tag>
+                    </div>
+                    <span v-else class="info-muted">{{ t('flow.versionPanel.viewVarsEmpty') }}</span>
+                  </div>
+
+                  <!-- Arguments are the one field whose shape is unknown up front, so this is the block that scrolls. -->
+                  <div class="info-block">
+                    <span class="info-block-label">{{ t('flow.versionPanel.viewArgs') }}</span>
+                    <pre v-if="previewArgs" class="wf-preview-args">{{ previewArgs }}</pre>
+                    <span v-else class="info-muted">{{ t('flow.versionPanel.viewArgsEmpty') }}</span>
+                  </div>
+
+                  <div class="wf-preview-note">{{ t('flow.versionPanel.viewCanvasNote') }}</div>
+                </div>
+              </el-tab-pane>
+              <el-tab-pane :label="t('flow.versionPanel.tabNode')" name="node">
+                <!-- The same panel the editor uses, docked and read-only: one rendering, so a field cannot be missing here
+                     and present there. Its writes are no-ops (the canvas has no flow id) and the fieldset blocks the input. -->
+                <PropsPanel
+                  v-if="previewNode"
+                  docked
+                  readonly
+                  :selected-node="previewNode"
+                  :flow-arguments="previewDefinition.arguments || {}"
+                  :flow-limits="previewLimits"
+                  :flow-flow-variables="previewDefinition.flow_vars || {}"
+                  :flow-environment-variables="previewDefinition.env_vars || {}"
+                  @close="previewSideTab = 'info'"
+                />
+                <div v-else class="wf-preview-node-empty">{{ t('flow.versionPanel.tabNodeEmpty') }}</div>
+              </el-tab-pane>
+            </el-tabs>
+          </div>
+        </template>
+      </div>
     </el-dialog>
 
     <!-- Pre-save static check. The findings come from the backend's shared/flowcheck, the same list the agent's
@@ -386,8 +534,9 @@
 import { ref, computed, onMounted, onActivated, onUnmounted, onDeactivated, nextTick, watch, provide } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElButton, ElInput, ElIcon, ElMessage, ElMessageBox, ElDialog } from 'element-plus'
-import { Plus, Search, Refresh, Delete, Grape, Magnet, Management, Paperclip, Connection, Link, HotWater, Share, ArrowLeft, ChromeFilled, Notification, CircleCheck, CircleClose, CircleCloseFilled, WarningFilled, ArrowDown, Close, Upload, Download, Key } from '@element-plus/icons-vue'
+import { Plus, Search, Refresh, Delete, Grape, Magnet, Management, Paperclip, Connection, Link, HotWater, Share, ArrowLeft, ChromeFilled, Notification, CircleCheck, CircleClose, CircleCloseFilled, WarningFilled, ArrowDown, Close, Upload, Download, Key, Fold, Expand } from '@element-plus/icons-vue'
 import adminApi from '../config/admin.js'
+import { api } from '../config/api.js'
 import { getToken } from '../utils/auth.js'
 import { exportEntity } from '../utils/assetTransfer.js'
 import AssetImportDialog from './AssetImportDialog.vue'
@@ -398,9 +547,9 @@ import {
   getProtocolColor, getEndpointTextColor, formatTime, formatDate
 } from '../utils/flowFormat.js'
 import Flow from './flows/Flow.vue'
+import PropsPanel from './flows/flow/PropsPanel.vue'
 import FlowEndpointsPanel from './flows/FlowEndpointsPanel.vue'
 import HelpButton from '../../help/HelpButton.vue'
-import { formatError } from '../../locales'
 import { useEscClose } from '../composables/useEscClose'
 import { formatDateTime } from '@/utils/datetime.js'
 
@@ -609,26 +758,21 @@ const applyFlowDetail = (wfData) => {
   loadVersions()
 }
 
-// 拉一次最新定义。注意后端业务错误的响应也是 HTTP 200，成否看 body.code、编码看 body.error。
+// 拉一次最新定义。失败由请求层按状态码 + 业务码抛错，这里只把 null 当「读不到」。
 const fetchFlowDetail = async (flowId) => {
-  const token = getToken()
-  if (!token) return null
-  const response = await fetch(`${adminApi.flows.base}${flowId}`, {
-    method: 'GET',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${token}`
+  if (!getToken()) return null
+  // 失败一律 return null（调用方都按 null 处理），原因由请求层翻译后直接说出来
+  try {
+    const data = await api.request(`${adminApi.flows.base}${flowId}`)
+    if (!data.data) {
+      ElMessage.error(t('flow.save.loadFailed'))
+      return null
     }
-  })
-  if (!response.ok) {
-    throw new Error(t('flow.save.loadFailed'))
-  }
-  const data = await response.json()
-  if (data.code !== 200 || !data.data) {
-    ElMessage.error(formatError(data) || t('flow.save.loadFailed'))
+    return data.data
+  } catch (e) {
+    ElMessage.error(e.message || t('flow.save.loadFailed'))
     return null
   }
-  return data.data
 }
 
 // ===== 版本 =====
@@ -637,7 +781,6 @@ const fetchFlowDetail = async (flowId) => {
 const versions = ref([])
 const versionPanelVisible = ref(false)
 const versionLoading = ref(false)
-const releaseNote = ref('')
 const releasing = ref(false)
 const unreleasing = ref(false)
 const rollingBack = ref(0)
@@ -662,6 +805,15 @@ const versionTip = computed(() => {
   return t('flow.release.currentTip', { version: releasedVersion.value })
 })
 
+// Three-state line at the top of the panel: the same source as the header badge (releasedVersion / draftDirty), spelled
+// out as a full sentence - the badge can only show "v3" or "v3 · 有改动"
+const versionStatusLine = computed(() => {
+  if (!releasedVersion.value) return t('flow.versionPanel.statusUnreleased')
+  return draftDirty.value
+    ? t('flow.versionPanel.statusDirty', { version: releasedVersion.value })
+    : t('flow.versionPanel.statusClean', { version: releasedVersion.value })
+})
+
 // 只刷新版本状态，不动画布（保存后调用：内容已经落库，但还没发布）
 const refreshVersionState = async () => {
   if (!currentWFId.value) return
@@ -677,22 +829,99 @@ const refreshVersionState = async () => {
 
 const fmtVersionTime = (value) => (value ? (formatDateTime(value) || '—') : '—')
 
-// 后端错误响应也是 HTTP 200，业务码在 body 里（与 fetchFlowDetail 同口径）
+// A business failure is a 400 carrying `error` (same envelope as fetchFlowDetail); the request layer throws it.
 const versionRequest = async (url, options = {}) => {
-  const token = getToken()
-  if (!token) throw new Error(t('flow.save.notSignedIn'))
-  const response = await fetch(url, {
-    ...options,
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${token}`
-    }
-  })
-  if (!response.ok) throw new Error(t('flow.save.requestFailed'))
-  const data = await response.json()
-  if (data.code !== 200) throw new Error(formatError(data) || t('flow.save.requestFailed'))
+  if (!getToken()) throw new Error(t('flow.save.notSignedIn'))
+  // 业务失败由请求层抛（message 已翻译），调用方照旧 try/catch
+  const data = await api.request(url, options)
   return data.data
 }
+
+// Read-only preview of one version: the frozen graph (drawn by the canvas in readonly mode) plus a right-hand column with
+// two tabs - the version's definition, and the properties of whichever node the user clicked.
+const previewVisible = ref(false)
+const previewVersion = ref(0)
+const previewLoading = ref(false)
+const previewData = ref(null)
+const previewSideTab = ref('info')
+const previewSideOpen = ref(true)
+const previewNode = ref(null)
+
+// The canvas owns "which node", this dialog owns "where it is shown": a click switches to the node tab, clicking the pane
+// goes back to the summary. A `null` node means the inspector is empty, not that the tab should disappear.
+const onPreviewNodeInspect = (node) => {
+  previewNode.value = node || null
+  previewSideTab.value = node ? 'node' : 'info'
+  // A node click is the one gesture that always means "show me that node", so it brings a collapsed column back. A pane
+  // click leaves the column alone: hiding it was the reader's own choice, and reopening on every empty click would undo it.
+  if (node) previewSideOpen.value = true
+}
+
+const doViewVersion = async (v) => {
+  previewVersion.value = v.version
+  previewData.value = null
+  previewSideTab.value = 'info'
+  previewSideOpen.value = true
+  previewNode.value = null
+  previewVisible.value = true
+  previewLoading.value = true
+  try {
+    previewData.value = await versionRequest(adminApi.flows.version(currentWFId.value, v.version))
+  } catch (error) {
+    ElMessage.error(error.message || t('flow.versionPanel.viewLoadFailed'))
+  } finally {
+    previewLoading.value = false
+  }
+}
+
+// Variables are declared as { name: { type, ... } }: list them as chips carrying the declared type, which is what "what
+// did this version declare" means. Values of environment variables never leave the backend.
+const previewVarList = (vars) => {
+  const map = vars && typeof vars === 'object' && !Array.isArray(vars) ? vars : {}
+  return Object.keys(map).map((n) => ({ name: n, type: (map[n] && map[n].type) || '' }))
+}
+const previewFlowVars = computed(() => previewVarList(previewData.value?.flow_vars))
+const previewEnvVars = computed(() => previewVarList(previewData.value?.env_vars))
+// `''` rather than a placeholder string: the template decides between the scrolling box and the muted "none" line.
+const previewArgs = computed(() => {
+  const a = previewData.value?.arguments
+  const empty = !a || (Array.isArray(a) ? !a.length : typeof a === 'object' && !Object.keys(a).length)
+  return empty ? '' : JSON.stringify(a, null, 2)
+})
+// -1 is the start node's "this limit is switched off" sentinel - the run then falls back to the system cap. Printing the
+// sentinel reads as a real limit of -1.
+const previewLimitText = (n) => (n === -1 || n === null || n === undefined
+  ? t('flow.versionPanel.viewLimitUnset')
+  : String(n))
+const previewBoolText = (v) => (v ? t('flow.versionPanel.viewBoolYes') : t('flow.versionPanel.viewBoolNo'))
+
+// What the read-only canvas consumes: the same shape the editor's instanceProps has, filled from the frozen version.
+// No `id`: in readonly mode the canvas must not attach to the live debug channel, and an absent id keeps that structural
+// rather than relying on the guard alone.
+const previewDefinition = computed(() => {
+  const d = previewData.value
+  if (!d) return {}
+  return {
+    name: d.name,
+    description: d.description,
+    diagram: d.diagram,
+    arguments: d.arguments,
+    env_vars: d.env_vars,
+    flow_vars: d.flow_vars,
+    timeout: d.timeout,
+    max_exec_count: d.max_exec_count,
+    store_runs: d.store_runs,
+    session_memory: d.session_memory
+  }
+})
+
+// The frozen version row in the shape PropsPanel's start-node form expects (it reads limits, not the version record).
+const previewLimits = computed(() => ({
+  timeout: previewData.value?.timeout ?? -1,
+  max_exec_count: previewData.value?.max_exec_count ?? -1,
+  store_runs: previewData.value?.store_runs !== false,
+  session_memory: previewData.value?.session_memory !== false
+}))
 
 const loadVersions = async () => {
   if (!currentWFId.value) {
@@ -726,9 +955,12 @@ const openVersionPanel = async () => {
   await loadVersions()
 }
 
-// 版本面板是「瞄一眼就走」的浮层：点面板外部任何地方都收起。
-// 排除面板本身、打开它的按钮，以及 confirm / message（它们挂在 body 上，点确认不该连带把面板关掉）。
-// 用 mousedown 而非 click：按下即关，不用等抬手，也不影响画布上的拖拽。
+// The version panel is a "look and leave" float: pressing anywhere outside it puts it away - mousedown rather than
+// click, so it goes on press and a canvas drag is left alone.
+// Excluded: the panel itself, the button that opens it (that one toggles, see openVersionPanel), and the confirm / toast
+// overlays Element Plus teleports to body - pressing a confirmation must not also drop the panel under it.
+// Bound in the CAPTURE phase: the canvas and its nodes stop mousedown / pointerdown propagation (dragging, resizing,
+// handles), so a bubble listener on document never sees a press on a node - which is where people press most.
 const onDocMouseDownCloseVersionPanel = (e) => {
   const target = e.target
   if (!(target instanceof Element)) return
@@ -737,12 +969,12 @@ const onDocMouseDownCloseVersionPanel = (e) => {
 }
 
 watch(versionPanelVisible, (visible) => {
-  if (visible) document.addEventListener('mousedown', onDocMouseDownCloseVersionPanel)
-  else document.removeEventListener('mousedown', onDocMouseDownCloseVersionPanel)
+  if (visible) document.addEventListener('mousedown', onDocMouseDownCloseVersionPanel, true)
+  else document.removeEventListener('mousedown', onDocMouseDownCloseVersionPanel, true)
 })
 
 onUnmounted(() => {
-  document.removeEventListener('mousedown', onDocMouseDownCloseVersionPanel)
+  document.removeEventListener('mousedown', onDocMouseDownCloseVersionPanel, true)
 })
 
 const doRelease = async () => {
@@ -751,13 +983,27 @@ const doRelease = async () => {
     ElMessage.warning({ message: t('flow.save.dirtyBeforePublish'), duration: 3000 })
     return
   }
+  // Ask for the note first: the dialog also states that publishing takes effect immediately, which the panel's inline
+  // input said nowhere. MaxNoteLen is 200 runes server-side (versions.NormalizeNote) - checked here so a long note does
+  // not fail after the dialog has closed.
+  let note = ''
+  try {
+    const r = await ElMessageBox.prompt(t('flow.versionPanel.releasePrompt'), t('flow.versionPanel.releaseTitle'), {
+      confirmButtonText: t('flow.versionPanel.publish'),
+      cancelButtonText: t('common.cancel'),
+      inputPlaceholder: t('flow.versionPanel.notePlaceholder'),
+      inputValidator: (value) => (value || '').length <= 200 || t('flow.versionPanel.noteTooLong')
+    })
+    note = (r.value || '').trim()
+  } catch {
+    return // cancelled
+  }
   releasing.value = true
   try {
     await versionRequest(adminApi.flows.versions(currentWFId.value), {
       method: 'POST',
-      body: JSON.stringify({ note: (releaseNote.value || '').trim() })
+      body: { note }
     })
-    releaseNote.value = ''
     await loadVersions()
     await refreshVersionState()
     ElMessage.success({
@@ -787,7 +1033,7 @@ const doUnrelease = async () => {
   }
   unreleasing.value = true
   try {
-    await versionRequest(adminApi.flows.unrelease(currentWFId.value), { method: 'POST', body: JSON.stringify({}) })
+    await versionRequest(adminApi.flows.unrelease(currentWFId.value), { method: 'POST', body: {} })
     await loadVersions()
     await refreshVersionState()
     ElMessage.success({ message: t('flow.save.unreleased', { version }), duration: 2500 })
@@ -813,7 +1059,7 @@ const doSwitchVersion = async (v) => {
   try {
     await versionRequest(adminApi.flows.rollback(currentWFId.value, v.version), {
       method: 'POST',
-      body: JSON.stringify({})
+      body: {}
     })
     await loadVersions()
     await refreshVersionState()
@@ -844,7 +1090,7 @@ const doApplyVersion = async (v) => {
   try {
     await versionRequest(adminApi.flows.applyVersion(currentWFId.value, v.version), {
       method: 'POST',
-      body: JSON.stringify({})
+      body: {}
     })
     // 画布以服务端为准：载入改的是工作副本，本地画布必须跟着重建
     const wfData = await fetchFlowDetail(currentWFId.value)
@@ -1057,19 +1303,13 @@ const focusFinding = (f) => {
 // null means "no answer" (signed out, endpoint down, an error body): the caller treats that as "do not judge", never as
 // "clean" - a check that cannot run must not turn into a save that silently skips it.
 const requestFindings = async (diagramData) => {
-  const token = getToken()
-  if (!token) return null
+  if (!getToken()) return null
   try {
-    const response = await fetch(adminApi.flows.validate, {
+    const res = await api.request(adminApi.flows.validate, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`
-      },
-      body: JSON.stringify({ diagram: JSON.stringify(diagramData) })
+      body: { diagram: JSON.stringify(diagramData) }
     })
-    if (!response.ok) return null
-    const data = (await response.json())?.data
+    const data = res?.data
     if (!data) return null
     return {
       findings: Array.isArray(data.findings) ? data.findings : [],
@@ -1295,8 +1535,7 @@ const handleSave = async () => {
   }
 
   try {
-    const token = getToken()
-    if (!token) {
+    if (!getToken()) {
       ElMessage.error({
         message: t('flow.save.notSignedIn'),
         duration: 5000,
@@ -1325,13 +1564,9 @@ const handleSave = async () => {
       method = 'POST'
     }
 
-    const response = await fetch(url, {
-      method: method,
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`
-      },
-      body: JSON.stringify({
+    const data = await api.request(url, {
+      method,
+      body: {
         name: instanceProps.value.name,
         diagram: JSON.stringify(diagramData),
         description: instanceProps.value.description,
@@ -1342,51 +1577,36 @@ const handleSave = async () => {
         max_exec_count: flowLimits.max_exec_count ?? -1,
         store_runs: flowLimits.store_runs !== false,
         session_memory: flowLimits.session_memory !== false
-      })
+      }
     })
 
-    if (!response.ok) {
-      throw new Error(t('flow.save.saveFailed'))
-    }
-
-    const data = await response.json()
-    if (data.code === 200) {
-      ElMessage.success({
-        message: currentWFId.value ? t('flow.save.savedUpdated') : t('flow.save.savedCreated'),
-        duration: 700
-      })
-      // 新建成功后必须把 id 回写进 instanceProps：试运行面板的 flowId 取自它
-      // （Flow.vue 里 :flow-id="props.instanceProps?.id"）。只更新 currentWFId 的话，
-      // 界面显示「创建成功」，但点运行会报「缺少工作流实例 ID（flowId）」。
-      // 回写后 Flow.vue 的 watch(props.instanceProps.id) 会顺带同步调试通道的 flowId 与断点。
-      // 更新分支的响应也带 id；两个分支都兜住，返回值才稳定
-      const savedId = data.data?.id || currentWFId.value
-      if (!currentWFId.value && savedId) {
-        currentWFId.value = savedId
-      }
-      if (savedId && instanceProps.value.id !== savedId) {
-        instanceProps.value = { ...instanceProps.value, id: savedId }
-      }
-      // 保存成功后刷新画布的「未保存修改」基线
-      flowRef.value?.snapshotDiagram?.()
-      // 名字已落库：后续再改一次时的对比基准要跟着走，否则同一处改动会重复弹窗提示
-      originalWFName.value = flowName
-      fetchflows()
-      // 保存只改工作副本：头部要立刻显示「v3 · 有改动」，提示还没发布
-      refreshVersionState()
-      return savedId || null
-    }
-    ElMessage.error({
-      message: t('flow.save.saveFailedReason', { msg: formatError(data) }),
-      duration: 5000,
-      offset: 20,
-      showClose: true
+    ElMessage.success({
+      message: currentWFId.value ? t('flow.save.savedUpdated') : t('flow.save.savedCreated'),
+      duration: 700
     })
-    return null
+    // 新建成功后必须把 id 回写进 instanceProps：试运行面板的 flowId 取自它
+    // （Flow.vue 里 :flow-id="props.instanceProps?.id"）。只更新 currentWFId 的话，
+    // 界面显示「创建成功」，但点运行会报「缺少工作流实例 ID（flowId）」。
+    // 回写后 Flow.vue 的 watch(props.instanceProps.id) 会顺带同步调试通道的 flowId 与断点。
+    // 更新分支的响应也带 id；两个分支都兜住，返回值才稳定
+    const savedId = data.data?.id || currentWFId.value
+    if (!currentWFId.value && savedId) {
+      currentWFId.value = savedId
+    }
+    if (savedId && instanceProps.value.id !== savedId) {
+      instanceProps.value = { ...instanceProps.value, id: savedId }
+    }
+    // 保存成功后刷新画布的「未保存修改」基线
+    flowRef.value?.snapshotDiagram?.()
+    // 名字已落库：后续再改一次时的对比基准要跟着走，否则同一处改动会重复弹窗提示
+    originalWFName.value = flowName
+    fetchflows()
+    // 保存只改工作副本：头部要立刻显示「v3 · 有改动」，提示还没发布
+    refreshVersionState()
+    return savedId || null
   } catch (error) {
-    console.error(t('flow.save.saveFailedLog'), error)
     ElMessage.error({
-      message: t('flow.save.saveFailedRetry'),
+      message: t('flow.save.saveFailedReason', { msg: error.message || t('flow.save.saveFailed') }),
       duration: 5000,
       offset: 20,
       showClose: true
@@ -1422,31 +1642,16 @@ const handleSetWFStatus = async (instance, status) => {
     }
   }
   try {
-    const token = getToken()
-    if (!token) {
+    if (!getToken()) {
       ElMessage.error({ message: t('flow.save.notSignedIn'), duration: 5000, offset: 20, showClose: true })
       return
     }
-    const response = await fetch(adminApi.flows.status(instance.id), {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`
-      },
-      body: JSON.stringify({ status })
-    })
-    if (!response.ok) throw new Error(t('flow.save.updateFailed'))
-    const data = await response.json()
-    if (data.code === 200) {
-      instance.status = status
-      ElMessage.success({ message: t('flow.save.statusChanged', { status: meta.text }), duration: 700 })
-      await fetchflows()
-    } else {
-      ElMessage.error({ message: t('flow.save.updateFailedReason', { msg: formatError(data) }), duration: 5000, offset: 20, showClose: true })
-    }
+    await api.request(adminApi.flows.status(instance.id), { method: 'PUT', body: { status } })
+    instance.status = status
+    ElMessage.success({ message: t('flow.save.statusChanged', { status: meta.text }), duration: 700 })
+    await fetchflows()
   } catch (error) {
-    console.error(t('flow.save.statusToggleLog'), error)
-    ElMessage.error({ message: t('flow.save.updateFailedRetry'), duration: 5000, offset: 20, showClose: true })
+    ElMessage.error({ message: t('flow.save.updateFailedReason', { msg: error.message || t('flow.save.updateFailed') }), duration: 5000, offset: 20, showClose: true })
   }
 }
 
@@ -1454,43 +1659,10 @@ const handleSetWFStatus = async (instance, status) => {
 const fetchflows = async () => {
   isLoading.value = true
   try {
-    const token = getToken()
-    if (!token) return
+    if (!getToken()) return
 
-    const response = await fetch(adminApi.flows.base, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`
-      },
-      body: JSON.stringify({ 
-        page: 1, 
-        limit: -1
-      })
-    })
-
-    if (!response.ok) {
-      console.log('fetchflows response status:', response.status, response.statusText)
-      console.log('fetchflows response headers:', [...response.headers.entries()])
-      return
-    }
-
-    try {
-      console.log('fetchflows response status:', response.status, response.statusText)
-      console.log('fetchflows response headers:', [...response.headers.entries()])
-
-      const responseBody = await response.text()
-      console.log('fetchflows response body length:', responseBody.length)
-      console.log('fetchflows response body:', responseBody)
-
-      const data = JSON.parse(responseBody)
-
-      if (data.code === 200) {
-        flowsList.value = data.data.items || []
-      }
-    } catch (jsonError) {
-      console.error(t('flow.save.parseJsonFailed'), jsonError)
-    }
+    const data = await api.request(adminApi.flows.base, { method: 'POST', body: { page: 1, limit: -1 } })
+    flowsList.value = data.data.items || []
   } catch (error) {
     console.error(t('flow.save.loadListFailed'), error)
   } finally {
@@ -1514,8 +1686,7 @@ const handleDeleteFlow = (instance) => {
     }
   ).then(async () => {
     try {
-      const token = getToken()
-      if (!token) {
+      if (!getToken()) {
         ElMessage.error({
         message: t('flow.save.notSignedIn'),
         duration: 5000,
@@ -1525,38 +1696,16 @@ const handleDeleteFlow = (instance) => {
         return
       }
 
-      const response = await fetch(`${adminApi.flows.base}/${instance.id}`, {
-        method: 'DELETE',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
-        }
+      await api.request(`${adminApi.flows.base}/${instance.id}`, { method: 'DELETE' })
+      ElMessage.success({
+        message: t('flow.save.deleted'),
+        duration: 700
       })
-
-      if (!response.ok) {
-        throw new Error(t('flow.save.deleteFailed'))
-      }
-
-      const data = await response.json()
-      if (data.code === 200) {
-        ElMessage.success({
-          message: t('flow.save.deleted'),
-          duration: 700
-        })
-        // 刷新工作流列表
-        fetchflows()
-      } else {
-        ElMessage.error({
-          message: t('flow.save.deleteFailedReason', { msg: formatError(data) }),
-          duration: 5000,
-          offset: 20,
-          showClose: true
-        })
-      }
+      // 刷新工作流列表
+      fetchflows()
     } catch (error) {
-      console.error(t('flow.save.deleteFailedLog'), error)
       ElMessage.error({
-        message: t('flow.save.deleteFailedRetry'),
+        message: t('flow.save.deleteFailedReason', { msg: error.message || t('flow.save.deleteFailed') }),
         duration: 5000,
         offset: 20,
         showClose: true
@@ -1877,17 +2026,20 @@ onActivated(() => {
   background: #fffbe6;
 }
 
-/* ===== 版本面板 ===== */
-/* 这里的一整套数值都抄自 RunPanel 的 .run-panel：
-   同一个位置（右侧贴边）、同样的上下留白、同样的圆角与左侧投影，两个浮层才能互换而不跳动 */
+/* ===== version panel ===== */
+/* Geometry copied from RunPanel's .run-panel: same place (right edge), same top-bottom gap, same radius and left shadow,
+   so the two floats can replace each other without a jump. Width is the one deliberate difference, see below. */
 .version-panel {
   position: absolute;
   z-index: 100;
-  /* right 留出 .full-screen-content 的 padding-right，右边缘与画布齐平 */
+  /* right leaves .full-screen-content's padding-right, so the panel's edge lines up with the canvas */
   right: 10px;
   top: 2%;
   bottom: 2%;
-  width: 360px;  /* 与 RunPanel 的默认宽度一致 */
+  /* Wider than RunPanel's 360: a row here carries four action buttons plus a status line and three hints, which at 360
+     left the buttons crammed on one line with no breathing room. The run panel can be dragged wider by its left edge;
+     this one is fixed. 420 matches the agent / tool version window. */
+  width: 420px;
   background: #ffffff;
   border-radius: 8px 0 0 8px;
   box-shadow: -4px 0 20px rgba(0, 0, 0, 0.2);
@@ -1929,37 +2081,62 @@ onActivated(() => {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 4px 16px 16px;
+  padding: 16px;
+  /* Same scrollbar treatment as the agent version window: reserve the gutter so the content cannot jump sideways */
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+}
+
+/* Three-state line: the same grey box as the agent window's .version-status */
+.ver-status {
+  font-size: 12px;
+  color: #606266;
+  background: #f5f7fa;
+  border-radius: 4px;
+  padding: 8px 10px;
+  line-height: 1.5;
 }
 
 .ver-release {
+  margin: 12px 0;
+}
+
+/* One line, vertically centred: the two actions read left to right, and a column doubled the block's height for nothing */
+.ver-release-actions {
   display: flex;
-  gap: 8px;
   align-items: center;
-  margin-bottom: 8px;
+  gap: 8px;
 }
 
 .ver-hint {
+  margin-top: 8px;
   font-size: 12px;
   line-height: 1.6;
-  color: #8c8c8c;
-  margin-bottom: 16px;
+  color: #909399;
+}
+
+.ver-hint p {
+  margin: 0 0 4px;
+}
+
+.ver-hint p:last-child {
+  margin-bottom: 0;
 }
 
 .ver-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  min-height: 80px;
+  gap: 10px;
+  min-height: 60px;
 }
 
 .ver-item {
-  border: 1px solid #f0f0f0;
-  border-radius: 8px;
+  border: 1px solid #ebeef5;
+  border-radius: 6px;
   padding: 10px 12px;
 }
 
-.ver-main {
+.ver-head {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1967,25 +2144,36 @@ onActivated(() => {
 
 .ver-no {
   font-weight: 600;
+  font-size: 13px;
   font-variant-numeric: tabular-nums;
-  color: #262626;
+}
+
+.ver-time {
+  margin-left: auto;
+  font-size: 12px;
+  color: #909399;
 }
 
 .ver-note {
+  margin-top: 6px;
   font-size: 12px;
-  color: #595959;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  color: #606266;
+  white-space: pre-wrap;
 }
 
 .ver-meta {
-  display: flex;
-  align-items: center;
-  gap: 12px;
   margin-top: 6px;
+  display: flex;
+  gap: 10px;
   font-size: 12px;
-  color: #8c8c8c;
+  color: #909399;
+}
+
+.ver-actions {
+  margin-top: 8px;
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 /* ===== 窄屏分层降级（档位由 useHeaderCompact 计算） ===== */
@@ -2219,10 +2407,6 @@ onActivated(() => {
   background-color: transparent;
   padding: 0px;
   overflow-y: auto;
-  /* Column flex so the empty state can take the leftover height and sit in the middle of the pane; the card grid
-     keeps its own height (flex-shrink: 0 below) and this container still does the scrolling. */
-  display: flex;
-  flex-direction: column;
 }
 
 .loading, .no-data {
@@ -2232,20 +2416,11 @@ onActivated(() => {
   font-size: 14px;
 }
 
-/* Empty state sits in the middle of the pane, not just under the header: a block pinned to the top reads like a
-   stray paragraph on a wide screen. Same shape as Running / Endpoints (title + one line of purpose + one step). */
-.no-data {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-}
-
-/* The shared guide is a flex item inside the centered pane: cap its width so the cards do not stretch across a
-   1200px content area. */
+/* The shared guide sits under whatever the list shows: the cards, or the one-line empty hint.
+   It takes the full list width -- the card grid inside EmptyGuide keeps the line length readable.
+   Same rule as .agent-guide / .skill-guide. */
 .flow-guide {
-  max-width: 620px;
+  margin-top: 14px;
 }
 
 /* 工作流实例列表：与技能卡片同口径（200 这一档能让 1200px 内容区排下 5 列） */
@@ -2254,8 +2429,6 @@ onActivated(() => {
   grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
   gap: 14px;
   align-content: start;
-  /* The pane is a flex column now; the grid must keep its content height and let the pane scroll instead */
-  flex-shrink: 0;
 }
 
 .wf-instance-card {
@@ -2478,5 +2651,298 @@ onActivated(() => {
 
 .wf-instances-content:hover::-webkit-scrollbar-thumb {
   background: #c1c1c1;
+}
+
+/* ===== version preview: read-only canvas + definition summary ===== */
+/* el-dialog is teleported to body and its internals carry no scope id of this component, hence :global */
+/* The dialog defines its own height instead of letting a fixed-height stage define it. `.el-overlay-dialog` is the one that
+   scrolls, and it scrolls silently behind a modal: a stage in `vh` plus the header, the dialog's own 16px padding and the
+   default 50px bottom margin add up past a short window, and the resulting scrollbar reads as the page having scrolled.
+   Now 5vh top offset + 7vh of air at the bottom is the whole vertical budget, with 2vh of slack for a horizontal scrollbar
+   (`vh` does not subtract one) - the dialog therefore cannot outgrow the viewport, however short it is. */
+:global(.wf-version-preview) {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  height: calc(100vh - 12vh);
+  margin-bottom: 0;
+  overflow: hidden;
+}
+
+:global(.wf-version-preview .el-dialog__header) {
+  margin: 0;
+  flex-shrink: 0;
+  padding: 10px 16px;
+  border-bottom: 1px solid #ebeef5;
+}
+
+/* The body takes whatever the header leaves, and the stage inside fills it: every scroll that can happen stays inside the
+   canvas, the summary column or the node form. */
+:global(.wf-version-preview .el-dialog__body) {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  padding: 12px;
+  background: #f5f7fa;
+  overflow: hidden;
+}
+
+/* Title block on the left, the column toggle on the right; the row keeps clear of the dialog's own close button. */
+.preview-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding-right: 32px;
+}
+
+.preview-head-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* Square, quiet, and in the header rather than over the graph: the canvas is what a preview is for, and a button pinned
+   to it would be the first thing to hide a node. */
+.preview-side-toggle {
+  flex-shrink: 0;
+  margin-top: -2px;
+  color: #606266;
+}
+
+.preview-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #000;
+}
+
+.preview-sub {
+  font-size: 12px;
+  color: #909399;
+  line-height: 1.5;
+}
+
+/* The stage fills the dialog body rather than defining its own viewport height: the canvas keeps its size, the summary
+   scrolls by itself, and the dialog's box stays what the rule above says it is. */
+.wf-preview {
+  flex: 1;
+  display: flex;
+  gap: 12px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.wf-preview-canvas {
+  flex: 1;
+  min-width: 0;
+  background: #fff;
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+/* Wide enough for the node forms (they wrap badly below ~460px); the canvas keeps the rest of the dialog. */
+.wf-preview-side {
+  width: 460px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: #fff;
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.wf-preview-tabs {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.wf-preview-tabs :deep(.el-tabs__header) {
+  margin: 0;
+  padding: 0 12px;
+}
+
+.wf-preview-tabs :deep(.el-tabs__content) {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.wf-preview-tabs :deep(.el-tab-pane) {
+  height: 100%;
+}
+
+/* One scroll port for the whole tab: sections stack with a gap instead of running together as table rows. */
+.wf-preview-info {
+  height: 100%;
+  overflow-y: auto;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.info-head {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.info-name {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: #303133;
+  overflow-wrap: anywhere;
+}
+
+.info-desc {
+  font-size: 12px;
+  line-height: 1.6;
+  color: #606266;
+  overflow-wrap: anywhere;
+}
+
+/* Two per row: the four limits are short scalars, and one per line pushed three of them below the fold in a 460px column. */
+.info-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.info-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  min-width: 0;
+  padding: 8px 10px;
+  background: #fafbfc;
+  border: 1px solid #ebeef5;
+  border-radius: 6px;
+}
+
+.info-cell-label,
+.info-block-label {
+  font-size: 11px;
+  line-height: 1.4;
+  color: #909399;
+}
+
+.info-cell-value {
+  font-size: 13px;
+  color: #303133;
+  font-variant-numeric: tabular-nums;
+}
+
+.info-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.info-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+}
+
+/* A long variable name shrinks its own chip instead of pushing the row past the column edge. */
+.info-tags :deep(.el-tag) {
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.info-tag-type {
+  margin-left: 4px;
+  color: #a8abb2;
+}
+
+.info-muted {
+  font-size: 12px;
+  color: #a8abb2;
+}
+
+.wf-preview-node-empty {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 24px;
+  font-size: 13px;
+  color: #909399;
+  text-align: center;
+}
+
+/* The box that scrolls: arguments are the one field with an unknown shape. */
+.wf-preview-args {
+  margin: 0;
+  max-height: 180px;
+  overflow: auto;
+  padding: 8px 10px;
+  background: #fafbfc;
+  border: 1px solid #ebeef5;
+  border-radius: 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #303133;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* Quiet scrollbars, the rule the node panel already applies to its forms: the bar appears when the pointer is inside the
+   box that scrolls, not before. Both are always-scrollable surfaces - a definition can be long, arguments can be long - so
+   a permanent stripe would be the default look of the tab instead of a hint that there is more below. The track stays
+   reserved in the fallback below, so revealing the thumb never reflows the text under the pointer. */
+.wf-preview-info,
+.wf-preview-args {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+
+.wf-preview-info:hover,
+.wf-preview-args:hover {
+  scrollbar-color: #c1c1c1 transparent;
+}
+
+/* Chrome before 121 ignores scrollbar-color; these are the fallback, not a duplicate. */
+.wf-preview-info::-webkit-scrollbar,
+.wf-preview-args::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.wf-preview-info::-webkit-scrollbar-track,
+.wf-preview-args::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.wf-preview-info::-webkit-scrollbar-thumb,
+.wf-preview-args::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 4px;
+}
+
+.wf-preview-info:hover::-webkit-scrollbar-thumb,
+.wf-preview-args:hover::-webkit-scrollbar-thumb {
+  background: #c1c1c1;
+}
+
+/* An explanation now, not a warning: the graph is right there, this only says how to leave it. `margin-top: auto` pins it
+   to the bottom while the content is short and collapses the moment the tab scrolls. */
+.wf-preview-note {
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid #f0f2f5;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #909399;
 }
 </style>

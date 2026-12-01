@@ -15,6 +15,9 @@
        desktop/src/locales/index.js formatError). A handler without a code always leaks its hardcoded msg
        into the UI, and so does an ErrCode whose code is missing from a bundle. The ErrJSON helper was
        removed from tools/xhttp in 2026-11; section 3 below stays as a tripwire in case it comes back.
+       Section 5b goes one level deeper, because a code being present is not the same as its sentence being
+       usable: the two bundles must carry the same keys, every `{name}` in a sentence must be filled by the
+       call site that emits it, and the domain table in error-codes.md must match the bundle's sections.
 
     3. The other direction: user-facing copy that never reaches a locale bundle. Section 7 scans the
        desktop sources with comments stripped, because "the file contains N lines of Chinese" counts
@@ -38,7 +41,9 @@
 
     -Gate narrows that to the checks that are unambiguous and finishes with an exit code: Chinese comments
     anywhere, Chinese outside comments in a Go file that is not a test, un-bundled Chinese copy in the
-    desktop sources, ErrJSON, a Chinese msg on an ErrCode line, a finding code without wording (or a
+    desktop sources, ErrJSON, a Chinese msg on an ErrCode line, an emitted error code with no entry in
+    either bundle, a key carried by one bundle and not the other, a bundle placeholder the call site never
+    fills, a domain that error-codes.md documents but error.json lacks, a finding code without wording (or a
     wording without a code), and a node type without a doc page or palette label. Test fixtures are
     allowed - they are data, and the whole point of the split above is that they are not a todo list. The
     remaining exceptions are the short allowlists in the script, each with its reason.
@@ -87,18 +92,23 @@ function Get-GoFiles {
     return ($files | Sort-Object FullName -Unique)
 }
 
-function Flatten-Locale {
+function Get-LocaleMap {
+    # Flattened key -> string value. The value is needed, not just the key: the placeholder check compares the
+    # `{name}` in the sentence with the params the call site actually passes.
     param($Object, [string]$Prefix = '')
 
+    $map = @{}
     foreach ($prop in $Object.PSObject.Properties) {
         if ($Prefix) { $key = "$Prefix.$($prop.Name)" } else { $key = $prop.Name }
         if ($prop.Value -is [System.Management.Automation.PSCustomObject]) {
-            Flatten-Locale -Object $prop.Value -Prefix $key
+            $inner = Get-LocaleMap -Object $prop.Value -Prefix $key
+            foreach ($kv in $inner.GetEnumerator()) { $map[$kv.Key] = $kv.Value }
         }
         else {
-            $key
+            $map[$key] = [string]$prop.Value
         }
     }
+    return $map
 }
 
 $byModule = @{}
@@ -106,6 +116,7 @@ $commentLines = @{}     # full name -> count of // lines containing Chinese
 $otherLines = @{}       # full name -> count of non-comment lines containing Chinese
 $msgChinese = @{}       # full name -> count of ErrCode lines containing Chinese
 $codes = @{}            # error code -> first file that emits it
+$codeSites = @()        # error code emission sites plus the params they fill, for the placeholder check
 $errJSON = @{}          # full name -> count
 $errCodeTotal = 0
 $displayHits = @()
@@ -162,6 +173,35 @@ foreach ($name in $Module) {
             if (-not $codes.ContainsKey($code)) { $codes[$code] = $rel }
         }
 
+        # The same call site, this time keeping the params map. A placeholder the bundle prints but the site never
+        # fills renders as the literal "ref {ref} is invalid" - the one error shape a user reads as a defect. Only
+        # single-line literals are read (a wrapped gin.H is skipped, so this is a lower bound like the rest).
+        foreach ($m in [regex]::Matches($raw, 'xhttp\.ErrCode(?:Data|Quota)?\(\s*c\s*,\s*"([A-Za-z0-9_.\-]+)"\s*,\s*(nil|(?:gin\.H|map\[string\](?:string|any|interface\s*\{\s*\}))\s*\{([^}]*)\})')) {
+            $names = @()
+            foreach ($k in [regex]::Matches($m.Groups[3].Value, '"([A-Za-z0-9_]+)"\s*:')) {
+                $names += $k.Groups[1].Value
+            }
+            $codeSites += [pscustomobject]@{ Code = $m.Groups[1].Value; Params = $names; File = $rel }
+        }
+
+        # The RPC/MCP envelope puts the business code in the fourth argument (the second is the JSON-RPC request id,
+        # the third the protocol-level code), so the pattern above never saw these: a live entry such as
+        # flow.not_released was reported as "never emitted" and a typo here would have shipped unverified.
+        foreach ($m in [regex]::Matches($raw, 'writeRPCErrorCode\(\s*[^,()]+,\s*[^,()]+,\s*[^,()]+,\s*"([A-Za-z0-9_.\-]+)"')) {
+            $code = $m.Groups[1].Value
+            if (-not $codes.ContainsKey($code)) { $codes[$code] = $rel }
+        }
+
+        # A ConfigError carries its code as a struct field and reaches the UI as error.data.error, so both patterns
+        # above miss it. Only the declaring file is scanned: "Code:" is too generic a field name to match repo-wide
+        # without picking up unrelated structs.
+        if ($rel -like '*service\agent\config_error.go') {
+            foreach ($m in [regex]::Matches($raw, 'Code:\s*"([A-Za-z0-9_.\-]+)"')) {
+                $code = $m.Groups[1].Value
+                if (-not $codes.ContainsKey($code)) { $codes[$code] = $rel }
+            }
+        }
+
         # Backend text handed to the UI as a display field rather than through the error envelope.
         # Only exported-style fields (Label / Detail / Reason) and JSON keys count: a lowercase local such as
         # `reason = "未启用"` is prompt-building text for the model, not something a user ever sees.
@@ -212,16 +252,21 @@ Write-Host ("5. error codes: {0} distinct extracted from {1} ErrCode mentions" -
 
 $localeDir = Join-Path $repoRoot 'desktop/src/locales'
 $bundles = @{}
+$bundleDomains = @{}   # every top-level section name, whatever the locale
+$bundleProblems = New-Object System.Collections.Generic.List[string]
 foreach ($locale in @('en', 'zh-CN')) {
     $path = Join-Path $localeDir "$locale/error.json"
     if (-not (Test-Path $path)) {
         Write-Host ("  missing bundle: {0}" -f $path) -ForegroundColor Red
+        $bundleProblems.Add(("desktop/src/locales/{0}/error.json is missing" -f $locale))
         continue
     }
+    $rawBundle = Get-Content -Path $path -Raw -Encoding UTF8 | ConvertFrom-Json
+    foreach ($prop in $rawBundle.error.PSObject.Properties) { $bundleDomains[$prop.Name] = $true }
     $flat = @{}
-    foreach ($key in (Flatten-Locale -Object (Get-Content -Path $path -Raw -Encoding UTF8 | ConvertFrom-Json))) {
+    foreach ($kv in (Get-LocaleMap -Object $rawBundle).GetEnumerator()) {
         # The bundle root is "error", the emitted codes are "agent.not_found".
-        $flat[($key -replace '^error\.', '')] = $true
+        $flat[($kv.Key -replace '^error\.', '')] = $kv.Value
     }
     $bundles[$locale] = $flat
 }
@@ -234,10 +279,80 @@ foreach ($locale in $bundles.Keys) {
     if ($Detailed) { $limit = $missing.Count }
     foreach ($code in ($missing | Select-Object -First $limit)) {
         Write-Host ("    {0}  (first used in {1})" -f $code, $codes[$code]) -ForegroundColor DarkGray
+        $bundleProblems.Add(("error.{0} has no entry in {1} (emitted in {2})" -f $code, $locale, $codes[$code]))
     }
     if ($missing.Count -gt $limit) {
         Write-Host ("    ... {0} more (-Detailed)" -f ($missing.Count - $limit)) -ForegroundColor DarkGray
+        # The report stops at the limit; the gate must still see every one of them.
+        foreach ($code in ($missing | Select-Object -Skip $limit)) {
+            $bundleProblems.Add(("error.{0} has no entry in {1} (emitted in {2})" -f $code, $locale, $codes[$code]))
+        }
     }
+}
+
+# ---------------------------------------------------------------- 5b. bundle shape
+# Three properties of the bundles themselves. Each one is silent when it breaks: a one-sided entry just renders the
+# other language's key lookup as empty, a blank value renders a blank line, and a placeholder the call site never
+# fills renders "ref {ref} is invalid" at the user.
+if ($bundles.ContainsKey('en') -and $bundles.ContainsKey('zh-CN')) {
+    foreach ($key in $bundles['en'].Keys) {
+        if (-not $bundles['zh-CN'].ContainsKey($key)) {
+            $bundleProblems.Add(("error.{0} exists in en but has no zh-CN mirror" -f $key))
+        }
+    }
+    foreach ($key in $bundles['zh-CN'].Keys) {
+        if (-not $bundles['en'].ContainsKey($key)) {
+            $bundleProblems.Add(("error.{0} exists in zh-CN but has no en mirror" -f $key))
+        }
+    }
+}
+foreach ($locale in $bundles.Keys) {
+    foreach ($kv in $bundles[$locale].GetEnumerator()) {
+        if ($kv.Value -and $kv.Value.Trim() -ne '') { continue }
+        $bundleProblems.Add(("error.{0} is empty in {1} (the user gets a blank line)" -f $kv.Key, $locale))
+    }
+}
+
+# A site that passes `nil` or a narrower gin.H than the sentence needs. Only single-line literals are read, so a
+# wrapped params map is skipped - the same lower-bound caveat as everywhere else in this script.
+$seenPlaceholder = @{}
+foreach ($site in $codeSites) {
+    foreach ($locale in $bundles.Keys) {
+        $flat = $bundles[$locale]
+        if (-not $flat.ContainsKey($site.Code)) { continue }
+        foreach ($m in [regex]::Matches($flat[$site.Code], '\{([A-Za-z0-9_]+)\}')) {
+            $need = $m.Groups[1].Value
+            if ($site.Params -contains $need) { continue }
+            $sig = "{0}|{1}|{2}" -f $site.Code, $locale, $need
+            if ($seenPlaceholder.ContainsKey($sig)) { continue }
+            $seenPlaceholder[$sig] = $true
+            $bundleProblems.Add(("error.{0} prints {{{1}}} but the call site never fills it ({2}; first in {3})" -f $site.Code, $need, $locale, $site.File))
+        }
+    }
+}
+
+# The domain table in error-codes.md is the specification and error.json is the implementation; they are written by
+# hand, in different languages, by different people. Comparing them is the only thing that keeps "documented" honest.
+$docPath = Join-Path $repoRoot 'nexus/docs/error-codes.md'
+if (Test-Path $docPath) {
+    $docDomains = @{}
+    foreach ($line in ((Get-Content -Path $docPath -Raw -Encoding UTF8) -split "`r?`n")) {
+        # Only the first column of a table row: the Examples and Notes columns quote codes and config keys
+        # (`flow_configs.max_node_count`), which would otherwise be mistaken for domains.
+        if ($line -notmatch '^\|\s*`') { continue }
+        foreach ($m in [regex]::Matches(($line -split '\|')[1], '`([a-z]+)`')) { $docDomains[$m.Groups[1].Value] = $true }
+    }
+    foreach ($d in $docDomains.Keys) {
+        if ($bundleDomains.ContainsKey($d)) { continue }
+        $bundleProblems.Add(("error-codes.md documents the {0} domain but error.json has no error.{0} section" -f $d))
+    }
+    foreach ($d in $bundleDomains.Keys) {
+        if ($docDomains.ContainsKey($d)) { continue }
+        $bundleProblems.Add(("error.{0} exists but error-codes.md documents no {0} domain" -f $d))
+    }
+}
+else {
+    Write-Host '  error-codes.md: not found (domain table skipped)' -ForegroundColor DarkGray
 }
 
 # "entry never emitted" only means something when every module was scanned: a partial scan
@@ -255,6 +370,22 @@ if ($Module.Count -eq 6) {
 }
 else {
     Write-Host '  entries never emitted: not computed (partial module scan)' -ForegroundColor DarkGray
+}
+
+Write-Host ''
+# The site count is part of the line on purpose: "0 problems" means nothing unless you can see that the placeholder
+# pass actually read something. A regex that silently stopped matching would otherwise look like a clean repo.
+Write-Host ("5b. bundle shape: {0} problem(s), {1} call sites with an inline params map" -f $bundleProblems.Count, $codeSites.Count) -ForegroundColor Yellow
+if ($bundleProblems.Count -gt 0) {
+    $shownProblems = $bundleProblems
+    if (-not $Detailed) { $shownProblems = $bundleProblems | Select-Object -First 20 }
+    foreach ($p in $shownProblems) { Write-Host ("  {0}" -f $p) -ForegroundColor DarkGray }
+    if ($shownProblems.Count -lt $bundleProblems.Count) {
+        Write-Host ("  ... {0} more (-Detailed)" -f ($bundleProblems.Count - $shownProblems.Count)) -ForegroundColor DarkGray
+    }
+}
+else {
+    Write-Host '  codes, mirrors, placeholders and the domain table all agree' -ForegroundColor DarkGray
 }
 
 Write-Host ''
@@ -459,6 +590,9 @@ foreach ($f in $errJSON.Keys) {
 foreach ($f in $msgChinese.Keys) {
     $gateProblems.Add(("an ErrCode msg contains Chinese: {0} ({1} call(s))" -f $f, $msgChinese[$f]))
 }
+foreach ($p in $bundleProblems) {
+    $gateProblems.Add($p)
+}
 foreach ($p in $findingProblems) {
     $gateProblems.Add($p)
 }
@@ -473,7 +607,7 @@ if ($Gate) {
         foreach ($p in $gateProblems) { Write-Host ("  - " + $p) -ForegroundColor Red }
         exit 1
     }
-    Write-Host 'GATE PASSED: no Chinese in comments, no Chinese in non-test Go sources beyond the allowlist, no un-bundled desktop copy, no ErrJSON, no Chinese msg, every finding code has a wording, every node type has a doc page and a label' -ForegroundColor Green
+    Write-Host 'GATE PASSED: no Chinese in comments, no Chinese in non-test Go sources beyond the allowlist, no un-bundled desktop copy, no ErrJSON, no Chinese msg, every error code has an entry in both bundles, the two bundles mirror each other, no placeholder is left unfilled, every documented domain exists, every finding code has a wording, every node type has a doc page and a label' -ForegroundColor Green
 }
 
 Write-Host ''

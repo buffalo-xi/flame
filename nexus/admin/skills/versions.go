@@ -8,8 +8,8 @@ package skills
 // versions/agents/<agent>/v<n>/skills/<skill>/). The reasoning is in nexus/docs/terminology.md:
 // a private skill is the only content the agent itself can write, so giving it an independent
 // version number plus self-release rights would be a back door; bundling it into the agent version
-// means a skill change only takes effect through an agent release, consistent with D32's "no
-// self-release".
+// means a skill change only takes effect through an agent release, consistent with D32's rule that
+// an agent's own edits are not live until someone releases them.
 
 import (
 	"context"
@@ -145,9 +145,9 @@ func ReleaseSkillVersion(c *gin.Context) {
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	var status int
-	if err := tx.QueryRow(`SELECT status FROM `+info.Schema+`.skills WHERE id = $1 FOR UPDATE`, s.ID).
-		Scan(&status); err != nil {
+	var status, lastVersion int
+	if err := tx.QueryRow(`SELECT status, last_version FROM `+info.Schema+`.skills WHERE id = $1 FOR UPDATE`, s.ID).
+		Scan(&status, &lastVersion); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			xhttp.ErrCode(c, "skill.not_found", nil, "Skill not found", "")
 			return
@@ -160,9 +160,9 @@ func ReleaseSkillVersion(c *gin.Context) {
 		return
 	}
 
-	var next int
-	if err := tx.QueryRow(`SELECT COALESCE(MAX(version),0)+1 FROM `+skillVersionTable(info.Schema)+
-		` WHERE skill_id = $1`, s.ID).Scan(&next); err != nil {
+	// last_version, not MAX(version): a pruned row must not hand its number to different content later.
+	next := lastVersion + 1
+	if _, err := tx.Exec(`UPDATE `+info.Schema+`.skills SET last_version = $2 WHERE id = $1`, s.ID, next); err != nil {
 		xhttp.ErrCode(c, "common.internal", nil, err.Error(), "")
 		return
 	}
@@ -417,9 +417,11 @@ func RollbackSkillVersion(c *gin.Context) {
 // DeleteSkillVersion DELETE /skills/:id/versions/:version
 //
 // History only: the current version is refused (it is the definition source of live calls) and so
-// is the only version (there is nothing to switch to).
-// Directory first, row second: numbers are never reused, and a row without its directory would
-// make the next release hit ErrVersionExists.
+// is the last remaining version, released or not (an empty history has nothing to roll back to).
+// Directory first, row second: a row without its directory is a version that cannot be rolled back to
+// (the files are what a rollback reads), while a directory left behind by a failed delete is invisible
+// garbage - and it cannot collide with a future release, because numbers are never reused
+// (next = last_version + 1).
 // UnreleaseSkillVersion POST /skills/:id/versions/unrelease
 //
 // Clears is_current only: the version row and its directory stay, the draft files stay, and the agents' catalogs simply
@@ -502,17 +504,19 @@ func DeleteSkillVersion(c *gin.Context) {
 		xhttp.ErrCode(c, "common.internal", nil, err.Error(), "")
 		return
 	}
+	// The history keeps at least one row whether or not it is released. This check sits outside the is_current branch
+	// on purpose: after an unrelease nothing is current, and that is exactly when the last row used to be deleted.
+	var total int
+	if err := tx.QueryRow(`SELECT count(*) FROM `+skillVersionTable(info.Schema)+
+		` WHERE skill_id = $1`, s.ID).Scan(&total); err != nil {
+		xhttp.ErrCode(c, "common.internal", nil, err.Error(), "")
+		return
+	}
+	if total <= 1 {
+		xhttp.ErrCode(c, "skill.last_version_undeletable", gin.H{"version": target}, fmt.Sprintf("v%d is the only version and cannot be deleted; release a new version first if the history needs cleaning up", target), "")
+		return
+	}
 	if isCurrent {
-		var total int
-		if err := tx.QueryRow(`SELECT count(*) FROM `+skillVersionTable(info.Schema)+
-			` WHERE skill_id = $1`, s.ID).Scan(&total); err != nil {
-			xhttp.ErrCode(c, "common.internal", nil, err.Error(), "")
-			return
-		}
-		if total <= 1 {
-			xhttp.ErrCode(c, "skill.last_version_undeletable", gin.H{"version": target}, fmt.Sprintf("v%d is the only version and cannot be deleted; release a new version first if the history needs cleaning up", target), "")
-			return
-		}
 		xhttp.ErrCode(c, "version.in_use", nil, versions.ErrCannotDeleteCurrentVersion.Error(), "")
 		return
 	}

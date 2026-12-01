@@ -20,6 +20,8 @@
     "colSession": "Session",
     "filterThisSession": "Filter by this session",
     "colEntry": "Entry",
+    "colVersion": "Version",
+    "versionDraft": "Draft",
     "colStatus": "Status",
     "colDuration": "Duration",
     "colNodes": "Nodes",

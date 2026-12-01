@@ -15,7 +15,7 @@ src/
 └─ platform/                 ★ this subtree (can be lifted out whole)
     ├─ README.md             this file
     ├─ auth.js               platform session (app_flame_mgmt_token / app_flame_mgmt_user)
-    ├─ api.js                the /platform/* request layer (unwraps {code,msg,data} uniformly)
+    ├─ api.js                the /platform/* calls — a configuration of src/net/client.js (session, prefix, `data` unwrap)
     ├─ PlatformApp.vue       console shell (top bar identical to the tenant main window: logo + icon-pill nav + avatar/logout;
     │                        grey content area with white cards; routes by role to AdminConsole / MyTenantsView)
     ├─ assets/pic/flame.png  top-bar logo (a copy of the tenant one, to avoid a cross-subtree import)
@@ -39,7 +39,8 @@ src/
 ## Boundary rules (bind every change in this subtree)
 
 **Allowed imports**: `vue`, `element-plus`, files in the same directory, `src/mode.js`, and the neutral root modules both subtrees
-share — `src/locales/**`, `src/help/**` (help drawer + topic registry; it pulls `src/utils/markdown.js` and
+share — `src/locales/**`, `src/net/**` (the shared request layer; each subtree injects its own session, so neither
+reads the other's token), `src/help/**` (help drawer + topic registry; it pulls `src/utils/markdown.js` and
 `src/composables/useEscClose.js`, which are neutral for the same reason)
 
 **Forbidden imports**
@@ -107,14 +108,19 @@ database on every call).
 
 ## Contract with the backend
 
-- Success: `{code:200, msg, data}` → `request()` returns `data` directly
-- Business failure: `{code:400, msg}` → throws `ApiError(msg)`
-- Unauthorized / forbidden: HTTP `401` / `403` + `{error, message}` → throws `ApiError(message, status)`
-  - a `401` also clears the local session and the shell returns to the login page
-- Conflict: HTTP `409` + `{error:"conflict", message}` → throws `ApiError(message, 409)`
+- Success: `{data, trace}` at HTTP 200 → the client resolves to `data` directly
+- Business failure: `{error, params, data, trace}` at HTTP 400 (or 507 for an exhausted quota) → throws `RequestError`,
+  carrying `status` / `error` / `params` / `data`
+- Unauthorized / forbidden: HTTP `401` / `403` + `{reason, message}` → throws `RequestError`, carrying `status`
+  - a `401` also clears the local session and the shell returns to the login page; it is always reported in the console's
+    own session-expired wording, because the gateway's `message` is an English phrase
+- Conflict: HTTP `409` + `{reason:"conflict", message}` → throws `RequestError` with `status: 409`
   (a schema taken between check and create goes this way: report it, discover a new value, **keep the dialog open**, and
   provision again once the operator confirms)
 - Request prefix: `${apiBase}/platform` (in dev `apiBase=/nexus`, proxied to the backend by vite)
+- The protocol itself (session header, JSON encoding, "did this fail", the sentence shown for it) is `src/net/client.js`;
+  this file only injects the console's session, its prefix and its `data` unwrap. A screen branches on `err.status`,
+  `err.error` and `err.data` — never on the copy.
 
 ## Still to build
 

@@ -20,8 +20,12 @@ instance is running.
 Filter by flow, initiator, session id, status (succeeded/failed/cancelled) and time range. Twenty rows per
 page, with "load more" appending.
 
-The detail drawer shows: run id, flow, user, session, status, entry, start/end, duration, error, and a node
-table (node, status, duration, error). A run stopped by an `exit` node still counts as succeeded, so the
+The list has a **version** column: a production call records the released version it actually executed, while a
+debug or trial run works on the draft and says "draft". That column is the only evidence for "which version did
+this production run execute" — the timestamp cannot answer it.
+
+The detail drawer shows: run id, flow, user, session, status, entry, version, start/end, duration, error, and a
+node table (node, status, duration, error). A run stopped by an `exit` node still counts as succeeded, so the
 drawer adds a "stop reason" row naming that node (the node table also shows it) — that is the only way to
 tell "ran to the end" from "cut short". **No inputs/outputs, and no re-run** — node variables and logs live
 in the flow editor's run panel. Export to CSV and conditional bulk cleanup are available.

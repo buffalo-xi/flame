@@ -24,7 +24,7 @@
           </div>
         </div>
       </div>
-      <!-- 页面级帮助：十一个分区的分工，以及两处密钥框语义相反 -->
+      <!-- 页面级帮助：十二个分区的分工，以及两处密钥框语义相反 -->
       <HelpButton topic="page-settings" />
     </div>
 
@@ -110,6 +110,13 @@
             <div class="nav-card-count">{{ t('settings.nav.configCount') }}</div>
           </div>
         </div>
+        <div class="nav-card" :class="{ active: activeTab === 'agentPermissions' }" @click="activeTab = 'agentPermissions'">
+          <div class="nav-card-icon"><el-icon><Operation /></el-icon></div>
+          <div class="nav-card-body">
+            <div class="nav-card-title">{{ t('settings.tabs.agentPermissions.title') }}</div>
+            <div class="nav-card-count">{{ t('settings.nav.permissionsCount') }}</div>
+          </div>
+        </div>
       </div>
 
       <!-- 右侧内容（表单侧边面板的定位基准） -->
@@ -171,6 +178,9 @@
                         :api="apiConfig.admin.agentconfigs">
           <template #hint>{{ t('settings.agentHint') }}</template>
         </ConfigTableTab>
+
+        <!-- 智能体权限（platform.tenant_settings）：租户把哪些写动作交给超 Agent -->
+        <AgentPermissionsTab v-show="activeTab === 'agentPermissions'" :active="activeTab === 'agentPermissions'" />
       </div>
     </div>
   </div>
@@ -179,9 +189,8 @@
 <script setup>
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Cpu, Connection, Lock, Link, User, Tools, Search, Odometer, Key } from '@element-plus/icons-vue'
-import apiConfig from '../config/api.js'
-import { getToken } from '../utils/auth.js'
+import { Cpu, Connection, Lock, Link, User, Tools, Search, Odometer, Key, Operation } from '@element-plus/icons-vue'
+import apiConfig, { api } from '../config/api.js'
 import { provideSidePanel } from './settings/useSidePanel.js'
 import LlmTab from './settings/tabs/LlmTab.vue'
 import BindingsTab from './settings/tabs/BindingsTab.vue'
@@ -191,6 +200,7 @@ import ConfigTableTab from './settings/tabs/ConfigTableTab.vue'
 import ServerAuthTab from './settings/tabs/ServerAuthTab.vue'
 import ConnectionTab from './settings/tabs/ConnectionTab.vue'
 import GlobalVarsTab from './settings/tabs/GlobalVarsTab.vue'
+import AgentPermissionsTab from './settings/tabs/AgentPermissionsTab.vue'
 import { useBindings } from './settings/useBindings.js'
 import { useUsers } from './settings/useUsers.js'
 import HelpButton from '../../help/HelpButton.vue'
@@ -215,7 +225,7 @@ watch(() => props.tab, (v) => {
 // 做成 computed：切语言时这两行要跟着变（原来的静态对象只会在启动时取一次语言）。
 const TAB_KEYS = [
   'llm', 'mcp', 'rpc', 'mcpserverconfig', 'rpcserverconfig', 'svcauthbindings',
-  'users', 'globalVars', 'tenantQuota', 'flowConfig', 'agentConfig'
+  'users', 'globalVars', 'tenantQuota', 'flowConfig', 'agentConfig', 'agentPermissions'
 ]
 const tabMeta = computed(() => Object.fromEntries(TAB_KEYS.map((k) => [k, {
   title: t(`settings.tabs.${k}.title`),
@@ -304,7 +314,7 @@ const userOverrideNames = computed(() => USER_OVERRIDE_KEYS.map((key) => ({
 // 名字与关键词都走语言包：英文界面下得能用英文词搜到，故整体做成 computed。
 const PAGE_KEYS = [
   'llm', 'mcp', 'rpc', 'mcpserverconfig',
-  'rpcserverconfig', 'svcauthbindings', 'users', 'tenantQuota'
+  'rpcserverconfig', 'svcauthbindings', 'users', 'tenantQuota', 'agentPermissions'
 ]
 const settingsPages = computed(() => PAGE_KEYS.map((tab) => ({
   tab,
@@ -390,19 +400,13 @@ onUnmounted(() => document.removeEventListener('mousedown', onSearchOutside, tru
 // 统计已启用的鉴权方式数量（仅用于概览卡片）
 const refreshMcpConfigCount = async () => {
   try {
-    const token = getToken()
     const types = ['apikey', 'oauth']
     let enabledCount = 0
-    await Promise.all(types.map(async (t) => {
+    await Promise.all(types.map(async (authType) => {
       try {
-        const res = await fetch(apiConfig.admin.mcpServerConfig.get(t), {
-          method: 'GET',
-          headers: { 'Authorization': `Bearer ${token}` }
-        })
-        if (res.ok) {
-          const d = await res.json()
-          if (d?.data?.is_active) enabledCount++
-        }
+        // 概览卡片上的计数：单类型读不到就当没启用
+        const d = await api.request(apiConfig.admin.mcpServerConfig.get(authType))
+        if (d?.data?.is_active) enabledCount++
       } catch (e) { /* 忽略单类型错误 */ }
     }))
     mcpServerConfigCount.value = enabledCount
@@ -414,19 +418,13 @@ const refreshMcpConfigCount = async () => {
 // 统计 RPC 已启用的鉴权方式数量（仅用于概览卡片）
 const refreshRpcConfigCount = async () => {
   try {
-    const token = getToken()
     const types = ['apikey', 'oauth']
     let enabledCount = 0
-    await Promise.all(types.map(async (t) => {
+    await Promise.all(types.map(async (authType) => {
       try {
-        const res = await fetch(apiConfig.admin.rpcServerConfig.get(t), {
-          method: 'GET',
-          headers: { 'Authorization': `Bearer ${token}` }
-        })
-        if (res.ok) {
-          const d = await res.json()
-          if (d?.data?.is_active) enabledCount++
-        }
+        // 概览卡片上的计数：单类型读不到就当没启用
+        const d = await api.request(apiConfig.admin.rpcServerConfig.get(authType))
+        if (d?.data?.is_active) enabledCount++
       } catch (e) { /* 忽略单类型错误 */ }
     }))
     rpcServerConfigCount.value = enabledCount

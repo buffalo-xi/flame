@@ -58,11 +58,13 @@ UPDATE platform.flow_configs
 -- Agent run limits.
 --   max_output_bytes    262144 (256 KiB) matches maxSessionHistoryBytes, so one truncated record cannot swallow the
 --                       whole conversation budget
---   max_tools           100: a schema-heavy set is allowed on the ceiling, but it must be an explicit choice
+--   max_tools           200: 20 resident + 72 on-demand = 92 must fit in one run, so the ceiling keeps headroom for the
+--                       next groups (a cap below 92 truncates the group a skill was activated for). A schema-heavy set is
+--                       still an explicit choice, not what an unconfigured tenant gets.
 INSERT INTO platform.agent_configs
     (tenant_id, max_iterations, max_call_depth, max_tools, max_output_bytes, max_run_records, max_session_records)
 VALUES
-    ('', 120, 5, 100, 262144, 1000, 200)
+    ('', 120, 5, 200, 262144, 1000, 200)
 ON CONFLICT (tenant_id) DO NOTHING;
 
 -- Resource quotas.

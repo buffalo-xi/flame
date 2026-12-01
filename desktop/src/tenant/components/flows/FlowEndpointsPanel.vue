@@ -155,11 +155,11 @@ import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Delete } from '@element-plus/icons-vue'
 import adminApi from '../../config/admin.js'
+import { api } from '../../config/api.js'
 import { getToken } from '../../utils/auth.js'
 import { getProtocolColor, formatTime } from '../../utils/flowFormat.js'
 import { useEscClose } from '../../composables/useEscClose'
 import { useI18n } from 'vue-i18n'
-import { formatError } from '../../../locales'
 
 const { t } = useI18n()
 
@@ -277,24 +277,15 @@ const openAddEndpointForm = () => {
 const fetchExposedEndpoints = async (targetId, targetType) => {
   exposeLoading.value = true
   try {
-    const token = getToken()
-    if (!token) return
-    const response = await fetch(adminApi.svcEndpoints.base, {
+    if (!getToken()) return
+    const data = await api.request(adminApi.svcEndpoints.base, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`
-      },
-      body: JSON.stringify({
+      body: {
         target_id: targetId,
         target_type: targetType
-      })
+      }
     })
-    if (!response.ok) return
-    const data = await response.json()
-    if (data.code === 200) {
-      exposedEndpoints.value = data.data.items || []
-    }
+    exposedEndpoints.value = data.data.items || []
   } catch (error) {
     console.error(t('flow.endpoints.loadFailed'), error)
   } finally {
@@ -307,14 +298,9 @@ const fetchExposedEndpoints = async (targetId, targetType) => {
 const fetchArgSchema = async () => {
   if (!props.wf?.id) return
   try {
-    const token = getToken()
-    if (!token) return
-    const response = await fetch(`${adminApi.flows.base}${props.wf.id}`, {
-      headers: { 'Authorization': `Bearer ${token}` }
-    })
-    if (!response.ok) return
-    const data = await response.json()
-    if (data.code === 200) argSchema.value = data.data?.arguments || null
+    if (!getToken()) return
+    const data = await api.request(`${adminApi.flows.base}${props.wf.id}`)
+    argSchema.value = data.data?.arguments || null
   } catch (error) {
     // 预览拿不到不影响创建：空着就显示「尚未声明入参」
     console.error(t('flow.endpoints.loadArgsFailed'), error)
@@ -329,8 +315,7 @@ const submitExposeForm = async () => {
   } catch {
     return // 校验失败由表单项自己标红，不再叠一条全局错误
   }
-  const token = getToken()
-  if (!token) {
+  if (!getToken()) {
     ElMessage.error({ message: t('common.loginRequired'), duration: 5000, offset: 20, showClose: true })
     return
   }
@@ -339,48 +324,34 @@ const submitExposeForm = async () => {
   try {
     // 不再提交 config：端点运行时从不读这一列（入参走 input_schema），
     // 让用户手写一段没人消费的 JSON 只会制造误解。
-    const response = await fetch(adminApi.svcEndpoints.create, {
+    await api.request(adminApi.svcEndpoints.create, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`
-      },
-      body: JSON.stringify({
+      body: {
         name: exposeFormData.value.name,
         description: exposeFormData.value.description,
         target_id: props.wf.id,
         target_type: 'flow',
         protocol: exposeFormData.value.protocol
-      })
+      }
     })
 
-    if (!response.ok) {
-      throw new Error(t('flow.endpoints.createFailed'))
+    ElMessage.success({ message: t('flow.endpoints.created'), duration: 700 })
+    // 重置新增表单（保留工作流名称作为默认）
+    exposeFormData.value = {
+      name: props.wf.name || '',
+      description: props.wf.description || '',
+      protocol: 'mcp'
     }
-
-    const data = await response.json()
-    if (data.code === 200) {
-      ElMessage.success({ message: t('flow.endpoints.created'), duration: 700 })
-      // 重置新增表单（保留工作流名称作为默认）
-      exposeFormData.value = {
-        name: props.wf.name || '',
-        description: props.wf.description || '',
-        protocol: 'mcp'
-      }
-      // 刷新端点列表
-      await fetchExposedEndpoints(props.wf.id, 'flow')
-      // 局部更新对应卡片的 is_exposed 状态
-      props.syncCard(props.wf.id, exposedEndpoints.value.map(ep => ({ protocol: ep.protocol, exposed: ep.exposed })))
-      // 端点状态变了，列表要重新拉一次（卡片上的端点与状态 tag 才准）
-      await props.refreshList()
-      // 创建成功后回到端点列表视图
-      showExposeForm.value = false
-    } else {
-      ElMessage.error({ message: t('flow.endpoints.createFailedReason', { msg: formatError(data) }), duration: 5000, offset: 20, showClose: true })
-    }
+    // 刷新端点列表
+    await fetchExposedEndpoints(props.wf.id, 'flow')
+    // 局部更新对应卡片的 is_exposed 状态
+    props.syncCard(props.wf.id, exposedEndpoints.value.map(ep => ({ protocol: ep.protocol, exposed: ep.exposed })))
+    // 端点状态变了，列表要重新拉一次（卡片上的端点与状态 tag 才准）
+    await props.refreshList()
+    // 创建成功后回到端点列表视图
+    showExposeForm.value = false
   } catch (error) {
-    console.error(t('flow.endpoints.createFailed'), error)
-    ElMessage.error({ message: t('flow.endpoints.createFailedRetry'), duration: 5000, offset: 20, showClose: true })
+    ElMessage.error({ message: t('flow.endpoints.createFailedReason', { msg: error.message || t('flow.endpoints.createFailed') }), duration: 5000, offset: 20, showClose: true })
   } finally {
     submitting.value = false
   }
@@ -398,33 +369,21 @@ const handleCancelExposeForm = () => {
 // 切换端点对外开放 / 收回
 const handleToggleEndpointEnabled = async (ep, exposed) => {
   try {
-    const token = getToken()
-    if (!token) {
+    if (!getToken()) {
       ElMessage.error({ message: t('common.loginRequired'), duration: 5000, offset: 20, showClose: true })
       return
     }
-    const response = await fetch(`${adminApi.svcEndpoints.base}/${ep.id}`, {
+    await api.request(`${adminApi.svcEndpoints.base}/${ep.id}`, {
       method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`
-      },
-      body: JSON.stringify({ exposed })
+      body: { exposed }
     })
-    if (!response.ok) throw new Error(t('flow.endpoints.updateFailed'))
-    const data = await response.json()
-    if (data.code === 200) {
-      ep.exposed = exposed
-      ElMessage.success({ message: exposed ? t('flow.endpoints.exposed') : t('flow.endpoints.retracted'), duration: 700 })
-      props.syncCard(props.wf.id, exposedEndpoints.value.map(ep => ({ protocol: ep.protocol, exposed: ep.exposed })))
-      // 端点对外状态变了：列表重新拉一次，卡片上的端点与状态 tag 才准
-      await props.refreshList()
-    } else {
-      ElMessage.error({ message: t('flow.endpoints.updateFailedReason', { msg: formatError(data) }), duration: 5000, offset: 20, showClose: true })
-    }
+    ep.exposed = exposed
+    ElMessage.success({ message: exposed ? t('flow.endpoints.exposed') : t('flow.endpoints.retracted'), duration: 700 })
+    props.syncCard(props.wf.id, exposedEndpoints.value.map(ep => ({ protocol: ep.protocol, exposed: ep.exposed })))
+    // 端点对外状态变了：列表重新拉一次，卡片上的端点与状态 tag 才准
+    await props.refreshList()
   } catch (error) {
-    console.error(t('flow.endpoints.toggleFailed'), error)
-    ElMessage.error({ message: t('flow.endpoints.updateFailedRetry'), duration: 5000, offset: 20, showClose: true })
+    ElMessage.error({ message: t('flow.endpoints.updateFailedReason', { msg: error.message || t('flow.endpoints.updateFailed') }), duration: 5000, offset: 20, showClose: true })
   }
 }
 
@@ -440,31 +399,17 @@ const handleDeleteEndpoint = (ep) => {
     }
   ).then(async () => {
     try {
-      const token = getToken()
-      if (!token) {
+      if (!getToken()) {
         ElMessage.error({ message: t('common.loginRequired'), duration: 5000, offset: 20, showClose: true })
         return
       }
-      const response = await fetch(`${adminApi.svcEndpoints.delete}${ep.id}`, {
-        method: 'DELETE',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
-        }
-      })
-      if (!response.ok) throw new Error(t('flow.endpoints.deleteFailed'))
-      const data = await response.json()
-      if (data.code === 200) {
-        ElMessage.success({ message: t('flow.endpoints.deleted'), duration: 700 })
-        await fetchExposedEndpoints(props.wf.id, 'flow')
-        // 删除后若已无端点，则同步卡片上的端点标记
-        props.syncCard(props.wf.id, exposedEndpoints.value.map(ep => ({ protocol: ep.protocol, exposed: ep.exposed })))
-      } else {
-        ElMessage.error({ message: t('flow.endpoints.deleteFailedReason', { msg: formatError(data) }), duration: 5000, offset: 20, showClose: true })
-      }
+      await api.request(`${adminApi.svcEndpoints.delete}${ep.id}`, { method: 'DELETE' })
+      ElMessage.success({ message: t('flow.endpoints.deleted'), duration: 700 })
+      await fetchExposedEndpoints(props.wf.id, 'flow')
+      // 删除后若已无端点，则同步卡片上的端点标记
+      props.syncCard(props.wf.id, exposedEndpoints.value.map(ep => ({ protocol: ep.protocol, exposed: ep.exposed })))
     } catch (error) {
-      console.error(t('flow.endpoints.deleteFailedLog'), error)
-      ElMessage.error({ message: t('flow.endpoints.deleteFailedRetry'), duration: 5000, offset: 20, showClose: true })
+      ElMessage.error({ message: t('flow.endpoints.deleteFailedReason', { msg: error.message || t('flow.endpoints.deleteFailed') }), duration: 5000, offset: 20, showClose: true })
     }
   }).catch(() => {})
 }
@@ -477,23 +422,14 @@ const handleExposeAll = async () => {
     return
   }
   try {
-    const token = getToken()
-    if (!token) {
+    if (!getToken()) {
       ElMessage.error({ message: t('common.loginRequired'), duration: 5000, offset: 20, showClose: true })
       return
     }
     for (const ep of retracted) {
-      const response = await fetch(`${adminApi.svcEndpoints.base}/${ep.id}`, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
-        },
-        body: JSON.stringify({ exposed: true })
-      })
-      if (!response.ok) throw new Error(t('flow.endpoints.exposeAllFailed'))
-      const data = await response.json()
-      if (data.code !== 200) throw new Error(formatError(data) || t('flow.endpoints.exposeAllFailed'))
+      // request() owns the session header and turns a business failure into a translated error; the two
+      // hand-written checks it replaced (response.ok, then a numeric body.code) are what let the reason get lost.
+      await api.request(`${adminApi.svcEndpoints.base}/${ep.id}`, { method: 'PUT', body: { exposed: true } })
     }
     ElMessage.success({ message: t('flow.endpoints.allExposedDone'), duration: 700 })
     await fetchExposedEndpoints(props.wf.id, 'flow')
@@ -501,43 +437,30 @@ const handleExposeAll = async () => {
     // 端点对外开放不改定义状态（status 与「对外」无关），只刷新卡片上的端点标记
     await props.refreshList()
   } catch (error) {
-    console.error(t('flow.endpoints.exposeAllFailedLog'), error)
-    ElMessage.error({ message: t('flow.endpoints.exposeAllFailedRetry'), duration: 5000, offset: 20, showClose: true })
+    ElMessage.error({ message: t('flow.endpoints.exposeAllFailedReason', { msg: error.message || t('flow.endpoints.exposeAllFailed') }), duration: 5000, offset: 20, showClose: true })
   }
 }
 
 // 全部收回
 const handleRetractAll = async () => {
   try {
-    const token = getToken()
-    if (!token) {
+    if (!getToken()) {
       ElMessage.error({ message: t('common.loginRequired'), duration: 5000, offset: 20, showClose: true })
       return
     }
-    const response = await fetch(adminApi.svcEndpoints.retract, {
+    await api.request(adminApi.svcEndpoints.retract, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`
-      },
-      body: JSON.stringify({
+      body: {
         target_type: 'flow',
         target_id: props.wf.id
-      })
+      }
     })
-    if (!response.ok) throw new Error(t('flow.endpoints.retractFailed'))
-    const data = await response.json()
-    if (data.code === 200) {
-      ElMessage.success({ message: t('flow.endpoints.allRetractedDone'), duration: 700 })
-      await fetchExposedEndpoints(props.wf.id, 'flow')
-      // 全部收回后更新卡片为「仅内部」
-      props.syncCard(props.wf.id, exposedEndpoints.value.map(ep => ({ protocol: ep.protocol, exposed: ep.exposed })))
-    } else {
-      ElMessage.error({ message: t('flow.endpoints.retractFailedReason', { msg: formatError(data) }), duration: 5000, offset: 20, showClose: true })
-    }
+    ElMessage.success({ message: t('flow.endpoints.allRetractedDone'), duration: 700 })
+    await fetchExposedEndpoints(props.wf.id, 'flow')
+    // 全部收回后更新卡片为「仅内部」
+    props.syncCard(props.wf.id, exposedEndpoints.value.map(ep => ({ protocol: ep.protocol, exposed: ep.exposed })))
   } catch (error) {
-    console.error(t('flow.endpoints.retractAllFailedLog'), error)
-    ElMessage.error({ message: t('flow.endpoints.retractFailedRetry'), duration: 5000, offset: 20, showClose: true })
+    ElMessage.error({ message: t('flow.endpoints.retractFailedReason', { msg: error.message || t('flow.endpoints.retractFailed') }), duration: 5000, offset: 20, showClose: true })
   }
 }
 

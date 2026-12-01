@@ -3,12 +3,25 @@ package agent
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"testing"
 
 	"flame/nexus/shared/auth"
 	"flame/nexus/shared/models"
 	flows "flame/nexus/shared/repository/flows"
 )
+
+// The last remaining version gets its own sentence: "switch production to another version" is useless advice when there is
+// no other version, and after an unrelease the current-version guard does not fire at all.
+func TestVersionErrorLastVersion(t *testing.T) {
+	msg := versionError(&flows.ErrLastVersion{Version: 3}, 3)
+	if msg == nil || !strings.Contains(msg.Error(), "only version") || !strings.Contains(msg.Error(), "v3") {
+		t.Fatalf("versionError(ErrLastVersion) = %v, want the only-version guidance naming v3", msg)
+	}
+	if other := versionError(flows.ErrCannotDeleteCurrentVersion, 2); other == nil || !strings.Contains(other.Error(), "switch production") {
+		t.Fatalf("versionError(ErrCannotDeleteCurrentVersion) = %v, want the switch-production guidance", other)
+	}
+}
 
 // fakeFlowRepo only cares about find's dispatch: it records what "look up by id" received and how often the name lookup was called.
 // The other methods are unused, so embedding a nil interface is enough to satisfy flows.Repository.

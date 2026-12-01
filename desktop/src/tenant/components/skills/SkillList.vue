@@ -189,6 +189,10 @@
     <EmptyGuide v-if="showOwnGuide" class="skill-guide"
                 :title="$t('skill.guideTitle')"
                 :lead="$t('skill.guideLead')"
+                :points="[$t('skill.guidePointHowTo'), $t('skill.guidePointFiles'),
+                          $t('skill.guidePointScope'), $t('skill.guidePointPrivateVersion'),
+                          $t('skill.guidePointVisibility'), $t('skill.guidePointDeps'),
+                          $t('skill.guidePointVersion')]"
                 :steps="[$t('skill.guideStepChat'), $t('skill.guideStepManual')]">
       <template #action>
         <el-button size="small" type="primary" plain @click="emit('create')">{{ $t('skill.create') }}</el-button>
@@ -576,9 +580,9 @@ const activeStatusLabel = computed(() => {
   align-content: start;
 }
 
-/* The guide sits under whatever the list shows: the cards, or the one-line empty hint */
+/* The guide sits under whatever the list shows: the cards, or the one-line empty hint.
+   It takes the full list width -- the card grid inside EmptyGuide keeps the line length readable. */
 .skill-guide {
-  max-width: 620px;
   margin-top: 14px;
 }
 

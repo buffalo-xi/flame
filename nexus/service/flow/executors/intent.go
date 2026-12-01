@@ -69,7 +69,7 @@ func (e *IntentExecutor) Execute(node *flow.Node, ctx *flow.ExecContext,
 		return failf(nr, flow.ErrCodeConfig, msgErr.Error())
 	}
 
-	model, herr := resolveLLMModel(ctx, llmCfg)
+	model, herr := resolveLLMModel(ctx, llmCfg, nr)
 	if herr != nil {
 		return failf(nr, herr.ErrCode, herr.ErrMsg)
 	}

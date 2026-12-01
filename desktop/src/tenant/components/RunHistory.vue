@@ -110,6 +110,11 @@
               <template #default="{ row }">{{ runTypeLabel(row.run_type) }}</template>
             </el-table-column>
 
+            <!-- 本次跑的是哪一版：正式调用记录发布版本号，调试 / 试运行跑的是草稿，没有版本可写 -->
+            <el-table-column :label="$t('history.colVersion')" width="76">
+              <template #default="{ row }">{{ versionLabel(row.flow_version) }}</template>
+            </el-table-column>
+
             <el-table-column :label="$t('history.colStatus')" width="88">
               <template #default="{ row }">
                 <el-tag size="small" :type="statusType(row.status)" effect="plain">{{ statusText(row.status) }}</el-tag>
@@ -183,6 +188,7 @@
           <b>{{ $t('history.stopExit', { node: stopInfo }) }}</b>
         </div>
         <div class="rh-dt-row"><span>{{ $t('history.colEntry') }}</span><b>{{ runTypeLabel(detail.run.run_type) }}</b></div>
+        <div class="rh-dt-row"><span>{{ $t('history.colVersion') }}</span><b>{{ versionLabel(detail.run.flow_version) }}</b></div>
         <div class="rh-dt-row"><span>{{ $t('history.startEnd') }}</span>
           <b>{{ fmtTime(detail.run.started_at) }} → {{ detail.run.finished_at ? fmtTime(detail.run.finished_at) : '—' }}</b>
         </div>
@@ -224,8 +230,9 @@ import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete } from '@element-plus/icons-vue'
 import HistoryDetailPanel from './HistoryDetailPanel.vue'
-import { getAuthHeader } from '@/tenant/utils/auth.js'
 import adminApi from '@/tenant/config/admin.js'
+import { api } from '@/tenant/config/api.js'
+import { readJson } from '@/net/client.js'
 import { userOptions, userOptionLabel, ensureUserOptions } from './settings/useUsers.js'
 import { formatError } from '../../locales'
 
@@ -268,6 +275,9 @@ const RUN_TYPE_KEYS = {
 }
 // 参数名不能叫 t —— 会遮蔽 useI18n 的 t，变成翻译函数调用自己
 const runTypeLabel = (v) => (RUN_TYPE_KEYS[v] ? t(RUN_TYPE_KEYS[v]) : v || '—')
+
+// A production call records the released version it executed; a debug / trial run works on the draft, so it has none.
+const versionLabel = (v) => (v > 0 ? `v${v}` : t('history.versionDraft'))
 
 const filter = reactive({
   flowId: '',
@@ -377,13 +387,8 @@ const hasCondition = () => !!(filter.flowId || filter.userId || filter.sessionId
 
 const loadFlows = async () => {
   try {
-    const resp = await fetch(adminApi.flows.base, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
-      body: JSON.stringify({ page: 1, limit: -1 })
-    })
-    const data = await resp.json()
-    if (data.code === 200) flows.value = data.data?.items || []
+    const data = await api.request(adminApi.flows.base, { method: 'POST', body: { page: 1, limit: -1 } })
+    flows.value = data.data?.items || []
   } catch {
     // 拉不到工作流列表不影响历史本身：下拉留空、按 flow_id 一样能筛
   }
@@ -394,9 +399,7 @@ const fetchPage = async (reset) => {
   params.set('limit', String(PAGE_SIZE))
   params.set('offset', String(reset ? 0 : offset.value))
 
-  const resp = await fetch(adminApi.runningHistory(params.toString()), { headers: { ...getAuthHeader() } })
-  const data = await resp.json()
-  if (data.code !== 200) throw new Error(formatError(data) || t('history.queryFailed'))
+  const data = await api.request(adminApi.runningHistory(params.toString()))
 
   const page = data.data?.items || []
   total.value = data.data?.total || 0
@@ -449,13 +452,8 @@ const openDetail = async (row) => {
   detail.value = null
   detailVisible.value = true
   try {
-    const resp = await fetch(adminApi.flows.run(row.flow_id, row.id), { headers: { ...getAuthHeader() } })
-    const data = await resp.json()
-    if (data.code === 200) {
-      detail.value = { run: data.data.run, nodes: data.data.nodes || [], flowName: row.flow_name }
-    } else {
-      ElMessage.error(formatError(data) || t('history.detailFailed'))
-    }
+    const data = await api.request(adminApi.flows.run(row.flow_id, row.id))
+    detail.value = { run: data.data.run, nodes: data.data.nodes || [], flowName: row.flow_name }
   } catch (e) {
     ElMessage.error(e?.message || t('history.detailFailed'))
   }
@@ -473,12 +471,7 @@ const deleteOne = async (row) => {
   } catch { return }
 
   try {
-    const resp = await fetch(adminApi.flows.run(row.flow_id, row.id), {
-      method: 'DELETE',
-      headers: { ...getAuthHeader() }
-    })
-    const data = await resp.json()
-    if (data.code !== 200) throw new Error(formatError(data) || t('history.deleteFailed'))
+    await api.request(adminApi.flows.run(row.flow_id, row.id), { method: 'DELETE' })
 
     // 本地先剔除再回拉一页补齐：直接 reload 会把用户从列表深处弹回顶部
     items.value = items.value.filter((r) => r.id !== row.id)
@@ -520,12 +513,7 @@ const cleanup = async () => {
   } catch { return }
 
   try {
-    const resp = await fetch(adminApi.runningHistory(buildParams().toString()), {
-      method: 'DELETE',
-      headers: { ...getAuthHeader() }
-    })
-    const data = await resp.json()
-    if (data.code !== 200) throw new Error(formatError(data) || t('history.cleanupFailed'))
+    const data = await api.request(adminApi.runningHistory(buildParams().toString()), { method: 'DELETE' })
     ElMessage.success(t('history.cleanupDone', { count: data.data?.deleted ?? 0 }))
     reload()
   } catch (e) {
@@ -535,14 +523,13 @@ const cleanup = async () => {
 
 const exportCsv = async () => {
   try {
-    const resp = await fetch(adminApi.runningHistoryExport(buildParams().toString()), {
-      headers: { ...getAuthHeader() }
-    })
-    // 后端出错时返回的是 JSON 信封（HTTP 200 + code 400），先看类型再当文件下载，
-    // 否则会把一段错误 JSON 存成 .csv，用户打开才发现是空的
+    // raw：成功时响应体是 csv，不能按 JSON 解析
+    const resp = await api.request(adminApi.runningHistoryExport(buildParams().toString()), { raw: true })
+    // A failure still answers with the JSON envelope (400 + `error`), so look at the type before treating
+    // the body as a file: otherwise an error body is saved as a .csv and only looks empty when opened.
     const ct = resp.headers.get('content-type') || ''
     if (!ct.includes('csv')) {
-      const data = await resp.json()
+      const data = await readJson(resp)
       throw new Error(formatError(data) || t('history.exportFailed'))
     }
     const blob = await resp.blob()

@@ -3,55 +3,34 @@
 [中文](error-codes.zh.md) | English
 
 For the frontend to support two languages, backend user-visible copy can no longer be "one sentence". This document
-defines the shape of `code + params` and how to migrate to it.
+defines the shape of `error + params` and how a code is added.
 
-## Current state
+## The envelope
 
-The `xhttp` envelope (`tools/xhttp/http.go`):
-
-```json
-{ "code": 200, "msg": "服务端点不存在: poet", "data": null, "trace": "host/path" }
-```
-
-(The `msg` above is the real payload: it is still Chinese, see the constraints below.)
-
-Problems:
-
-- `code` has only three values, `200 / 400 / 507` — it is a **transport-level classification**, not business semantics;
-- `msg` is a pre-assembled Chinese string, so the frontend can only display it verbatim and cannot translate it;
-- the parameter baked into it (`poet`) is fused with the copy, so even a frontend that splits it with a regex cannot handle
-  plurals or word order.
-
-As of 2026-11 the first problem is gone: `nexus/` has **zero** `xhttp.ErrJSON` call sites left (the helper itself was
-removed from `tools/xhttp`), so every handler answer carries an `error` code — operational failures included, as
-`common.internal`. Both desktop bundles (`desktop/src/locales/{en,zh-CN}/error.json`) have an entry for every code the
-backend emits, so no user-visible error falls back to `msg` any more.
-
-## Target shape
-
-`code` keeps its numeric meaning unchanged (so existing frontend checks keep working), and a new `error` field carries the
-business code:
+`tools/xhttp/http.go` writes one of three shapes, and the HTTP status always carries the outcome:
 
 ```json
-{
-  "code": 400,
-  "error": "endpoint.not_exposed",
-  "params": { "name": "poet" },
-  "msg": "服务端点未对外开放: poet",
-  "data": null,
-  "trace": "host/path"
-}
+{ "data": null, "trace": "host/path" }
+{ "error": "endpoint.not_exposed", "params": { "name": "poet" }, "data": null, "trace": "host/path" }
+{ "reason": "unauthorized", "message": "…" }
 ```
 
-Constraints:
-
-- when `error` is absent the frontend falls back to `msg` — a **transitional** path only, see the ordering note below;
-- `msg` is **English diagnostic text** (logs, `curl`, old frontends); it is not user-facing copy. Anything a user reads is
-  rendered from the `error` code plus the locale bundle, so `msg` must never be the only channel for a user-visible error;
-- **ordering constraint**: switching `msg` to English is only safe **after** `error` coverage reaches 100% (flow executors,
-  `SendErrorResponse`'s 409/403/404, and the 24 frontend domains). Flipping it earlier shows English sentences to Chinese
-  users;
-- `params` carries displayable scalars only (names, counts, limits) — never internal addresses, SQL or stack traces.
+- the three lines are, in order, success (`200`), business failure (`400`, or `507` when a quota is exhausted) and
+  transport failure (`401 / 403 / 404 / 409 / 5xx`). The status is the outcome, so a proxy log, an APM rule or `curl -f`
+  sees the result without parsing the body — which the old always-200 envelope made impossible;
+- a business failure is marked by `error`: a two-segment business code the frontend translates. There is **no integer
+  `code` field** any more — it only repeated the status, and giving one fact two identities (`507` inside an HTTP 200) is
+  what made the old envelope ambiguous;
+- `msg` is **English diagnostic text** for logs and `curl`, never user-facing copy: it is sent only when the instance runs
+  with `XHTTP_DIAGNOSTICS=1`, and no frontend path renders it. What a user reads is always `error` + the locale bundle; a
+  code that has no entry (a stale frontend, or a code built at run time) shows a generic failure sentence;
+- a transport failure is marked by `reason`, a one-segment enum (`unauthorized` / `forbidden` / `conflict` / …), and is
+  deliberately not called `error`: one field name carrying two grammars is exactly the confusion this shape replaced. Such
+  responses carry only `message` for now, and the frontend shows it verbatim (translating `message` is a non-goal, see
+  `error-envelope-rework.md`);
+- `params` carries displayable scalars only (names, counts, limits) — never internal addresses, SQL or stack traces;
+- every code the backend emits has an entry in both desktop bundles (`desktop/src/locales/{en,zh-CN}/error.json`), and
+  `scripts/check-locale.ps1 -Gate` fails when that stops being true.
 
 ## Naming rules
 
@@ -63,7 +42,7 @@ Constraints:
 | `tenant` | `tenant.not_found`, `tenant.schema_taken` | `schema_taken` maps to 409 |
 | `endpoint` | `endpoint.not_found`, `endpoint.not_exposed`, `endpoint.not_released` | the endpoint domain uses expose / retract; `not_released` = the target was never released, so the admin API refuses to expose its endpoint (the supervisor is exempt: it always runs the draft) |
 | `asset` | `asset.not_found`, `asset.not_available`, `asset.storage_unavailable`, `asset.build_conflict` (`params.build`, `data.existing`) | `not_available` = exists but is not listed to this tenant |
-| `flow` | `flow.not_released`, `flow.deprecated`, `flow.node_limit_exceeded` (`params.count`, `params.limit`), `flow.endpoint_exposed` (`params.names`) | same word as `models.StatusDeprecated`; the UI says "deprecated" too. `node_limit_exceeded` = the diagram is larger than the tenant quota (`flow_configs.max_node_count`), checked on save and on asset install. `endpoint_exposed` = the delete is refused while an endpoint is still exposed (a public entrance outside callers may be using): retract it first; a not-exposed endpoint is derived data of the flow and is cascaded with it |
+| `flow` | `flow.not_released`, `flow.deprecated`, `flow.node_limit_exceeded` (`params.count`, `params.limit`), `flow.endpoint_exposed` (`params.names`), `flow.last_version_undeletable` (`params.version`) | same word as `models.StatusDeprecated`; the UI says "deprecated" too. `node_limit_exceeded` = the diagram is larger than the tenant quota (`flow_configs.max_node_count`), checked on save and on asset install. `endpoint_exposed` = the delete is refused while an endpoint is still exposed (a public entrance outside callers may be using): retract it first; a not-exposed endpoint is derived data of the flow and is cascaded with it |
 | `agent` | `agent.call_depth_exceeded`, `agent.not_found` | |
 | `skill` | `skill.not_found`, `skill.not_invocable`, `skill.invalid_command` | `not_invocable` = the skill exists but is not open as a user command (`user_invocable` is off); `invalid_command` = `command_dispatch` / `command_tool` disagree (only an empty value and `tool` are valid, and `tool` needs a target) |
 | `tool` | `tool.not_found`, `tool.contract_readonly` | custom tools (`customtools`); `contract_readonly` covers create / update / delete / upload of TOOL.json |
@@ -79,7 +58,7 @@ Constraints:
 | `globalvar` | `globalvar.not_found`, `globalvar.in_use` | `in_use` = the reference surface could not be scanned; `referenced` = it was scanned and references do exist (with `params.count`) |
 | `peer` | `peer.not_found`, `peer.unreachable` | peer market (`platform/handler/peers.go`); `unreachable` = cannot connect or the token is wrong |
 | `capability` | `capability.dependency_missing` | dependency admission for capability toggles (`params.deps` is the candidate list joined with " / ") |
-| `quota` | `quota.session_storage_exceeded` | maps to 507 |
+| `quota` | `quota.session_storage_exceeded`, `quota.user_sessions_exceeded`, `quota.exceeded` | maps to 507; the first two are picked by metric in `quotaErrCode`, the last one is the fallback |
 | `sandbox` | `sandbox.not_ready` | |
 | `agentconfig` | `agentconfig.invalid_value`, `agentconfig.exceeds_system_limit` | agent run limits (`platform/handler/agentconfigs.go` and `admin/agentconfigs`), same shape as `quota.*`: `params.field` / `params.min` / `params.limit`; this table has no `-1`, so `min` is always 1 |
 | `common` | `common.invalid_params`, `common.internal` | |
@@ -113,7 +92,48 @@ Forbidden:
 - putting a dotted code into the `error` of `SendErrorResponse` — that one is the **transport-level reason enum**
   (`not_found` / `unauthorized` / `forbidden` / `conflict` …); the two envelopes must not be mixed. Such responses (e.g. the
   409 when tenant provisioning loses the schema race, `mustOwnTenant`'s 403/404) still carry only `message` for now, and the
-  frontend falls back to `msg` / `message`.
+  frontend shows it verbatim (`reason` is not translated yet, see `error-envelope-rework.md`).
+
+## Codes the audit cannot see at the call site
+
+`scripts/check-locale.ps1` reads codes out of text, so it knows three shapes and nothing else:
+
+| Shape | Where | Argument |
+|---|---|---|
+| `xhttp.ErrCode(c, "domain.code", …)` | the handlers (`ErrCodeData` / `ErrQuotaCode` share the pattern) | second |
+| `writeRPCErrorCode(w, id, protocolCode, "domain.code", …)` | `service/rpc/server/server.go` | fourth — the third is the JSON-RPC code |
+| `ConfigError.Code` | `service/agent/config_error.go` | the struct literal |
+
+Anything built at run time stays invisible and has to be covered by hand when it is added:
+
+- `quota.*` — `quotaErrCode` (`admin/agents/files.go`) picks the code from the metric and hands it to `ErrQuotaCode`, so
+  no literal exists at the call site;
+- `writeRPCErrorCode(..., ce.Code, ...)` — the code travels in a variable (`llm.*` from `agent.ConfigError`);
+- the `flow.check.code.*` family — a different bundle (`flow.json`), checked by section 8 of the same script.
+
+Two consequences worth stating, because they mislead when forgotten: an entry listed under "entries never emitted" is not
+necessarily dead (the dynamic codes above land there), and a code absent from the extracted list is not proof of absence.
+
+What `-Gate` decides about the bundles, each of which fails silently otherwise: an emitted code with no entry in either
+locale; a key carried by one bundle and not the other; a `{placeholder}` the emitting call site never fills (the user reads
+literal braces); and a domain documented in the table above that `error.json` has no section for.
+
+## The registry
+
+`nexus/shared/errcodes` holds every code as one sorted list, and a test in that package walks the source tree and fails
+when a call site uses a literal the list does not contain. The point is not documentation: a typo (`agent.not_foud`)
+used to compile, ship, and degrade to the English `msg` in the UI, because nothing tied the string to anything.
+
+Adding a code is therefore two edits, each caught by a different build step:
+
+1. `nexus/shared/errcodes/errcodes.go` — insert it in sorted order; `go test ./shared/errcodes/` checks that every
+   emitted literal is registered (and that the list stays sorted, so a diff is readable);
+2. `desktop/src/locales/{en,zh-CN}/error.json` — the same key in both bundles, or `scripts/check-locale.ps1 -Gate`
+   fails.
+
+The division of labour is worth stating because it is easy to "fix" the wrong one: the registry is the list, the gate's
+regex is only how unrelated literals get found in the first place. A code that is registered but produced at run time
+(`quota.*`) has no literal to find, so only step 2 applies to it.
 
 ## Migration
 
@@ -139,7 +159,7 @@ Three steps, which can be rolled out in batches; every step ships independently:
    the flow execution layer (executors' `rpc_target`) and callee-internal errors still carry copy only (no code channel);
   **a run that cannot start because of configuration** is classified once, in the agent layer (`agent.ConfigError`:
   `llm.no_default_model` / `llm.default_model_not_enabled`), and every entry point renders it in its own protocol - SSE
-  chat: a `RUN_ERROR` frame carrying `code`; JSON-RPC: `-32002` plus `error.data.error`; MCP: an `isError` result with the
+  chat: a `RUN_ERROR` frame carrying `error`; JSON-RPC: `-32002` plus `error.data.error`; MCP: an `isError` result with the
   sentence (no code channel there); a flow node: `config`; `call_agent`: the callee-prefixed message as the tool result.
   It is never reported as `common.internal` / `-32603` / `ErrCodeOther`: the operator has to change a setting, and
   "server fault" sends them looking in the wrong place;
@@ -179,10 +199,10 @@ Three steps, which can be rolled out in batches; every step ships independently:
    `capability.dependency_missing`, `llm.preset_*`, `asset.*`, with `quota.*` reused for quotas.
    At this point `ErrJSON + Chinese` has zero occurrences left in `nexus` (the one in `admin/agents/session_guard.go` surfaces
    an English constant; Chinese only appears in comments), and the MCP server is not converted, per the last section.
-3. **Frontend fallback**: maintain an `error.*` map in the locale files and fall back to `msg` when a key is missing.
-   Consumers are already unified: components no longer render `body.msg` / `data.msg` directly but always call
-   `formatError(res)` (internally `te(error.xxx) ? t(...) : msg`), so covering codes on the backend requires no frontend
-   change.
+3. **Frontend rendering** (done): an `error.*` map in the locale files, reached through `formatError(res)` — a business
+   code that has an entry is translated with `params`; one that does not shows `common.failed`. Components never render
+   `msg` (it is not even sent unless `XHTTP_DIAGNOSTICS` is on), so covering a code on the backend requires no frontend
+   change beyond the bundle entry.
 
 ### Frontend consumption
 
@@ -217,3 +237,8 @@ so `data.error` is of little value there and no conversion is needed.
 Error copy at external entry points **must not leak existence**: unauthorized and non-existent must use the same `error`
 (`endpoint.not_found`), and `params` carries only the name the caller supplied. This matches the existing handling in
 `service/rpc/server/server.go` — do not break it while migrating.
+
+## See also
+
+`error-envelope-rework.md` — why the envelope has this shape, what normalising it would cost, and the staging that keeps
+it from landing half-done.

@@ -1,6 +1,8 @@
 package repository
 
 import (
+	"encoding/json"
+
 	"flame/nexus/shared/auth"
 	"flame/nexus/shared/models"
 	"flame/tools/xsql"
@@ -36,6 +38,14 @@ type Repository interface {
 	// UpdateFlowArguments replaces only arguments (the entry argument declaration): name/description/diagram/limits/
 	// breakpoints are untouched, and svc_endpoints.input_schema is synced in the same transaction.
 	UpdateFlowArguments(authInfo *auth.AuthInfo, id string, arguments xsql.JSONB) error
+	// UpdateFlowVars replaces only flow_vars (the flow-variable declaration): name/description/diagram/arguments/limits/
+	// breakpoints are untouched. No endpoint schema derives from it, so nothing else is updated.
+	UpdateFlowVars(authInfo *auth.AuthInfo, id string, flowVars xsql.JSONB) error
+	// UpdateFlowEnvVars patches env_vars (the environment-variable table) with a set / remove pair: setRaw is a JSON object
+	// keyed by name, remove a list of names. Unlike the other narrow updates it cannot replace the column wholesale - the
+	// caller is a tool that never sees a stored value, so the patch is merged into the row inside the transaction (see
+	// patchEnvVars for the merge rules) and the values that were not sent stay untouched, ciphertext included.
+	UpdateFlowEnvVars(authInfo *auth.AuthInfo, id string, set json.RawMessage, remove []string) error
 	// DeleteFlow deletes a workflow instance.
 	DeleteFlow(authInfo *auth.AuthInfo, id string) error
 	// ListBreakpoints lists a workflow's breakpoint node_ids.
@@ -47,6 +57,10 @@ type Repository interface {
 
 	// ListFlowVersions is the version history (newest first, without diagram).
 	ListFlowVersions(authInfo *auth.AuthInfo, flowID string) ([]FlowVersion, error)
+	// FlowVersionState reports which version production runs (0 = none released) and whether the draft differs from it.
+	FlowVersionState(authInfo *auth.AuthInfo, flowID string) (current int, draftChanged bool, err error)
+	// GetFlowVersionDefinition reads one frozen version whole (header + definition columns); missing is sql.ErrNoRows.
+	GetFlowVersionDefinition(authInfo *auth.AuthInfo, flowID string, version int) (*FlowVersionDefinition, error)
 	// ReleaseFlowVersion freezes the current working copy into a new version and makes it current.
 	ReleaseFlowVersion(authInfo *auth.AuthInfo, flowID string, note string) (*FlowVersion, error)
 	// RollbackFlowVersion switches "the version in use" to a historical one (a pure pointer change: no new version is

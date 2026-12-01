@@ -117,9 +117,10 @@ The desktop app ships its own help — a `?` on each screen plus a help center i
   the failure modes and the exceptions go into the topic;
 - **gate**: `npm run check:locales` (wired into `prebuild`) checks the help file set, heading counts and registry
   coverage in addition to the JSON bundles;
-- **shared modules**: `desktop/src/help/**`, `src/utils/markdown.js` and `src/composables/useEscClose.js` are neutral
-  root modules — both subtrees import them, and neither subtree may import the other (see
-  `desktop/src/platform/README.md`).
+- **shared modules**: `desktop/src/help/**`, `src/net/**`, `src/utils/markdown.js` and `src/composables/useEscClose.js`
+  are neutral root modules — both subtrees import them, and neither subtree may import the other (see
+  `desktop/src/platform/README.md`). `src/net/client.js` is the one request layer: the subtrees configure it with their
+  own session and must not grow a private copy.
 
 ## Module map
 
@@ -155,10 +156,19 @@ Verification:
   go test ./platform/provision -run Template` runs `template/schema.sql` + `seed.sql` the way `CreateTenant` does (one
   multi-statement `Exec` inside a transaction with a transaction-scoped `search_path`) and asserts the seeded `main` agent.
   `verify-sql.ps1` covers the SQL text via psql, but not the driver path; the test skips itself when the variable is unset.
+- checking the asset market through the driver: `FLAME_TEST_DSN=... go test ./shared/repository/sharedassets ./admin/share`
+  covers the two halves that used to have no tests at all — `sharedassets` drives the market's state machine (listing,
+  review, delist, re-list with `ErrStaleBuild`, the unique listing name, the visibility allowlist, install records) and
+  `admin/share` drives an install (files plus rows in a throwaway tenant schema from `template/schema.sql`, the
+  `asset.name_conflict` refusal, and the overwrite that must replace content while keeping one entity). Both create and drop
+  their own schema, apply `platform/sql/*.sql` themselves, and skip when the variable is unset; the market DDL is split, so
+  `shared_assets.sql` alone is not enough — `asset_pack_digest.sql` adds the install digest column.
 - checking the copy rules: `powershell -File scripts/check-locale.ps1` reports the Chinese left in Go sources, the
   user-visible copy that never reaches a locale bundle (a response without a code, an `ErrCode` whose code has no bundle
-entry, hardcoded Chinese display fields), and the
-  code-versus-bundle diff for `en` / `zh-CN`. It is a baseline by default; `-Gate` turns the decidable checks (Chinese
-  comments, Chinese in non-test Go sources, un-bundled Chinese copy in the desktop sources, `ErrJSON`, a Chinese `msg`, a
-  `shared/flowcheck` finding code without wording in either flow bundle, a node type without a doc page or a palette
-  label) into an exit code, with the two allowlists at the bottom of the script as the only exceptions.
+  entry, hardcoded Chinese display fields), and the code-versus-bundle diff for `en` / `zh-CN`. It is a baseline by
+  default; `-Gate` turns the decidable checks (Chinese comments, Chinese in non-test Go sources, un-bundled Chinese copy in
+  the desktop sources, `ErrJSON`, a Chinese `msg`, an emitted error code with no entry in either bundle, a key carried by
+  one bundle and not the other, a bundle placeholder the call site never fills, a domain `nexus/docs/error-codes.md`
+  documents that `error.json` lacks, a `shared/flowcheck` finding code without wording in either flow bundle, a node type
+  without a doc page or a palette label) into an exit code, with the two allowlists at the bottom of the script as the only
+  exceptions. Codes built at run time are invisible to that regex — `nexus/docs/error-codes.md` lists which ones and why.

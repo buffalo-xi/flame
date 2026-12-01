@@ -8,6 +8,7 @@ import (
 	"flame/nexus/shared/models"
 
 	"github.com/google/uuid"
+	"github.com/lib/pq"
 )
 
 // PostgresRepository is the PostgreSQL implementation of session record storage.
@@ -65,15 +66,19 @@ func (r *PostgresRepository) Append(schema string, rec *models.SessionRecord, ma
 	}
 
 	if maxN > 0 {
+		// Trimmed per run type: a debugging session writes its own bucket, so it can never push the real call history
+		// out of the limit. Rows written before the run_type column existed read as "call", the same fold as the read.
 		if _, err := tx.Exec(`
 			DELETE FROM `+schema+`.session_records
 			WHERE owner_type = $1 AND owner_id = $2 AND session_id = $3
+			  AND COALESCE(NULLIF(run_type, ''), 'call') = $4
 			  AND id NOT IN (
 				SELECT id FROM `+schema+`.session_records
 				WHERE owner_type = $1 AND owner_id = $2 AND session_id = $3
+				  AND COALESCE(NULLIF(run_type, ''), 'call') = $4
 				ORDER BY created_at DESC, id DESC
-				LIMIT $4
-			  )`, rec.OwnerType, rec.OwnerID, rec.SessionID, maxN); err != nil {
+				LIMIT $5
+			  )`, rec.OwnerType, rec.OwnerID, rec.SessionID, normalizeRunType(rec.RunType), maxN); err != nil {
 			return err
 		}
 	}
@@ -91,8 +96,19 @@ func normalizeStatus(s string) string {
 	return s
 }
 
-// ListBySession reads one owner + session's history (oldest first).
-func (r *PostgresRepository) ListBySession(schema, ownerType, ownerID, sessionID string, limit int, since *time.Time) ([]models.SessionRecord, error) {
+// normalizeRunType folds the two "real call" spellings - NULL/'' from rows written before the run_type column existed,
+// and "call" - into one bucket, so trimming and reading agree on what belongs to the production history.
+func normalizeRunType(s string) string {
+	if s == "" {
+		return "call"
+	}
+	return s
+}
+
+// ListBySession reads one owner + session's history (oldest first). limit keeps the most recent N records, not the
+// first N: it is the memory node's window into the conversation, so the tail of the history is what has to survive.
+// A non-empty runTypes restricts the read to those types; nil reads every type.
+func (r *PostgresRepository) ListBySession(schema, ownerType, ownerID, sessionID string, limit int, since *time.Time, runTypes []string) ([]models.SessionRecord, error) {
 	where := "WHERE owner_type = $1 AND owner_id = $2 AND session_id = $3"
 	args := []interface{}{ownerType, ownerID, sessionID}
 	argIdx := 4
@@ -101,9 +117,16 @@ func (r *PostgresRepository) ListBySession(schema, ownerType, ownerID, sessionID
 		args = append(args, *since)
 		argIdx++
 	}
+	if len(runTypes) > 0 {
+		// Older rows have no run_type (the column arrived later); they are real calls, so NULL/'' folds to "call".
+		where += fmt.Sprintf(" AND COALESCE(NULLIF(run_type, ''), 'call') = ANY($%d)", argIdx)
+		args = append(args, pq.Array(runTypes))
+		argIdx++
+	}
 
+	// Newest first so LIMIT keeps the most recent N; the caller wants oldest first, so the slice is reversed below.
 	listSQL := `SELECT ` + sessionRecordColumns + `
-		FROM ` + schema + `.session_records ` + where + ` ORDER BY created_at ASC, id ASC`
+		FROM ` + schema + `.session_records ` + where + ` ORDER BY created_at DESC, id DESC`
 	if limit > 0 {
 		listSQL += fmt.Sprintf(" LIMIT $%d", argIdx)
 		args = append(args, limit)
@@ -123,7 +146,14 @@ func (r *PostgresRepository) ListBySession(schema, ownerType, ownerID, sessionID
 		}
 		records = append(records, m)
 	}
-	return records, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// Fetched newest first, so reverse into oldest first.
+	for i, j := 0, len(records)-1; i < j; i, j = i+1, j-1 {
+		records[i], records[j] = records[j], records[i]
+	}
+	return records, nil
 }
 
 // ListBySessionPage pages through the history: the latest limit records with created_at < before, returned

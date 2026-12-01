@@ -18,7 +18,7 @@ An inline function container callable by `call` (**not** a sub-flow invocation; 
 |---|---|---|---|
 | `params` | — | `{}` | parameter declarations `{type, required, description}`; `required` defaults to `true`, and the `call`'s `args` key set must match exactly |
 | `outputs` | — | `{}` | return value declarations; `call` syncs the target function's `outputs` into its own outputs |
-| `locals` | — | `{}` | local variables |
+| `locals` | — | `{}` | local variables: readable and writable only by nodes inside the body (`local_scope` otherwise) |
 
 It **does not read** `inputs`: parameters only arrive from a `call` node.
 

@@ -197,6 +197,10 @@
     <EmptyGuide v-if="showOwnGuide" class="agent-guide"
                 :title="$t('agent.guideTitle')"
                 :lead="$t('agent.guideLead')"
+                :points="[$t('agent.guidePointPrompt'), $t('agent.guidePointGrants'),
+                          $t('agent.guidePointGrantZones'), $t('agent.guidePointChat'),
+                          $t('agent.guidePointCall'), $t('agent.guidePointRoot'),
+                          $t('agent.guidePointRelease')]"
                 :steps="[$t('agent.guideStepChat'), $t('agent.guideStepManual')]">
       <template #action>
         <el-button size="small" type="primary" plain @click="emit('create')">{{ $t('agent.create') }}</el-button>
@@ -619,9 +623,9 @@ const getEndpointTextColor = (p) => {
   align-content: start;
 }
 
-/* The shared guide sits under whatever the list shows: the cards, or the one-line empty hint */
+/* The shared guide sits under whatever the list shows: the cards, or the one-line empty hint.
+   It takes the full list width -- the card grid inside EmptyGuide keeps the line length readable. */
 .agent-guide {
-  max-width: 620px;
   margin-top: 14px;
 }
 

@@ -163,10 +163,9 @@ import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Cpu, Share, QuestionFilled, Reading } from '@element-plus/icons-vue'
 import adminApi from '../../config/admin.js'
-import { getToken } from '../../utils/auth.js'
+import { api } from '../../config/api.js'
 import UsageView from './UsageView.vue'
 import UseGuideDrawer from './UseGuideDrawer.vue'
-import { formatError } from '../../../locales'
 
 const emit = defineEmits(['count', 'open'])
 
@@ -193,11 +192,6 @@ const q = reactive({
   protocol: '',
   target_type: '',
   exposed: undefined // undefined 时不出现在请求体里（= 不过滤）
-})
-
-const authHeaders = () => ({
-  'Content-Type': 'application/json',
-  'Authorization': `Bearer ${getToken()}`
 })
 
 const protocolType = (p) => ({ mcp: 'primary', rpc: 'success', http: 'info', llm: 'warning' }[p] || 'info')
@@ -268,11 +262,7 @@ const load = async () => {
     if (q.target_type) body.target_type = q.target_type
     if (q.exposed !== undefined && q.exposed !== null) body.exposed = q.exposed
 
-    const res = await fetch(adminApi.svcEndpoints.base, {
-      method: 'POST', headers: authHeaders(), body: JSON.stringify(body)
-    })
-    const data = await res.json().catch(() => ({}))
-    if (data.code !== 200) throw new Error(formatError(data) || t('endpointsTab.loadFailed'))
+    const data = await api.request(adminApi.svcEndpoints.base, { method: 'POST', body })
     rows.value = (data.data?.items || []).map((r) => ({ ...r, __busy: false }))
     total.value = data.data?.total || 0
     emit('count', total.value)
@@ -287,16 +277,10 @@ const load = async () => {
 const loadNames = async () => {
   const map = {}
   try {
-    const [aRes, fRes] = await Promise.all([
-      fetch(adminApi.agents.base, {
-        method: 'POST', headers: authHeaders(), body: JSON.stringify({ page: 1, limit: -1 })
-      }),
-      fetch(adminApi.flows.base, {
-        method: 'POST', headers: authHeaders(), body: JSON.stringify({ page: 1, limit: -1 })
-      })
+    const [aBody, fBody] = await Promise.all([
+      api.request(adminApi.agents.base, { method: 'POST', body: { page: 1, limit: -1 } }),
+      api.request(adminApi.flows.base, { method: 'POST', body: { page: 1, limit: -1 } })
     ])
-    const aBody = await aRes.json().catch(() => ({}))
-    const fBody = await fRes.json().catch(() => ({}))
     for (const a of (aBody.data?.items || [])) map[`agent:${a.id}`] = a.name
     for (const f of (fBody.data?.items || [])) map[`flow:${f.id}`] = f.name
   } catch {
@@ -319,11 +303,9 @@ const onPageChange = (p) => {
 const toggleExpose = async (row, exposed) => {
   row.__busy = true
   try {
-    const res = await fetch(`${adminApi.svcEndpoints.base}/${row.id}`, {
-      method: 'PUT', headers: authHeaders(), body: JSON.stringify({ exposed })
+    await api.request(`${adminApi.svcEndpoints.base}/${row.id}`, {
+      method: 'PUT', body: { exposed }
     })
-    const data = await res.json().catch(() => ({}))
-    if (data.code !== 200) throw new Error(formatError(data) || t('endpoint.updateFailed'))
     row.exposed = exposed
     ElMessage.success({
       message: exposed ? t('endpoint.exposedOk') : t('endpoint.retractedOk'),
@@ -357,11 +339,7 @@ const remove = async (row) => {
     return
   }
   try {
-    const res = await fetch(`${adminApi.svcEndpoints.base}/${row.id}`, {
-      method: 'DELETE', headers: authHeaders()
-    })
-    const data = await res.json().catch(() => ({}))
-    if (data.code !== 200) throw new Error(formatError(data) || t('endpoint.deleteFailed'))
+    await api.request(`${adminApi.svcEndpoints.base}/${row.id}`, { method: 'DELETE' })
     ElMessage.success(t('endpoint.deleteOk'))
     load()
   } catch (e) {
@@ -416,12 +394,10 @@ const retractTarget = async (row) => {
     return
   }
   try {
-    const res = await fetch(adminApi.svcEndpoints.retract, {
-      method: 'POST', headers: authHeaders(),
-      body: JSON.stringify({ target_type: row.target_type, target_id: row.target_id })
+    await api.request(adminApi.svcEndpoints.retract, {
+      method: 'POST',
+      body: { target_type: row.target_type, target_id: row.target_id }
     })
-    const data = await res.json().catch(() => ({}))
-    if (data.code !== 200) throw new Error(formatError(data) || t('endpointsTab.retractFailed'))
     ElMessage.success(t('endpointsTab.retractedAll'))
     load()
   } catch (e) {

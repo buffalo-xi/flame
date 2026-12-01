@@ -12,6 +12,7 @@ import (
 	mcpconnections "flame/nexus/shared/repository/mcpconnections"
 	rpcconnections "flame/nexus/shared/repository/rpcconnections"
 	"flame/nexus/shared/repository/toolgrants"
+	"flame/nexus/shared/tenantpolicy"
 )
 
 // ===== Test doubles =====
@@ -65,10 +66,10 @@ func newResolveCatalog(g toolgrants.Repository) *Catalog {
 
 // The grant criterion of Resolve (the core of the change, pinned here):
 //
-//	required - the only grant that can take effect on its own: always injected, and deny cannot touch it;
+//	required - the only grant that can take effect on its own: injected without a skill declaring it;
 //	allow    - only a filter over "tool dependencies declared by skills activated in this run"; it **never takes effect on its own**;
-//	deny     - subtraction, with no power over required;
-//	unrestricted - turns off the allow narrowing, so every declared dependency is granted;
+//	deny     - a veto: it is subtracted from the union, required included (and reported, never silently dropped);
+//	unrestricted - turns off the allow narrowing, so every declared dependency is granted (deny and the tenant policy still apply);
 //	a skill with no dependencies - allow is never injected (no fallback to "a grant takes effect"), only required remains.
 //
 // This rule decides the permission boundary, so a semantic change must change this test - otherwise a `case` reordering goes unnoticed.
@@ -95,7 +96,8 @@ func TestResolveGrantSemantics(t *testing.T) {
 		unrestricted bool
 		want         []string // the effective tool names (required first, the rest in skill declaration order)
 		wantDegraded bool
-		wantWarn     string // substring the warnings must contain (empty = not checked; the copy itself is user-facing)
+		wantWarn     string            // substring the warnings must contain (empty = not checked; the copy itself is user-facing)
+		wantDeclined map[string]string // declined ref -> kind (nil = expect none)
 	}{
 		{
 			name: "skill has no dependencies: allow is never injected, only required remains",
@@ -132,7 +134,7 @@ func TestResolveGrantSemantics(t *testing.T) {
 			want: []string{"read_file", "exec", "run_skill_script"},
 		},
 		{
-			name: "with dependencies but unrestricted: every candidate is granted, without allow narrowing",
+			name: "with dependencies + unrestricted: every declared candidate is granted, allow does not participate",
 			grants: []models.AgentToolGrant{
 				grant(models.GrantKindRequired, requiredRef),
 			},
@@ -141,16 +143,19 @@ func TestResolveGrantSemantics(t *testing.T) {
 			want:         []string{"read_file", "exec", "run_skill_script"},
 		},
 		{
-			name: "deny subtracts candidates but cannot touch required",
+			name: "deny is a veto: it subtracts a candidate and also a required tool, and both are reported",
 			grants: []models.AgentToolGrant{
 				grant(models.GrantKindRequired, requiredRef),
 				grant(models.GrantKindAllow, allowRef),
 				grant(models.GrantKindAllow, denyRef),
 				grant(models.GrantKindDeny, denyRef),     // hits a candidate -> subtracted
-				grant(models.GrantKindDeny, requiredRef), // hits required -> no effect
+				grant(models.GrantKindDeny, requiredRef), // hits required -> subtracted as well
 			},
 			skillDeps: []models.SkillToolGrant{dep(allowRef), dep(denyRef)},
-			want:      []string{"read_file", "exec", "run_skill_script"},
+			want:      []string{"exec", "run_skill_script"},
+			// The candidate is explained at ref level by declinedRefs; the required tool no skill declared is the
+			// appendUnexplained half (without it the tool would vanish silently).
+			wantDeclined: map[string]string{"builtin:delete_file": DeclinedDenied, "builtin:read_file": DeclinedDenied},
 		},
 		{
 			name:   "all three empty: nothing at all",
@@ -186,6 +191,24 @@ func TestResolveGrantSemantics(t *testing.T) {
 			}
 			if res.Degraded != tc.wantDegraded {
 				t.Errorf("Degraded = %v, want %v", res.Degraded, tc.wantDegraded)
+			}
+
+			// Declined is the model-facing half of "the grant table is the only source": it must name the ref, the
+			// reason and the tools, or the prompt block is useless.
+			gotDeclined := make(map[string]string, len(res.Declined))
+			for _, d := range res.Declined {
+				gotDeclined[d.Ref] = d.Kind
+				if d.Reason == "" {
+					t.Errorf("declined %s carries no reason", d.Ref)
+				}
+				if len(d.Tools) == 0 {
+					t.Errorf("declined %s names no tool", d.Ref)
+				}
+			}
+			if len(gotDeclined) == 0 && len(tc.wantDeclined) == 0 {
+				// both empty: fine
+			} else if !reflect.DeepEqual(gotDeclined, tc.wantDeclined) {
+				t.Errorf("declined = %v, want %v", gotDeclined, tc.wantDeclined)
 			}
 			if tc.wantWarn != "" {
 				joined := strings.Join(res.Warnings, "\n")
@@ -361,6 +384,82 @@ func TestResolveTruncationPrefersRequired(t *testing.T) {
 	if !strings.Contains(strings.Join(res.Warnings, "\n"), "truncated") {
 		t.Errorf("truncation should warn, got %v", res.Warnings)
 	}
+}
+
+// The tenant policy is a second, coarser gate than the grant table, and it must reach the model as its own reason: "an
+// administrator must grant it" sends the user to the wrong page when the tenant itself turned the class off.
+func TestResolveTenantPolicyOff(t *testing.T) {
+	const (
+		requiredRef = "builtin:read_file"
+		releaseRef  = "builtin:release_flow_version" // declared by a skill, gated by agents_publish_versions
+		globalRef   = "builtin:update_global_var"    // required, declared by no skill, gated by agents_write_global_vars
+		skillID     = "sk1"
+	)
+	// A policy that allows everything except the publish switch.
+	noPublish := func(key string) bool { return key != tenantpolicy.AgentsPublishVersions }
+
+	t.Run("declared ref: policy_off, not not_granted", func(t *testing.T) {
+		g := &stubGrants{agentGrants: []models.AgentToolGrant{
+			{GrantKind: models.GrantKindRequired, ItemType: models.GrantItemTool, Ref: requiredRef},
+			{GrantKind: models.GrantKindAllow, ItemType: models.GrantItemTool, Ref: releaseRef},
+		}}
+		r := NewResolver(newResolveCatalog(g), "t0", []VisibleSkill{{ID: skillID, Name: "flow-authoring", Deps: []string{releaseRef}}}, true)
+		r.TenantPolicy = noPublish
+
+		res, err := r.Resolve("agent-1")
+		if err != nil {
+			t.Fatalf("Resolve = %v, want nil", err)
+		}
+		if want := []string{"read_file"}; !reflect.DeepEqual(res.FinalNames, want) {
+			t.Errorf("effective tools = %v, want %v (the tenant switched the class off)", res.FinalNames, want)
+		}
+		if len(res.Declined) != 1 {
+			t.Fatalf("declined = %+v, want exactly the declared ref", res.Declined)
+		}
+		d := res.Declined[0]
+		if d.Ref != releaseRef || d.Kind != DeclinedPolicyOff || d.Skill != "flow-authoring" {
+			t.Errorf("declined = %+v, want %s as policy_off declared by flow-authoring", d, releaseRef)
+		}
+	})
+
+	t.Run("required tool no skill declared: still explained", func(t *testing.T) {
+		g := &stubGrants{agentGrants: []models.AgentToolGrant{
+			{GrantKind: models.GrantKindRequired, ItemType: models.GrantItemTool, Ref: requiredRef},
+			{GrantKind: models.GrantKindRequired, ItemType: models.GrantItemTool, Ref: globalRef},
+		}}
+		r := NewResolver(newResolveCatalog(g), "t0", nil, false)
+		r.TenantPolicy = func(key string) bool { return key != tenantpolicy.AgentsWriteGlobalVars }
+
+		res, err := r.Resolve("agent-1")
+		if err != nil {
+			t.Fatalf("Resolve = %v, want nil", err)
+		}
+		if len(res.Declined) != 1 {
+			t.Fatalf("declined = %+v, want one line for the required tool (a silent drop is what this guards)", res.Declined)
+		}
+		if d := res.Declined[0]; d.Ref != globalRef || d.Kind != DeclinedPolicyOff {
+			t.Errorf("declined = %+v, want %s as policy_off", d, globalRef)
+		}
+	})
+
+	t.Run("policy allows it: bound, nothing declined", func(t *testing.T) {
+		g := &stubGrants{agentGrants: []models.AgentToolGrant{
+			{GrantKind: models.GrantKindRequired, ItemType: models.GrantItemTool, Ref: globalRef},
+		}}
+		r := NewResolver(newResolveCatalog(g), "t0", nil, false)
+		r.TenantPolicy = func(string) bool { return true }
+
+		res, err := r.Resolve("agent-1")
+		if err != nil {
+			t.Fatalf("Resolve = %v, want nil", err)
+		}
+		if want := []string{"update_global_var"}; !reflect.DeepEqual(res.FinalNames, want) {
+			t.Errorf("effective tools = %v, want %v", res.FinalNames, want)
+		}
+		if len(res.Declined) != 0 {
+			t.Errorf("declined = %+v, want none", res.Declined)
+		}
+	})
 }
 
 // A custom tool grant must really end up in the final tool set.

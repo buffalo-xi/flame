@@ -1,6 +1,6 @@
 import { ref } from 'vue'
 import apiConfig from '../../config/api.js'
-import { getToken } from '../../utils/auth.js'
+import { api } from '../../config/api.js'
 
 /**
  * 租户用户列表：用户管理与「服务凭证」共用同一份数据。
@@ -47,15 +47,10 @@ export const userCardTitle = (id) => {
 export const loadUsers = async () => {
   usersLoading.value = true
   try {
-    const token = getToken()
-    const resp = await fetch(apiConfig.admin.users.list, { headers: { Authorization: `Bearer ${token}` } })
-    if (!resp.ok) return
-    const data = await resp.json()
-    if (data.code === 200) {
-      users.value = data.data.items || []
-      userOptions.value = users.value
-      if (data.data.defaults) userQuotaDefaults.value = data.data.defaults
-    }
+    const data = await api.request(apiConfig.admin.users.list)
+    users.value = data?.data?.items || []
+    userOptions.value = users.value
+    if (data?.data?.defaults) userQuotaDefaults.value = data.data.defaults
   } catch (e) {
     console.error('failed to load the user list:', e)
   } finally {

@@ -170,11 +170,10 @@ import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { Plus, Refresh } from '@element-plus/icons-vue'
 import apiConfig from '../../../config/api.js'
-import { getToken } from '../../../utils/auth.js'
+import { api } from '../../../config/api.js'
 import SidePanel from '../SidePanel.vue'
 import { useSidePanelContext } from '../useSidePanel.js'
 import { useUsers } from '../useUsers.js'
-import { formatError } from '../../../../locales'
 
 const props = defineProps({
   active: { type: Boolean, default: false }
@@ -287,14 +286,7 @@ const saveQuota = async () => {
   }
   quotaSaving.value = true
   try {
-    const token = getToken()
-    const resp = await fetch(apiConfig.admin.users.quota(row.id), {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify(body)
-    })
-    const data = await resp.json().catch(() => ({}))
-    if (data.code !== 200) throw new Error(formatError(data) || t('settings.users.saveFailed'))
+    await api.request(apiConfig.admin.users.quota(row.id), { method: 'PUT', body })
     ElMessage.success(t('settings.users.quotaSaved'))
     quotaVisible.value = false
     await loadUsers()
@@ -351,7 +343,6 @@ const saveUser = async () => {
   const isCreate = !f.id
   userSaving.value = true
   try {
-    const token = getToken()
     const payload = isCreate
       ? {
           name: f.name, display_name: f.display_name, email: f.email, phone: f.phone,
@@ -361,13 +352,10 @@ const saveUser = async () => {
           display_name: f.display_name, email: f.email, phone: f.phone,
           role: f.role, status: f.status, password: f.password || ''
         }
-    const resp = await fetch(isCreate ? apiConfig.admin.users.create : apiConfig.admin.users.update(f.id), {
+    await api.request(isCreate ? apiConfig.admin.users.create : apiConfig.admin.users.update(f.id), {
       method: isCreate ? 'POST' : 'PUT',
-      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-      body: JSON.stringify(payload)
+      body: payload
     })
-    const data = await resp.json().catch(() => ({}))
-    if (data.code !== 200) throw new Error(formatError(data) || t('settings.users.saveFailed'))
     ElMessage.success({
       message: isCreate ? t('settings.users.userCreated') : t('settings.users.userUpdated'),
       duration: 800
@@ -386,17 +374,13 @@ const toggleUserActive = async (row) => {
   if (isPrimaryRow(row)) return ElMessage.warning(t('settings.users.primaryNoToggle'))
   const nextStatus = row.status === 'active' ? 'disabled' : 'active'
   try {
-    const token = getToken()
-    const resp = await fetch(apiConfig.admin.users.update(row.id), {
+    await api.request(apiConfig.admin.users.update(row.id), {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-      body: JSON.stringify({
+      body: {
         display_name: row.display_name || '', email: row.email || '', phone: row.phone || '',
         role: row.role, status: nextStatus
-      })
+      }
     })
-    const data = await resp.json().catch(() => ({}))
-    if (data.code !== 200) throw new Error(formatError(data) || t('settings.users.opFailed'))
     ElMessage.success({
       message: nextStatus === 'active' ? t('settings.users.enabled') : t('settings.users.disabled'),
       duration: 800
@@ -417,14 +401,10 @@ const submitResetPwd = async () => {
   const pw = resetPwdValue.value || ''
   if (pw.length < 8) return ElMessage.warning(t('settings.users.pwdMin'))
   try {
-    const token = getToken()
-    const resp = await fetch(apiConfig.admin.users.password(resetPwdTarget.value.id), {
+    await api.request(apiConfig.admin.users.password(resetPwdTarget.value.id), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-      body: JSON.stringify({ password: pw })
+      body: { password: pw }
     })
-    const data = await resp.json().catch(() => ({}))
-    if (data.code !== 200) throw new Error(formatError(data) || t('settings.users.resetFailed'))
     ElMessage.success({ message: t('settings.users.pwdReset'), duration: 800 })
     resetPwdVisible.value = false
   } catch (e) {

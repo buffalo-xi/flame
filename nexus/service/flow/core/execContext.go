@@ -630,6 +630,9 @@ func (ctx *ExecContext) getVariableNoLock(source map[string]interface{}, process
 		}
 		nodeResult := ctx.FindNodeResultByProcessChain(nodeID, processID)
 		if nodeResult == nil {
+			if elsewhere := ctx.FindNodeResultInAnyScope(nodeID); elsewhere != nil {
+				return nil, fmt.Errorf("node %s ran inside a container body, and a container's inner values do not cross that boundary: have it write the value to the container's outputs (targets with source_ref = the container id), then read the container's output here", nodeID)
+			}
 			return nil, fmt.Errorf("node result not found for id %s", nodeID)
 		}
 		return nodeResult.GetVariable(sourceKey)
@@ -697,7 +700,39 @@ func (ctx *ExecContext) SetFlowVar(path string, value interface{}) error {
 
 // setFlowVarNoLock is the version without locking, for internal batch calls.
 func (ctx *ExecContext) setFlowVarNoLock(path string, value interface{}) error {
+	// Flow variables are declared, not invented: flow_vars seeds RunFlowVars when the run starts, so a targets row may
+	// only write a name that is already there. SetVarByPath would create the missing key instead, and a typo then reads
+	// back as an empty value on the declared variable - the failure the docs promise ("flow variable X is not declared")
+	// has to happen here, at the write. The nil map check only covers hand-built contexts (tests) that carry no
+	// declaration block at all; every real run gets a non-nil map from the flow definition, even when it declares nothing.
+	if ctx.Flow != nil && ctx.Flow.DefFlowVars != nil {
+		name := topLevelPathName(path)
+		decl, ok := ctx.Flow.DefFlowVars[name]
+		if !ok {
+			return fmt.Errorf("flow variable %q is not declared in flow_vars: a targets row cannot create one", name)
+		}
+		// A whole-variable write is held to the declaration, exactly like a node output: "7" into a number flow variable is
+		// the number 7, and "abc" is a `var` failure. A sub-path write touches one element of a structured variable, whose
+		// type is not declared anywhere, so it is left alone.
+		if path == name {
+			varType := ""
+			if def, isMap := decl.(map[string]interface{}); isMap {
+				varType = getStringValue(def, "type")
+			}
+			converted, cerr := Coerce(value, varType)
+			if cerr != nil {
+				return fmt.Errorf("flow variable %q: %v", name, cerr)
+			}
+			value = converted
+		}
+	}
 	return SetVarByPath(ctx.RunFlowVars, path, value)
+}
+
+// topLevelPathName takes the first segment of a variable path: "a.b" / "a[0]" -> "a" (the same rule the executors use).
+func topLevelPathName(path string) string {
+	name := strings.Split(path, ".")[0]
+	return strings.Split(name, "[")[0]
 }
 
 // SetVariable sets a value, supporting both flow variables and node-local variables.
@@ -728,6 +763,9 @@ func (ctx *ExecContext) setVariableNoLock(target map[string]interface{}, value i
 		}
 		nodeResult := ctx.FindNodeResultByProcessChain(nodeID, processID)
 		if nodeResult == nil {
+			if elsewhere := ctx.FindNodeResultInAnyScope(nodeID); elsewhere != nil {
+				return fmt.Errorf("node %s ran inside a container body, which is a separate scope: write to the container as a whole (source_type node with source_ref = the container id) and read its output instead", nodeID)
+			}
 			return fmt.Errorf("node result not found for id %s", nodeID)
 		}
 		if err := nodeResult.SetLocalVar(targetKey, value); err != nil {
@@ -834,4 +872,25 @@ func (ctx *ExecContext) FindNodeResultByProcessChain(nodeID string, processID st
 		currentProcessID = parentID
 	}
 	return nil
+}
+
+// FindNodeResultInAnyScope looks a NodeResult up by node id in every process scope, ignoring the chain. It exists only to
+// explain a miss: a reference may name a node that runs inside a container body, whose values never cross the boundary
+// outward, and "node result not found" sends the author looking for a typo instead of at the container.
+func (ctx *ExecContext) FindNodeResultInAnyScope(nodeID string) *NodeResult {
+	if ctx.ExecutedNodeMap == nil || nodeID == "" {
+		return nil
+	}
+	var found *NodeResult
+	ctx.ExecutedNodeMap.Range(func(key string, nr *NodeResult) bool {
+		if nr == nil {
+			return true
+		}
+		if strings.HasSuffix(key, "_"+nodeID) {
+			found = nr
+			return false
+		}
+		return true
+	})
+	return found
 }

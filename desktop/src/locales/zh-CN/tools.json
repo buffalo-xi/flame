@@ -172,12 +172,18 @@
       "agent": { "name": "内置-agent", "desc": "智能体类：查看 / 调用其它 agent" },
       "skill": { "name": "内置-skill", "desc": "技能类：列出 / 查看注入给你的 skill（正文用 read_skill 或 use_skill 按需读；use_skill 会激活其工具依赖）" },
       "skill-own": { "name": "内置-skill-own", "desc": "私有技能：创建 / 修改 / 删除**自己的** skill（写的是自己的能力面，默认不授）" },
-      "agent-admin": { "name": "内置-agent-admin", "desc": "智能体管理（仅超级智能体）：创建 / 修改 / 删除 agent，给它绑定技能，以及管理它的 mcp / rpc 端点（新建 / 删除 / 对外开放 / 收回对外）" },
+      "agent-admin": { "name": "内置-agent-admin", "desc": "智能体管理（仅超级智能体）：创建 / 修改 / 删除 agent，给它绑定技能。只管造人，不负责对外暴露（见 agent-endpoint）" },
+      "agent-endpoint": { "name": "内置-agent-endpoint", "desc": "智能体端点（仅超级智能体）：新建 / 删除 agent 的 mcp / rpc 端点，对外开放 / 收回对外（对外开放等于给租户开一扇对外的门，因此与「造 agent」分开授权）" },
+      "agent-version": { "name": "内置-agent-version", "desc": "智能体版本（仅超级智能体）：列出 / 读取 / 发布 / 回滚 / 下线 / 载入 / 删除 agent 的已发布版本（读取单个版本不动草稿；发布会把 AGENT.md 与私有技能一起冻结）" },
       "skill-admin": { "name": "内置-skill-admin", "desc": "技能管理（仅超级智能体）：创建 / 修改 / 删除**共享（租户级）** skill，以及为他 agent 创建 / 改 / 删**私有** skill" },
+      "skill-version": { "name": "内置-skill-version", "desc": "技能版本（仅超级智能体）：列出 / 读取 / 发布 / 回滚 / 下线 / 载入 / 删除租户级技能的已发布版本（读取单个版本不动草稿；发布冻结正文、可见性声明与工具依赖；私有技能随所属 agent 一起冻结）" },
       "tool-grant": { "name": "内置-tool-grant", "desc": "授权管理（仅超级智能体）：授予 / 收回 agent 的工具，以及 agent 之间的调用关系" },
       "custom-tool": { "name": "内置-custom-tool", "desc": "自定义工具管理（仅超级智能体）：创建 / 修改 / 删除 / 列出本租户的自定义工具" },
-      "flow-admin": { "name": "内置-flow-admin", "desc": "工作流管理（仅超级智能体）：创建 / 列出 / 读取 / 删除 / 试运行工作流、查运行记录，并管理流程端点（新建 / 删除 MCP 端点，对外开放 / 收回 mcp 与 rpc）" },
-      "super": { "name": "内置-super", "desc": "超级智能体专属（过渡聚合组，等价于五个管理组的并集）" }
+      "custom-tool-version": { "name": "内置-custom-tool-version", "desc": "自定义工具版本（仅超级智能体）：列出 / 读取 / 发布 / 回滚 / 下线 / 载入 / 删除自定义工具的已发布版本（读取单个版本不动草稿；发布冻结脚本与 TOOL.json，不冻结运行时配置值）" },
+      "flow-admin": { "name": "内置-flow-admin", "desc": "工作流管理（仅超级智能体）：创建 / 列出 / 读取 / 校验 / 删除 / 试运行工作流、查运行记录，声明流程变量与全局变量。只管搭建，不负责对外暴露（见 flow-endpoint）" },
+      "flow-version": { "name": "内置-flow-version", "desc": "工作流版本（仅超级智能体）：列出 / 读取 / 发布 / 回滚 / 下线 / 载入 / 删除工作流的已发布版本（读取单个版本不动草稿；发布同时决定子流程读草稿还是读已发布版本）" },
+      "flow-endpoint": { "name": "内置-flow-endpoint", "desc": "工作流端点（仅超级智能体）：新建 / 删除流程的 MCP 端点，对外开放 / 收回 mcp 与 rpc（对外暴露需要已发布版本，等于给租户开一扇对外的门）" },
+      "super": { "name": "内置-super", "desc": "超级智能体专属（过渡聚合组，等价于十一个管理组的并集）" }
     },
     "preset": {
       "default": { "name": "标配工具", "desc": "新建 agent 默认带上的工具：读写自己的工作区、查看 agent 与 skill、协作调用（不含命令执行）" }
@@ -213,7 +219,8 @@
     "policy_read_failed": "平台插件策略读取失败，暂按停用展示，请稍后重试",
     "mcp_conn_disabled": "MCP 连接 {connection} 未启用，请在「设置 → MCP 连接」中启用",
     "rpc_conn_disabled": "RPC 连接 {connection} 未启用，请在「设置 → RPC 连接」中启用",
-    "endpoint_not_exposed": "端点 {endpoint} 未对外开放，请在「端点」页把它的「对外」打开"
+    "endpoint_not_exposed": "端点 {endpoint} 未对外开放，请在「端点」页把它的「对外」打开",
+    "tenant_policy_off": "本租户关闭了这类写操作的开关，只能由人在「设置 → 智能体权限」中重新打开；智能体没有能改它的工具"
   },
   "groupPanel": {
     "titleEdit": "编辑工具组 · {name}",

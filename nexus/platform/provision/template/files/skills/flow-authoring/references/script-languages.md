@@ -57,8 +57,19 @@ Pick the language's return form above, then shape the value to the surface:
 | output binding transform | `outputs.<name>.binding.transform` | a **string** | non-strings are stringified |
 | `result` / `progress` node | `config.code` | a **string** | `template` is also allowed on these two nodes (pure Go rendering) and returns the rendered text directly |
 
-## Two silent failures
+`template` is accepted on a `code` node as well: the rendered text is decoded as JSON and the resulting object is dispatched
+like any other return value (invalid JSON fails with `script`). It is a compatibility surface, not the recommended form:
+a template cannot compute, and it assembles JSON by hand, so every string value has to go through the `json` function
+(`{"note": {{ json .input.n }}}`) or one quote or newline breaks the decode. The desktop language picker does not offer it
+on a `code` node (pure Go, no timeout or isolation), so reach for it only when the tenant has code execution disabled or a
+sandbox round trip per node is the thing being avoided; otherwise write `lua`.
 
+## Silent failures
+
+- **Returning nothing is not an error.** No `return` (python: `__return__` left at `None`; JS: `undefined` or `null`; lua: a
+  bare `return`) finishes the node **successfully** with every declared output at its zero value; the node log carries one
+  `script returned no value` line. Anything else that is not an object — a number, a string, a boolean, an array — fails
+  with `script` / `unexpected return type: <value>`.
 - **`print` is not a return.** `print` / `log` / `console.log` go to the node log (`script output:` in the run detail) and
   write no variable. A `code` node whose script only prints **succeeds with every output empty**.
 - **Assigning `__return__` inside a function needs `global __return__`.** Without it the name is a local variable and the
@@ -68,8 +79,10 @@ Pick the language's return form above, then shape the value to the surface:
 
 Only the languages listed under "workflow script languages" in the system prompt are pooled by the sandbox; a language
 written from memory may only report `unsupported_lang` at runtime (mapped to a `config` error). When the list is
-unavailable, use `lua`. `template` is pure Go rendering — it never touches the sandbox and is only valid on `result` /
-`progress` nodes and binding transforms, not on a `code` node or any handler.
+unavailable, use `lua`. `template` is pure Go rendering — it never touches the sandbox and is valid on `code` / `result` /
+`progress` nodes, `branch` / `loop` conditions, binding transforms, and the `on_error` / `post` handlers. Only the streaming
+handler on `http` / `llm` / `rpc` / `mcp` rejects it (`handler_template`), because that handler runs inside the request
+lifecycle.
 
 ### Picking one: lua first, another language only for a reason
 

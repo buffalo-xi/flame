@@ -171,14 +171,23 @@ func MarshalAndTruncate(vars map[string]any, maxBytes int) ([]byte, bool, int) {
 
 	for i := len(keys) - 1; i >= 0 && len(keep) > 0; i-- {
 		delete(keep, keys[i])
+		if len(keep) == 0 {
+			break // an empty object is not a degradation, it is a summary: fall through to the one below
+		}
 		b, err := json.Marshal(keep)
 		if err == nil && len(b) <= maxBytes {
 			return b, true, origSize
 		}
 	}
 
-	// Extreme case: still over the limit after dropping everything (a single value exceeds it) — fall back to {}.
-	return []byte("{}"), true, origSize
+	// Extreme case: still over the limit after dropping everything (one value alone exceeds it). An empty object would
+	// read as "the node produced nothing"; a summary keeps the top-level names and the original size, the same shape the
+	// read_flow_run tool uses when it degrades a field, so the two layers read alike. keys is the full, sorted set.
+	summary, err := json.Marshal(map[string]any{"_truncated": true, "_bytes": origSize, "keys": keys})
+	if err != nil {
+		return []byte("{}"), true, origSize
+	}
+	return summary, true, origSize
 }
 
 // TruncateLogs truncates a log slice; beyond maxLines it keeps the last maxLines lines.

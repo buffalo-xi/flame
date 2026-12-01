@@ -8,7 +8,8 @@
       "usersCount": "{n} 用户",
       "globalVarsCount": "本租户内全局",
       "quotaCount": "系统顶 + 本租户",
-      "configCount": "系统缺省 + 租户"
+      "configCount": "系统缺省 + 租户",
+      "permissionsCount": "写操作授权"
     },
     "tabs": {
       "llm": {
@@ -54,6 +55,10 @@
       "agentConfig": {
         "title": "智能体运行参数",
         "desc": "限制智能体的运行轮次、调用深度、工具数与输出大小（留空回退系统级）。"
+      },
+      "agentPermissions": {
+        "title": "智能体权限",
+        "desc": "决定超 Agent 能替你做哪些写操作：全局变量、版本草稿、发布上线、端点槽位与对外，默认全开，改完立即生效。"
       }
     },
     "groups": {
@@ -70,7 +75,8 @@
       "rpcserverconfig": { "hint": "入站鉴权方式", "kw": "rpc 鉴权 入站 服务器 apikey oauth 密钥" },
       "svcauthbindings": { "hint": "API Key / OAuth 绑定关系", "kw": "凭证 绑定 服务鉴权 用户 apikey oauth 密钥" },
       "users": { "hint": "账号 · 角色 · 密码 · 配额", "kw": "用户 账号 角色 密码 配额 重置" },
-      "tenantQuota": { "hint": "本租户资源上限 · 受系统顶约束", "kw": "租户 配额 上限 智能体 技能 工作流 会话 空间 存储 quota" }
+      "tenantQuota": { "hint": "本租户资源上限 · 受系统顶约束", "kw": "租户 配额 上限 智能体 技能 工作流 会话 空间 存储 quota" },
+      "agentPermissions": { "hint": "超 Agent 能做的写操作（含端点）", "kw": "智能体 权限 授权 写 全局变量 版本 草稿 发布 上线 回滚 端点 槽位 对外 expose retract endpoint agent permission" }
     },
     "mcpUrlPlaceholder": "输入 MCP 服务 URL，如 {'http://localhost:8080/service/mcp/{schema}'}",
     "rpcUrlPlaceholder": "输入 RPC 服务 URL，如 {'http://localhost:8080/service/rpc/{schema}'}",
@@ -185,7 +191,6 @@
       "exceedSystem": "{field}不能超过系统级值 {value}",
       "saveFailed": "保存失败",
       "saveFailedDetail": "保存失败: {msg}",
-      "saveFailedRetry": "保存失败，请稍后重试",
       "clampedNote": "已保存但运行时被压低（实际生效）：{detail}",
       "saved": "{title}保存成功"
     },
@@ -244,6 +249,33 @@
       "hitAgent": "智能体",
       "hitSkill": "技能",
       "hitDoc": "文档"
+    },
+    "agentPermissions": {
+      "refresh": "刷新",
+      "scopeTip": "这里只决定「能不能写」，不决定「能看到什么」：读取类工具（查看变量、列出版本、读工作流）始终可用；关掉某个开关，对应的写工具会被直接拒绝并提示你来这里打开。默认全开，改完立即生效。",
+      "agents_write_global_vars": {
+        "title": "允许修改全局变量",
+        "hint": "超 Agent 能用 update_global_var 新建、改值或删除本租户的全局变量。写入是租户级、立即生效的，没有发布步骤可以撤回——改错一个值，所有引用它的流程 / 智能体 / 文档在下一次运行时都会拿到新值。"
+      },
+      "agents_write_versions": {
+        "title": "允许改版本草稿",
+        "hint": "能把某个历史版本应用（apply）到草稿、删除历史版本。只动草稿与历史，生产环境正在跑的版本不受影响。"
+      },
+      "agents_publish_versions": {
+        "title": "允许发布上线",
+        "hint": "能发布（release）、回滚（rollback）、下线（unrelease），也就是移动生产指针。关掉后它仍然可以准备草稿，但要由你手动上线——「先准备好、再由人发布」就是把这一项关掉。"
+      },
+      "agents_write_endpoints": {
+        "title": "允许增删端点",
+        "hint": "超 Agent 能给智能体、工作流增删 mcp / rpc 端点槽位（create_*_endpoint / delete_*_endpoint）。新建的槽位不对外，只在本租户内部可调；已经被外部使用的端点要先「收回对外」才能删。"
+      },
+      "agents_expose_endpoints": {
+        "title": "允许端点对外开放",
+        "hint": "能把端点对外开放、收回对外（expose / retract）。这是外部调用者打进本租户的唯一开关：开放后对方凭服务凭证即可调用；收回后端点记录与配置都还在，只是不再应答外部。对外开放要求该实体已发布版本（超 Agent 自己的端点例外）。"
+      },
+      "saved": "已保存，下一次工具调用即按新设置执行",
+      "loadFailed": "读取权限设置失败：{msg}",
+      "saveFailed": "保存失败：{msg}"
     },
     "users": {
       "refresh": "刷新",
@@ -400,21 +432,16 @@
       "needName": "请填写连接名称",
       "needUrl": "请填写连接 URL",
       "needCommand": "请填写命令",
-      "loadFailed": "获取 {title} 失败",
       "loadFailedDetail": "获取 {title} 失败: {msg}",
-      "saveFailed": "保存 {title} 失败",
       "saveFailedDetail": "保存 {title} 失败: {msg}",
       "updated": "{title}更新成功",
       "added": "{title}添加成功",
-      "refreshFailed": "刷新失败",
       "refreshToolsFailed": "刷新工具列表失败: {msg}",
       "toolsRefreshed": "工具列表已刷新",
-      "netError": "网络错误",
       "enabledAndRefreshed": "已启用并刷新工具",
       "opFailed": "操作失败: {msg}",
       "deleteConfirm": "确定要删除这个 {title}吗？",
       "deleteTitle": "提示",
-      "deleteFailed": "删除 {title}失败",
       "deleteFailedDetail": "删除 {title}失败: {msg}",
       "deleted": "{title}删除成功"
     },

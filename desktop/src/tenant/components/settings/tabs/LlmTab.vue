@@ -274,11 +274,10 @@ import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Edit, Delete, CopyDocument, Plus, Refresh, Remove, ChatDotRound } from '@element-plus/icons-vue'
 import apiConfig from '../../../config/api.js'
-import { getToken } from '../../../utils/auth.js'
 import SidePanel from '../SidePanel.vue'
 import { useSidePanelContext } from '../useSidePanel.js'
 import { maskSecret, copyText } from '../format.js'
-import { formatError } from '../../../../locales'
+import { api } from '../../../config/api.js'
 
 const props = defineProps({ active: { type: Boolean, default: false } })
 
@@ -403,19 +402,6 @@ const resolveIcon = (icon) => {
   return base.replace(/\/$/, '') + (icon.startsWith('/') ? icon : '/' + icon)
 }
 
-// 工具：检查后端响应是否业务成功
-// 后端业务错误虽然 HTTP 状态码为 200，但 body.code 为 400
-const checkBizOk = async (response) => {
-  if (!response.ok) {
-    throw new Error(`HTTP ${response.status}`)
-  }
-  const data = await response.json()
-  if (data && typeof data.code !== 'undefined' && data.code !== 200) {
-    throw new Error(formatError(data) || t('settings.llm.opFailed'))
-  }
-  return data
-}
-
 
 // 工具：根据服务商 ID 取模型列表
 const modelsOf = (providerId) => {
@@ -427,24 +413,15 @@ const modelsOf = (providerId) => {
 const fetchLLMProviders = async () => {
   llmProviderLoading.value = true
   try {
-    const token = getToken()
-    const response = await fetch(apiConfig.admin.llmProviders.base, {
+    const data = await api.request(apiConfig.admin.llmProviders.base, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`
-      },
-      body: JSON.stringify({
+      body: {
         page: 1,
         limit: -1,
         sort_by: ['name'],
         sort_order: ['desc']
-      })
+      }
     })
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`)
-    }
-    const data = await response.json()
     llmProvidersData.value = data?.data?.items ?? []
     reportCount()
   } catch (error) {
@@ -464,17 +441,7 @@ const fetchLLMProviders = async () => {
 const fetchLLMProviderPresets = async () => {
   llmProviderPresetLoading.value = true
   try {
-    const token = getToken()
-    const response = await fetch(apiConfig.admin.llmProviderPresets.list, {
-      method: 'GET',
-      headers: {
-        'Authorization': `Bearer ${token}`
-      }
-    })
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`)
-    }
-    const data = await response.json()
+    const data = await api.request(apiConfig.admin.llmProviderPresets.list)
     llmProviderPresetsData.value = data?.data?.items ?? []
     llmProviderPresetsLoaded = true
   } catch (error) {
@@ -566,35 +533,16 @@ const saveLLMProviderSettings = async () => {
 
   llmProviderLoading.value = true
   try {
-    const token = getToken()
-    let response
     if (currentLLMProvider.value) {
       // 编辑现有LLM服务商
-      response = await fetch(`${apiConfig.admin.llmProviders.base}${currentLLMProvider.value.id}`, {
+      await api.request(`${apiConfig.admin.llmProviders.base}${currentLLMProvider.value.id}`, {
         method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
-        },
-        body: JSON.stringify(sourceData)
+        body: sourceData
       })
     } else {
       // 添加新LLM服务商
-      response = await fetch(`${apiConfig.admin.llmProviders.base}create`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
-        },
-        body: JSON.stringify(sourceData)
-      })
+      await api.request(`${apiConfig.admin.llmProviders.base}create`, { method: 'POST', body: sourceData })
     }
-
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`)
-    }
-
-    await checkBizOk(response)
     ElMessage.success({
       message: currentLLMProvider.value ? t('settings.llm.providerUpdated') : t('settings.llm.providerAdded'),
       duration: 700
@@ -636,15 +584,10 @@ const toggleLLMProvider = async (provider, nextEnabled) => {
 
   provider._toggling = true
   try {
-    const token = getToken()
     // The update endpoint takes the whole row, so send the values we already have plus the new enabled flag
-    const response = await fetch(`${apiConfig.admin.llmProviders.base}${provider.id}`, {
+    const data = await api.request(`${apiConfig.admin.llmProviders.base}${provider.id}`, {
       method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`
-      },
-      body: JSON.stringify({
+      body: {
         name: provider.name,
         url: provider.url,
         api_key: provider.api_key,
@@ -652,12 +595,8 @@ const toggleLLMProvider = async (provider, nextEnabled) => {
         icon: provider.icon || '',
         enabled: nextEnabled,
         extra_config: provider.extra_config || {}
-      })
+      }
     })
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`)
-    }
-    const data = await checkBizOk(response)
     const deprovisioned = data?.data?.deprovisioned ?? 0
     ElMessage.success({
       message: nextEnabled
@@ -698,21 +637,8 @@ const deleteLLMProvider = async (source) => {
   }
   llmProviderLoading.value = true
   try {
-    const token = getToken()
-
-    // 1. 删除LLM服务商
-    const response = await fetch(`${apiConfig.admin.llmProviders.base}${source.id}`, {
-      method: 'DELETE',
-      headers: {
-        'Authorization': `Bearer ${token}`
-      }
-    })
-
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`)
-    }
-    // A business failure arrives as HTTP 200 with code != 200; without this check the provider would look deleted
-    const data = await checkBizOk(response)
+    // 删除LLM服务商（业务失败会抛错，否则服务商看起来像已删掉）
+    const data = await api.request(`${apiConfig.admin.llmProviders.base}${source.id}`, { method: 'DELETE' })
     const leftover = data?.data?.gateway_errors?.length ?? 0
 
     if (leftover) {
@@ -748,24 +674,15 @@ const deleteLLMProvider = async (source) => {
 const fetchLLMModels = async () => {
   llmModelLoading.value = true
   try {
-    const token = getToken()
-    const response = await fetch(apiConfig.admin.llmModels.base, {
+    const data = await api.request(apiConfig.admin.llmModels.base, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`
-      },
-      body: JSON.stringify({
+      body: {
         page: 1,
         limit: -1,
         sort_by: ['name'],
         sort_order: ['desc']
-      })
+      }
     })
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`)
-    }
-    const data = await response.json()
     llmModelsData.value = data?.data?.items ?? []
     reportCount()
   } catch (error) {
@@ -865,35 +782,16 @@ const saveLLMModelSettings = async () => {
 
   llmModelLoading.value = true
   try {
-    const token = getToken()
-    let response
     if (currentLLMModel.value) {
       // 编辑现有LLM模型
-      response = await fetch(`${apiConfig.admin.llmModels.base}${currentLLMModel.value.id}`, {
+      await api.request(`${apiConfig.admin.llmModels.base}${currentLLMModel.value.id}`, {
         method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
-        },
-        body: JSON.stringify(modelData)
+        body: modelData
       })
     } else {
       // 添加新LLM模型
-      response = await fetch(`${apiConfig.admin.llmModels.base}create`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
-        },
-        body: JSON.stringify(modelData)
-      })
+      await api.request(`${apiConfig.admin.llmModels.base}create`, { method: 'POST', body: modelData })
     }
-
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`)
-    }
-
-    await checkBizOk(response)
     ElMessage.success({
       message: currentLLMModel.value ? t('settings.llm.modelUpdated') : t('settings.llm.modelAdded'),
       duration: 700
@@ -927,19 +825,8 @@ const deleteLLMModel = async (model) => {
   }
   llmModelLoading.value = true
   try {
-    const token = getToken()
-    const response = await fetch(`${apiConfig.admin.llmModels.base}${model.id}`, {
-      method: 'DELETE',
-      headers: {
-        'Authorization': `Bearer ${token}`
-      }
-    })
-
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`)
-    }
-    // A business failure arrives as HTTP 200 with code != 200; without this check the row would look deleted
-    const data = await checkBizOk(response)
+    // 业务失败会抛错，否则这一行看起来像已删掉
+    const data = await api.request(`${apiConfig.admin.llmModels.base}${model.id}`, { method: 'DELETE' })
 
     if (data?.data?.gateway_error) {
       // The row is gone but its gateway record survived; the next sync removes that leftover
@@ -975,14 +862,9 @@ const deleteLLMModel = async (model) => {
 const setDefaultLLMModel = async (model) => {
   model._defaulting = true
   try {
-    const token = getToken()
-    const response = await fetch(`${apiConfig.admin.llmModels.base}${model.id}`, {
+    await api.request(`${apiConfig.admin.llmModels.base}${model.id}`, {
       method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`
-      },
-      body: JSON.stringify({
+      body: {
         name: model.name,
         context_window: model.context_window,
         base_params: model.base_params ?? null,
@@ -991,12 +873,8 @@ const setDefaultLLMModel = async (model) => {
         is_default: true,
         extra_params: model.extra_params ?? null,
         capabilities: model.capabilities ?? null
-      })
+      }
     })
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`)
-    }
-    await checkBizOk(response)
     ElMessage.success({
       message: t('settings.llm.setDefaultSucceeded', { name: model.name }),
       duration: 1500
@@ -1019,17 +897,7 @@ const setDefaultLLMModel = async (model) => {
 const provisionLLMModel = async (model) => {
   model._provisioning = true
   try {
-    const token = getToken()
-    const response = await fetch(apiConfig.admin.llmModels.provision(model.id), {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${token}`
-      }
-    })
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`)
-    }
-    const data = await checkBizOk(response)
+    const data = await api.request(apiConfig.admin.llmModels.provision(model.id), { method: 'POST' })
     ElMessage.success({
       message: data?.data?.gateway_id
         ? t('settings.llm.provisionSucceededWithGateway', { name: model.name, id: data.data.gateway_id })
@@ -1063,17 +931,7 @@ const deprovisionLLMModel = async (model) => {
   }
   model._deprovisioning = true
   try {
-    const token = getToken()
-    const response = await fetch(apiConfig.admin.llmModels.deprovision(model.id), {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${token}`
-      }
-    })
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`)
-    }
-    await checkBizOk(response)
+    await api.request(apiConfig.admin.llmModels.deprovision(model.id), { method: 'POST' })
     ElMessage.success({
       message: t('settings.llm.deprovisionSucceeded', { name: model.name }),
       duration: 1500
@@ -1109,17 +967,7 @@ const deprovisionAllLLMModels = async () => {
   }
   deprovisionAllLoading.value = true
   try {
-    const token = getToken()
-    const response = await fetch(apiConfig.admin.llmModels.deprovisionAll, {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${token}`
-      }
-    })
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`)
-    }
-    const data = await checkBizOk(response)
+    const data = await api.request(apiConfig.admin.llmModels.deprovisionAll, { method: 'POST' })
     const count = data?.data?.count ?? 0
     ElMessage.success({
       message: t('settings.llm.deprovisionAllSucceeded', { n: count }),
@@ -1156,17 +1004,7 @@ const syncLLMModels = async () => {
   }
   syncLLMLoading.value = true
   try {
-    const token = getToken()
-    const response = await fetch(apiConfig.admin.llmModels.sync, {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${token}`
-      }
-    })
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`)
-    }
-    const data = await checkBizOk(response)
+    const data = await api.request(apiConfig.admin.llmModels.sync, { method: 'POST' })
     const r = data?.data || {}
     const skipped = r.skipped || []
     const errors = r.errors || []

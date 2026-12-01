@@ -47,8 +47,7 @@ import { ref, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import adminApi from '../../config/admin.js'
-import { getToken } from '../../utils/auth.js'
-import { formatError } from '../../../locales'
+import { api } from '../../config/api.js'
 
 const { t } = useI18n()
 
@@ -71,12 +70,8 @@ const open = async (refValue, prefix = false) => {
   loading.value = true
   data.value = null
   try {
-    const res = await fetch(adminApi.toolGrants.usages(refValue, prefix), {
-      headers: { Authorization: `Bearer ${getToken()}` }
-    })
-    const body = await res.json().catch(() => ({}))
-    if (body.code !== 200) throw new Error(formatError(body) || t('refUsage.loadFailed'))
-    data.value = body.data || null
+    const body = await api.request(adminApi.toolGrants.usages(refValue, prefix))
+    data.value = body?.data || null
   } catch (e) {
     ElMessage.error(e.message || t('refUsage.loadFailed'))
   } finally {

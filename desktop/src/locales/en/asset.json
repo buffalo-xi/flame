@@ -194,15 +194,10 @@
     "opFailed": "Operation failed"
   },
   "assetTransfer": {
-    "networkFailed": "Network request failed: {msg}",
     "exportFailed": "Export failed",
-    "exportFailedHttp": "Export failed (HTTP {status})",
     "importFailed": "Import failed",
-    "importFailedHttp": "Import failed (HTTP {status})",
     "inspectFailed": "Dependency check failed",
-    "inspectFailedHttp": "Dependency check failed (HTTP {status})",
     "publishFailed": "Failed to release a version",
-    "publishFailedHttp": "Failed to release a version (HTTP {status})",
     "publishUnsupported": "This asset type cannot be released right after importing",
     "publishFailedInline": "{verb} completed, but releasing a version failed: {msg} (you can release it manually from the version panel)",
     "exported": "Exported {name}",

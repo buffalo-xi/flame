@@ -11,10 +11,10 @@ Hovering a card reveals five actions: restore, deprecate, endpoints, export as a
 **Deleting a flow deletes its run history too** (it disappears from the run history screen), together with
 endpoints that are not exposed; retract any exposed endpoint first.
 
-With no workflow at all, the list area explains what a workflow is and offers a **Create a workflow** entry, so
-the top bar is not the only way in: ask the main agent in chat to build one ("build me a workflow that totals
-yesterday's orders by region and writes a short summary"), or draw it by hand from that button. A status filter
-or a search that matches nothing shows a single line instead.
+With no workflow at all, the area under the list explains what a workflow is, adds one line of chips for what it
+is good at, and offers a **New flow** entry, so the top bar is not the only way in: ask the main agent in chat to build one
+("build me a workflow that totals yesterday's orders by region and writes a short summary"), or draw it by hand
+from that button. A status filter or a search that matches nothing shows a single line instead.
 
 ## The editor has three regions
 
@@ -42,7 +42,7 @@ expose a flow as an endpoint.
 
 ## ESC and leaving the editor
 
-ESC walks out one layer at a time: the context menu and dropdowns first, then the right-hand panels (properties, variables, run) and the version panel; only when none of them is open does it leave the editor for the list. While renaming in the header, ESC cancels just that rename and stays on the page.
+ESC walks out one layer at a time: the context menu and dropdowns first, then the right-hand panels (properties, variables, run) and the version panel; only when none of them is open does it leave the editor for the list. While renaming in the header, ESC cancels just that rename and stays on the page. The version panel needs neither ESC nor its x either: pressing the mouse anywhere outside it - canvas, node or header - puts it away, and pressing the header version button again toggles it.
 
 **Leaving with unsaved edits asks first** (the back button does the same) — unsaved edits are gone once you leave; the editor does not save them for you.
 
@@ -106,7 +106,8 @@ the flag, changing it still happens in the properties panel.
   no retry — re-running the whole body would repeat every member's side effects, which is not "retry the failed member". A
   member's own error handling runs first and is usually enough.
 - Members cannot read each other's results, and a chain node cannot read a member: to feed A's value into B, use two hosts
-  and read the first host's `outputs` in the second.
+  and read the first host's `outputs` in the second. The same holds for any node inside a container — the outside sees only
+  the container's own `outputs`, never an inner node by id.
 - The top level, a `function` body and a `branch` lane are not scopes: ticking the box there is refused on save.
 
 ## The pre-save check
@@ -152,6 +153,10 @@ run failed" cannot come from two rule sets.
 
 The version button has three states: "unreleased" (never released, not callable from outside),
 "v3 · changed" (production runs v3, the draft is newer), and "v3".
+
+Every row in the version panel also has "View": read-only, it opens the canvas that version froze, with the definition summary beside it (name, description, timeout, execution limit, variables, entry arguments). The canvas zooms and pans, and the content inside nodes is visible, but dragging, connecting, editing and deleting do nothing and nothing autosaves - it renders the frozen copy of that version, not the current draft. Use "load into canvas" only when you want to edit it again, which overwrites the current draft.
+
+Clicking a node switches the right-hand column to its "Node properties" tab, also read-only: fields are greyed out, inputs cannot be typed into, dropdowns do not open, and the header carries a "Read-only" badge. The panel scrolls and its explanatory text can be selected and copied. Clicking empty canvas goes back to the "Version" tab. The button next to the title hides the whole column and gives the width back to the graph; click it again - or click a node - to bring it back.
 
 ## Endpoints
 

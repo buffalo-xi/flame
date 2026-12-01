@@ -62,7 +62,7 @@ func TestBuiltinOtherRemoved(t *testing.T) {
 }
 
 // builtin:super is the aggregate category from before the split; no tool belongs to it now, and it survives only as a **compatibility
-// expansion entry**: it has to equal the union of the five management groups. Break it and existing grant rows (builtin:super) silently
+// expansion entry**: it has to equal the union of the six management groups. Break it and existing grant rows (builtin:super) silently
 // resolve to nothing - the super agent loses all management capability with no error at all.
 func TestBuiltinSuperExpandsToAdminGroups(t *testing.T) {
 	cat := NewCatalog("t0", nil, true)
@@ -86,7 +86,7 @@ func TestBuiltinSuperExpandsToAdminGroups(t *testing.T) {
 		}
 	}
 	if len(want) == 0 {
-		t.Fatal("the union of the five management groups is empty")
+		t.Fatal("the union of the six management groups is empty")
 	}
 
 	got := map[string]bool{}
@@ -105,7 +105,7 @@ func TestBuiltinSuperExpandsToAdminGroups(t *testing.T) {
 	}
 }
 
-// builtin:super must not appear in Groups(): it has no members of its own and duplicates the five management groups, so listing it in
+// builtin:super must not appear in Groups(): it has no members of its own and duplicates the management groups, so listing it in
 // builtinGroupCategories would add an empty card under the same name.
 func TestSuperIsCompatibleCategoryNotGroup(t *testing.T) {
 	if !BuiltinCategories()[tools.CategorySuper] {

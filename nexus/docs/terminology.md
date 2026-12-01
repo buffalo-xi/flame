@@ -62,7 +62,17 @@ grant revocation, section 4); `hide` (that is visibility — an endpoint is abou
 Workflow versions are already shipped with this wording: `ReleaseFlowVersion` / `ErrNoReleasedVersion`, and the flag in the
 database is `is_current` (the single pointer to the production version). Deleting a historical version
 (`DeleteFlowVersion`) only clears history and leaves production alone; the current version refuses deletion — stopping
-service is a different action, do not smuggle it into delete.
+service is a different action, do not smuggle it into delete. The last remaining version is refused as well, released or
+not (all four domains agree: `ErrLastVersion` / `*_last_version_undeletable`), so the history is never emptied while the
+entity stays. Numbers are never reused either: the next release takes the entity's `last_version` - a high-water mark that
+survives deletion - plus one, so a deleted number is never handed to different content. `vN` names exactly one release,
+which is what lets a release ticket or an audit trail quote it.
+
+**Reading a released copy is not an action**: `read_flow_version` / `read_agent_version` / `read_skill_version` /
+`read_custom_tool_version` return what one version froze - header, definition and, for the three directory domains, the
+file manifest plus one body - and write nothing. That is what makes them the way to compare "what production runs" against
+the draft; **`apply` is the only read-shaped call that writes**, because it replaces the draft. Neither read has a tenant
+switch: the pointer-moving three are the gated ones.
 
 `unrelease` is that separate action, and it is the missing half of the same sentence: it clears `is_current` and nothing
 else (the version row, the version directory, the draft, the endpoints and the grants stay), so production reports

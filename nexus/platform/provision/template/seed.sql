@@ -26,19 +26,19 @@ INSERT INTO skills
     (id, name, description, metadata, status, agent_id, restricted, user_invocable)
 VALUES
     ('a0000000-0000-4000-8000-000000000011', 'skill-authoring',
-     'Read before creating, updating or deleting a skill: choosing the scope (shared vs private), how to write SKILL.md, naming rules, tool usage and common pitfalls',
+     'Read before creating, updating or deleting a skill, or releasing / rolling back / taking a version offline: choosing the scope (shared vs private), how to write SKILL.md, naming rules, tool usage, common pitfalls, and the version tools that come with this skill',
      '{}'::jsonb, 1, NULL, true, false),
     ('a0000000-0000-4000-8000-000000000012', 'agent-authoring',
-     'Read before creating, updating or deleting an agent: naming rules, how to write AGENT.md, how tools and skills are configured, and create_agent / update_agent usage plus common pitfalls',
+     'Read before creating, updating or deleting an agent, or moving what it runs in production: naming rules, how to write AGENT.md, how tools and skills are configured, create_agent / update_agent usage plus common pitfalls, and the version / endpoint tools that come with this skill',
      '{}'::jsonb, 1, NULL, true, false),
     ('a0000000-0000-4000-8000-000000000013', 'custom-tool-authoring',
-     'Turning a fixed piece of business logic into a tenant-level script tool (custom__ prefix): deciding whether a tool is the right fit, argument and output schemas, the code protocol, and a verification checklist. Read before creating or updating a script tool',
+     'Turning a fixed piece of business logic into a tenant-level script tool (custom__ prefix): deciding whether a tool is the right fit, argument and output schemas, the code protocol, a verification checklist, and releasing or rolling back its versions. Read before creating or updating a script tool',
      '{}'::jsonb, 1, NULL, true, false),
     ('a0000000-0000-4000-8000-000000000014', 'flow-authoring',
-     'How to create and maintain workflows, and publish them as MCP / RPC endpoints',
+     'How to create and maintain workflows, release and roll back their versions, and expose or retract them as MCP / RPC endpoints',
      '{}'::jsonb, 1, NULL, true, false);
 
--- main 的工具授权：6 组常驻（required）+ 5 组按技能点亮（allow）
+-- main 的工具授权：6 组常驻（required）+ 11 组按技能点亮（allow）
 INSERT INTO agent_tool_grants (agent_id, grant_kind, item_type, ref) VALUES
     ('a0000000-0000-4000-8000-000000000001', 'required', 'group', 'builtin:file'),
     ('a0000000-0000-4000-8000-000000000001', 'required', 'group', 'builtin:exec'),
@@ -48,18 +48,30 @@ INSERT INTO agent_tool_grants (agent_id, grant_kind, item_type, ref) VALUES
     ('a0000000-0000-4000-8000-000000000001', 'required', 'group', 'builtin:agent-admin'),
     ('a0000000-0000-4000-8000-000000000001', 'allow',    'group', 'builtin:skill-own'),
     ('a0000000-0000-4000-8000-000000000001', 'allow',    'group', 'builtin:skill-admin'),
+    ('a0000000-0000-4000-8000-000000000001', 'allow',    'group', 'builtin:skill-version'),
     ('a0000000-0000-4000-8000-000000000001', 'allow',    'group', 'builtin:tool-grant'),
+    ('a0000000-0000-4000-8000-000000000001', 'allow',    'group', 'builtin:agent-version'),
+    ('a0000000-0000-4000-8000-000000000001', 'allow',    'group', 'builtin:agent-endpoint'),
     ('a0000000-0000-4000-8000-000000000001', 'allow',    'group', 'builtin:custom-tool'),
-    ('a0000000-0000-4000-8000-000000000001', 'allow',    'group', 'builtin:flow-admin');
+    ('a0000000-0000-4000-8000-000000000001', 'allow',    'group', 'builtin:custom-tool-version'),
+    ('a0000000-0000-4000-8000-000000000001', 'allow',    'group', 'builtin:flow-admin'),
+    ('a0000000-0000-4000-8000-000000000001', 'allow',    'group', 'builtin:flow-version'),
+    ('a0000000-0000-4000-8000-000000000001', 'allow',    'group', 'builtin:flow-endpoint');
 
--- 技能的工具依赖（技能只"提出需求"，真正授权仍在上面的 allow 五条里）
+-- 技能的工具依赖（技能只"提出需求"，真正授权仍在上面的 allow 十一条里）
 INSERT INTO skill_tool_grants (skill_id, item_type, ref) VALUES
     ('a0000000-0000-4000-8000-000000000011', 'group', 'builtin:skill-own'),
     ('a0000000-0000-4000-8000-000000000011', 'group', 'builtin:skill-admin'),
+    ('a0000000-0000-4000-8000-000000000011', 'group', 'builtin:skill-version'),
     ('a0000000-0000-4000-8000-000000000012', 'group', 'builtin:tool-grant'),
     ('a0000000-0000-4000-8000-000000000012', 'group', 'builtin:skill-admin'),
+    ('a0000000-0000-4000-8000-000000000012', 'group', 'builtin:agent-version'),
+    ('a0000000-0000-4000-8000-000000000012', 'group', 'builtin:agent-endpoint'),
     ('a0000000-0000-4000-8000-000000000013', 'group', 'builtin:custom-tool'),
-    ('a0000000-0000-4000-8000-000000000014', 'group', 'builtin:flow-admin');
+    ('a0000000-0000-4000-8000-000000000013', 'group', 'builtin:custom-tool-version'),
+    ('a0000000-0000-4000-8000-000000000014', 'group', 'builtin:flow-admin'),
+    ('a0000000-0000-4000-8000-000000000014', 'group', 'builtin:flow-version'),
+    ('a0000000-0000-4000-8000-000000000014', 'group', 'builtin:flow-endpoint');
 
 -- main 绑定这四份技能（起步套件：system prompt 里会带上它们的说明）
 INSERT INTO agent_skill_bindings (agent_id, skill_id) VALUES

@@ -254,6 +254,7 @@
       "node_limit_exceeded": "流程图有 {count} 个节点，超过当前租户的节点数上限（{limit}）。请拆分成多个流程，或联系管理员调整配额；注释节点不计入。",
       "description_required": "工作流描述不能为空",
       "has_release": "v{version} 仍在线上，删除会立刻停掉正式调用。请先在版本面板「取消发布」，再删除。",
+      "last_version_undeletable": "v{version} 是唯一的版本，不能删除；如需清理历史请先发布一个新版本",
       "endpoint_exposed": "该工作流仍有对外开放的端点（{names}），删除会立刻让外部调用方调不到。请先「收回对外」，再删除。"
     },
     "agentconfig": {
@@ -264,6 +265,8 @@
       "internal": "服务内部错误，请稍后重试",
       "invalid_params": "请求参数不合法",
       "network": "网络请求失败：{reason}",
+      "network_lost": "无法连接服务，请检查网络后重试",
+      "invalid_response": "响应无法解析（HTTP {status}）",
       "request_failed": "请求失败"
     }
   }

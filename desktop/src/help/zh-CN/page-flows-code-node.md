@@ -12,7 +12,9 @@
 
 在 Python 里写 `return` 会立刻语法报错（`'return' outside function`），这是最常见的第一个坑。
 
-代码节点只列沙箱支持的脚本语言（lua / python / js）；`template` 是纯 Go 渲染，只出现在「结果」「进度」两个节点里。
+语言下拉只列沙箱支持的语言（lua / python / js），因为 `template` 是纯 Go 渲染、没有超时也没有隔离。运行期仍然接受
+`lang: "template"`：它把渲染结果解码成输出对象。只有确有理由时才用——租户关闭代码执行能力时它照样能跑，也省掉一次沙箱
+往返——并且每个字符串值都要用 `json` 包一层，否则一个引号或换行就会让解码失败：`{"note": {{ json .input.n }}}`。
 
 ## 三条硬规则
 
@@ -25,11 +27,11 @@
 - 照抄 Lua 写 `return {...}`：Python 直接语法报错。
 - 写了 `def main(): return {...}`，既没调用也没赋给 `__return__`：节点成功，输出全空。
 - 在函数里赋值 `__return__` 却没有 `global __return__`：赋的是局部变量，引擎读不到。
-- 返回的东西不是对象而是字符串或数字：报 `unexpected return type`。
+- 返回的东西不是对象（字符串、数字、布尔、数组）：报 `unexpected return type: <值>`，三种语言一致。
 - 期待 `print(...)` 变成返回值：它只进日志。
 
 ## 「没有返回」也算成功
 
-`__return__` 保持默认（`None`）时，节点不报错，只是什么都不写。所以「节点成功、下游变量是空的」几乎总是返回语句没执行到——尤其是它写在 `if` 分支里的时候。
+`__return__` 保持默认（`None`）时，节点不报错，只是什么都不写：声明的输出变量停在零值，节点日志里留一行 `script returned no value`。JS 的 `undefined` / `null` 和 Lua 的裸 `return` 同理，而 `return 0`、`return false`、返回数组都会报 `unexpected return type`。所以「节点成功、下游变量是空的」几乎总是返回语句没执行到——尤其是它写在 `if` 分支里的时候。
 
 排错看运行详情里的 `script stderr:`：Python 的 traceback 会原样贴在那里，行号就是你编辑器里的行号。

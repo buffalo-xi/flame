@@ -26,6 +26,18 @@ var ErrNoReleasedVersion = errors.New("no released version yet")
 // deleting is another.
 var ErrCannotDeleteCurrentVersion = errors.New("the current version cannot be deleted; switch production to another version first")
 
+// ErrLastVersion means the history holds a single row, so deleting it would empty the history.
+//
+// The guard is deliberately not "the current version is the only one": after an unrelease every row has is_current =
+// false, and that is exactly when pruning the last row used to slip through. An entity with no version left has
+// nothing to roll back to, and its next release restarts at v1 (the number is MAX(existing)+1), reusing a number the
+// history already used. Deleting the entity itself is the action that takes the whole history with it.
+type ErrLastVersion struct{ Version int }
+
+func (e *ErrLastVersion) Error() string {
+	return fmt.Sprintf("v%d is the only version and cannot be deleted; delete the entity itself if the whole history should go", e.Version)
+}
+
 // FlowVersion is one workflow version record (flow_versions).
 //
 // The list endpoint does not query diagram (it may be tens of KB); when the whole definition is needed, use
@@ -69,9 +81,10 @@ func (r *PostgresRepository) ListFlowVersions(authInfo *auth.AuthInfo, flowID st
 
 // ReleaseFlowVersion freezes the current working copy (the flows row) into a new version and makes it current.
 //
-// The version number is taken as max+1 under a row lock: two concurrent releases queue up instead of computing the
-// same number and hitting the primary key. Historical versions only have is_current set to false; their content is
-// untouched.
+// The version number is taken as last_version+1 under a row lock: two concurrent releases queue up instead of computing
+// the same number, and a pruned row never hands its number to different content later (see FlowVersionState and
+// entity_version_counter.sql for why max+1 was not enough). Historical versions only have is_current set to false;
+// their content is untouched.
 func (r *PostgresRepository) ReleaseFlowVersion(authInfo *auth.AuthInfo, flowID, note string) (*FlowVersion, error) {
 	tx, err := db.DB.Begin()
 	if err != nil {
@@ -227,11 +240,14 @@ func (r *PostgresRepository) UnreleaseFlowVersion(authInfo *auth.AuthInfo, flowI
 // definition from, and the only record of "what production is running" (flow_runs stores no version number). Taking
 // a service down is a different action and should not hide inside "delete history".
 //
+// The last remaining version is refused too (ErrLastVersion), released or not: the history is not emptied while the
+// entity stays, so "which version was that" never loses its last row.
+//
 // A deprecated flow is refused too — the same rule as release / rollback / apply.
 //
-// Version numbers are not reused: after deleting v2 the next release is still MAX(version)+1, never another v2.
-// Reusing a number would make "roll back to v2" point at something that drifts with every deletion, and the history
-// notes would stop adding up.
+// Version numbers are never reused: the next release takes flows.last_version + 1, a counter that survives this delete,
+// so deleting the highest version does not free its number. A number therefore names exactly one release forever, which
+// is what makes it usable in an external record (a release ticket, an audit trail).
 func (r *PostgresRepository) DeleteFlowVersion(authInfo *auth.AuthInfo, flowID string, target int) error {
 	tx, err := db.DB.Begin()
 	if err != nil {
@@ -259,17 +275,17 @@ func (r *PostgresRepository) DeleteFlowVersion(authInfo *auth.AuthInfo, flowID s
 	if err != nil {
 		return err
 	}
+	// The history keeps at least one row whether or not it is released. This check sits outside the is_current branch
+	// on purpose: after an unrelease nothing is current, and that is exactly when the last row used to be deleted.
+	var total int
+	if err := tx.QueryRow(`SELECT count(*) FROM `+authInfo.Schema+`.flow_versions
+		WHERE flow_id = $1`, flowID).Scan(&total); err != nil {
+		return err
+	}
+	if total <= 1 {
+		return &ErrLastVersion{Version: target}
+	}
 	if isCurrent {
-		// When it is the only one left, "switch production to another version" is not the advice to give — there is
-		// no other version and the user would be stuck
-		var total int
-		if err := tx.QueryRow(`SELECT count(*) FROM `+authInfo.Schema+`.flow_versions
-			WHERE flow_id = $1`, flowID).Scan(&total); err != nil {
-			return err
-		}
-		if total <= 1 {
-			return fmt.Errorf("v%d is the only version and cannot be deleted; release a new version first to prune the history", target)
-		}
 		return ErrCannotDeleteCurrentVersion
 	}
 
@@ -278,6 +294,58 @@ func (r *PostgresRepository) DeleteFlowVersion(authInfo *auth.AuthInfo, flowID s
 		return err
 	}
 	return tx.Commit()
+}
+
+// FlowVersionDefinition is one frozen version, whole: the header (number / note / who released it / when) plus the
+// definition columns exactly as they were frozen.
+//
+// The name is the frozen one, not the entity's current name: a rename after the release does not rewrite history, and a
+// reader comparing "what production runs" against "what I am editing" must see what the version actually carries.
+type FlowVersionDefinition struct {
+	Version       int
+	IsCurrent     bool
+	Note          string
+	CreatedBy     xsql.UUID
+	CreatedByName xsql.String
+	CreatedAt     xsql.Time
+
+	Name          string
+	Description   xsql.String
+	Diagram       xsql.JSONB
+	Arguments     xsql.JSONB
+	Outputs       xsql.JSONB
+	EnvVars       xsql.JSONB
+	FlowVars      xsql.JSONB
+	Timeout       xsql.Int
+	MaxExecCount  xsql.Int
+	StoreRuns     bool
+	SessionMemory bool
+}
+
+// GetFlowVersionDefinition reads one frozen version whole (the announced columns, no file / diagram trimming): this is
+// what read_flow_version answers with. A missing version is sql.ErrNoRows; the caller turns it into "v N does not exist".
+func (r *PostgresRepository) GetFlowVersionDefinition(authInfo *auth.AuthInfo, flowID string, version int) (*FlowVersionDefinition, error) {
+	var def FlowVersionDefinition
+	err := db.DB.QueryRow(`SELECT v.version, v.is_current, COALESCE(v.note, ''), v.created_by, COALESCE(u.name, ''), v.created_at,
+			v.name, COALESCE(v.description, ''), v.diagram, v.arguments, v.outputs, v.env_vars, v.flow_vars,
+			v.timeout, v.max_exec_count, v.store_runs, v.session_memory
+		FROM `+authInfo.Schema+`.flow_versions v
+		LEFT JOIN `+authInfo.Schema+`.users u ON u.id = v.created_by
+		WHERE v.flow_id = $1 AND v.version = $2`, flowID, version).
+		Scan(&def.Version, &def.IsCurrent, &def.Note, &def.CreatedBy, &def.CreatedByName, &def.CreatedAt,
+			&def.Name, &def.Description, &def.Diagram, &def.Arguments, &def.Outputs, &def.EnvVars, &def.FlowVars,
+			&def.Timeout, &def.MaxExecCount, &def.StoreRuns, &def.SessionMemory)
+	if err != nil {
+		return nil, err
+	}
+	// The snapshot copies env_vars as ciphertext (release copies the column verbatim), so it has to be opened here the
+	// same way GetFlow opens the draft's. Returning ciphertext would make "same variables, different values" invisible.
+	opened, err := openEnvVars(def.EnvVars)
+	if err != nil {
+		return nil, fmt.Errorf("failed to decrypt the env vars of v%d: %w", version, err)
+	}
+	def.EnvVars = opened
+	return &def, nil
 }
 
 // getFlowVersion reads one version record (returned to the frontend after a rollback to refresh the list).
@@ -364,6 +432,27 @@ func (r *PostgresRepository) fillVersionState(authInfo *auth.AuthInfo, f *models
 	if f == nil || f.ID == "" {
 		return
 	}
+	version, dirty, err := r.FlowVersionState(authInfo, f.ID)
+	if err != nil {
+		// Failing to read the version info must not fail the whole detail page: fall back to "unknown", which the
+		// frontend shows as not released
+		return
+	}
+	f.CurrentVersion = version
+	f.Dirty = dirty
+}
+
+// FlowVersionState answers "which version production runs, and does the draft differ from it" without loading the
+// diagram: one row, two columns.
+//
+// Separate from GetFlow on purpose: the version tools need the second half alone, and deciding "would release produce a
+// new definition at all" by reading both copies in Go is a race against a concurrent save (and loads tens of KB of
+// diagram on the way). Everything that needs this answer goes through here, so the console badge and the tool can
+// never disagree.
+//
+// A missing row means nothing is released: current = 0 and draftChanged = false, because there is nothing to compare
+// against and "changed" would read as "a release is pending", hiding the more important "nothing is released".
+func (r *PostgresRepository) FlowVersionState(authInfo *auth.AuthInfo, flowID string) (int, bool, error) {
 	var version int
 	var dirty bool
 	// The jsonb columns must be normalised: the editor writes empty variables as '{}' while a released snapshot may
@@ -383,37 +472,33 @@ func (r *PostgresRepository) fillVersionState(authInfo *auth.AuthInfo, f *models
 		FROM `+authInfo.Schema+`.flows f
 		JOIN `+authInfo.Schema+`.flow_versions v
 		  ON v.flow_id = f.id AND v.is_current
-		WHERE f.id = $1`, f.ID).Scan(&version, &dirty)
+		WHERE f.id = $1`, flowID).Scan(&version, &dirty)
 	if errors.Is(err, sql.ErrNoRows) {
-		f.CurrentVersion = 0
-		f.Dirty = false
-		return
+		return 0, false, nil
 	}
 	if err != nil {
-		// Failing to read the version info must not fail the whole detail page: fall back to "unknown", which the
-		// frontend shows as not released
-		return
+		return 0, false, err
 	}
-	f.CurrentVersion = version
-	f.Dirty = dirty
+	return version, dirty, nil
 }
 
 // releaseFlowVersionTx freezes the current working copy inside a transaction:
 // row lock -> take the next version number -> clear the old current flag -> insert the new version.
 func releaseFlowVersionTx(tx *sql.Tx, schema, flowID, note, userID string) (int, xsql.Time, error) {
-	// Row lock: concurrent releases queue here, guaranteeing max(version)+1 does not hit the primary key
-	var status int
-	if err := tx.QueryRow(`SELECT status FROM `+schema+`.flows WHERE id = $1 FOR UPDATE`, flowID).
-		Scan(&status); err != nil {
+	// Row lock: concurrent releases queue here, and last_version is read under it, so two releases cannot take the
+	// same number.
+	var status, lastVersion int
+	if err := tx.QueryRow(`SELECT status, last_version FROM `+schema+`.flows WHERE id = $1 FOR UPDATE`, flowID).
+		Scan(&status, &lastVersion); err != nil {
 		return 0, xsql.Time{}, err
 	}
 	if !models.IsModifiable(status) {
 		return 0, xsql.Time{}, fmt.Errorf("this workflow is deprecated and cannot release a version")
 	}
 
-	var next int
-	if err := tx.QueryRow(`SELECT COALESCE(MAX(version), 0) + 1 FROM `+schema+`.flow_versions
-		WHERE flow_id = $1`, flowID).Scan(&next); err != nil {
+	// last_version, not MAX(version): a pruned row must not hand its number to different content later.
+	next := lastVersion + 1
+	if _, err := tx.Exec(`UPDATE `+schema+`.flows SET last_version = $2 WHERE id = $1`, flowID, next); err != nil {
 		return 0, xsql.Time{}, err
 	}
 

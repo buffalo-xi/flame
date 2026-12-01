@@ -10,7 +10,7 @@
                @delete="removeSkill" @refresh="fetchSkills" />
 
     <!-- ============ 全屏编辑模式（点击卡片 / 新建进入） ============ -->
-    <div v-else class="full-screen-form">
+    <div v-else ref="editorAreaRef" class="full-screen-form">
       <div ref="headerRef" class="full-screen-header" :class="'header--' + headerSize">
         <div class="header-actions">
           <el-button size="small" @click="handleBackGuarded">
@@ -58,7 +58,7 @@
           <span v-if="editorReadonly" class="readonly-badge" :title="readonlyBadgeTitle">{{ readonlyBadgeText }}</span>
           <span v-if="fileState.hasDirty" class="dirty-tip">{{ $t('skill.dirty') }}</span>
           <!-- 版本：vN / 未发布 / 有改动 三态，与工作流编辑器同口径（私有技能显示「随所属智能体」） -->
-          <VersionEntry v-if="editingId" kind="skill" :target="editingId"
+          <VersionEntry v-if="editingId" kind="skill" :target="editingId" :anchor-el="editorAreaRef"
                         :current-version="detailVersion" :dirty="detailDirty"
                         :can-release="!editorReadonly" :private-hint="form.scope === 'agent'"
                         @applied="onVersionApplied" @changed="refreshVersionState" />
@@ -126,11 +126,10 @@ import SkillSettingsPanel from './skills/SkillSettingsPanel.vue'
 import AssetImportDialog from './AssetImportDialog.vue'
 import VersionEntry from './versions/VersionEntry.vue'
 import adminApi from '../config/admin.js'
-import { getToken } from '../utils/auth.js'
+import { api } from '../config/api.js'
 import { exportEntity } from '../utils/assetTransfer.js'
 import { useHeaderCompact } from '../utils/useHeaderCompact.js'
 import { currentLocale } from '../../locales'
-import { formatError } from '../../locales'
 import { useEscClose } from '../composables/useEscClose'
 
 // 脚本侧文案（标签、toast、确认框）走 t()
@@ -198,22 +197,11 @@ const isEditingName = ref(false)
 const editName = ref('')
 const editingProtected = ref(false)
 
-const authHeaders = () => ({
-  'Content-Type': 'application/json',
-  'Authorization': `Bearer ${getToken()}`
-})
-
 // agent 列表（用于「可见范围」的授权选择）
 const agents = ref([])
 const fetchAgents = async () => {
   try {
-    const response = await fetch(adminApi.agents.base, {
-      method: 'POST',
-      headers: authHeaders(),
-      body: JSON.stringify({ page: 1, limit: -1 })
-    })
-    if (!response.ok) return
-    const data = await response.json()
+    const data = await api.request(adminApi.agents.base, { method: 'POST', body: { page: 1, limit: -1 } })
     agents.value = data?.data?.items || []
   } catch {
     // 静默失败：不影响技能列表
@@ -243,13 +231,7 @@ const scopeTag = (s) => {
 const fetchSkills = async () => {
   loading.value = true
   try {
-    const response = await fetch(adminApi.skills.base, {
-      method: 'POST',
-      headers: authHeaders(),
-      body: JSON.stringify({ page: 1, limit: -1 })
-    })
-    if (!response.ok) throw new Error(t('skill.loadFailed'))
-    const data = await response.json()
+    const data = await api.request(adminApi.skills.base, { method: 'POST', body: { page: 1, limit: -1 } })
     const items = data?.data?.items || []
     items.forEach((s) => { s._statusLoading = false })
     skills.value = items
@@ -301,9 +283,7 @@ const openEditor = async (row) => {
   editorStatus.value = row.status || 1
   fullScreen.value = true
   try {
-    const res = await fetch(adminApi.skills.get(row.id), { headers: authHeaders() })
-    const body = await res.json().catch(() => ({}))
-    if (body.code !== 200) throw new Error(formatError(body) || t('skill.loadDetailFailed'))
+    const body = await api.request(adminApi.skills.get(row.id))
     const d = body.data || {}
     editingProtected.value = !!d.protected
     // 版本状态由后端按「当前版本 vs 草稿」算好（含描述 / 依赖 / 文件），前端不自己推
@@ -341,9 +321,7 @@ const onVersionApplied = async () => {
 const refreshVersionState = async () => {
   if (!editingId.value) return
   try {
-    const res = await fetch(adminApi.skills.get(editingId.value), { headers: authHeaders() })
-    const body = await res.json().catch(() => ({}))
-    if (body.code !== 200) return
+    const body = await api.request(adminApi.skills.get(editingId.value))
     detailVersion.value = body.data?.current_version || 0
     detailDirty.value = !!body.data?.dirty
   } catch {
@@ -470,6 +448,8 @@ const saveEditDesc = async () => {
 
 const settingsVisible = ref(false)
 const toggleSettings = () => { settingsVisible.value = !settingsVisible.value }
+// 编辑区容器（版本面板以其为定位基准：与设置面板同高、贴右边缘）
+const editorAreaRef = ref(null)
 // 设置面板 tab：切到工具依赖时按需加载；切走时收起左侧「添加工具 / 组」选择器
 
 // ============ 保存（属性 / 可见性 / 工具依赖） ============
@@ -493,13 +473,7 @@ const putSkill = async (patch) => {
     command_tool: form.value.command_dispatch === 'tool' ? (form.value.command_tool || '') : '',
     ...patch
   }
-  const res = await fetch(adminApi.skills.update(editingId.value), {
-    method: 'PUT',
-    headers: authHeaders(),
-    body: JSON.stringify(payload)
-  })
-  const body = await res.json().catch(() => ({}))
-  if (body.code !== 200) throw new Error(formatError(body) || t('agent.saveFailed'))
+  await api.request(adminApi.skills.update(editingId.value), { method: 'PUT', body: payload })
   // 元数据也是定义的一部分（描述 / 命令 / 可见性）：存完徽标可能从「一致」变成「有改动」
   refreshVersionState()
 }
@@ -522,10 +496,9 @@ const handleSaveContent = async () => {
     }
     savingFile.value = true
     try {
-      const res = await fetch(adminApi.skills.create, {
+      const body = await api.request(adminApi.skills.create, {
         method: 'POST',
-        headers: authHeaders(),
-        body: JSON.stringify({
+        body: {
           name: f.name,
           description: f.description,
           agent_id: f.scope === 'agent' ? f.agent_id : '',
@@ -533,10 +506,8 @@ const handleSaveContent = async () => {
           restricted: !!f.restricted,
           // lang 只影响新建时 SKILL.md 骨架的语言，不落库；不传则由后端回落英文
           lang: currentLocale()
-        })
+        }
       })
-      const body = await res.json().catch(() => ({}))
-      if (body.code !== 200) throw new Error(formatError(body) || t('agent.createFailed'))
       // 换成新 id 后，编辑器组件会自动 loadDir('') + 打开 SKILL.md
       editingId.value = body?.data?.id || ''
       ElMessage.success(t('agent.created'))
@@ -579,14 +550,7 @@ const setStatus = async (row, status) => {
   }
   row._statusLoading = true
   try {
-    const response = await fetch(adminApi.skills.status(row.id), {
-      method: 'PUT',
-      headers: authHeaders(),
-      body: JSON.stringify({ status })
-    })
-    if (!response.ok) throw new Error(t('skill.statusUpdateFailed'))
-    const body = await response.json().catch(() => ({}))
-    if (body.code !== 200) throw new Error(formatError(body) || t('skill.statusUpdateFailed'))
+    await api.request(adminApi.skills.status(row.id), { method: 'PUT', body: { status } })
     row.status = status
     ElMessage.success({ message: t('agent.statusChanged', { status: meta.text }), duration: 700 })
   } catch (e) {
@@ -611,11 +575,8 @@ const removeSkill = async (row) => {
     return
   }
   try {
-    const response = await fetch(adminApi.skills.delete(row.id), { method: 'DELETE', headers: authHeaders() })
-    // The API answers 200 with a business code: a reflected message (`skill.has_release` = "unrelease first") only
-    // reaches the user if the body is read, so `response.ok` alone would hide the reason behind a generic failure.
-    const body = await response.json().catch(() => ({}))
-    if (!response.ok || body.code !== 200) throw new Error(formatError(body) || t('skill.deleteFailed'))
+    // 删除会因「还有线上版本」被拒（skill.has_release）：请求层先读 body，原因才到得了用户
+    await api.request(adminApi.skills.delete(row.id), { method: 'DELETE' })
     ElMessage.success(t('skill.deleted'))
     await fetchSkills()
   } catch (e) {

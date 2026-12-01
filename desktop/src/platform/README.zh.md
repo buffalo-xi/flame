@@ -15,7 +15,7 @@ src/
 └─ platform/                 ★ 本子树（可整棵搬走）
     ├─ README.md             本文件
     ├─ auth.js               平台会话（app_flame_mgmt_token / app_flame_mgmt_user）
-    ├─ api.js                /platform/* 请求层（统一解包 {code,msg,data}）
+    ├─ api.js                /platform/* 各接口 —— `src/net/client.js` 的配置（会话、前缀、解包 `data`）
     ├─ PlatformApp.vue       管理台 shell（顶栏同控制台主界面：logo + 图标药丸导航 + 头像/退出；
     │                        内容区灰底白卡；按 role 分流到 AdminConsole / MyTenantsView）
     ├─ assets/pic/flame.png  顶栏 logo（控制台那份的副本，避免跨子树 import）
@@ -98,13 +98,16 @@ src/
 
 ## 与后端接口的约定
 
-- 成功：`{code:200, msg, data}` → `request()` 直接返回 `data`
-- 业务失败：`{code:400, msg}` → 抛 `ApiError(msg)`
-- 未授权 / 权限不足：HTTP `401` / `403` + `{error, message}` → 抛 `ApiError(message, status)`
-  - `401` 会顺手清本地会话，外壳切回登录页
-- 冲突：HTTP `409` + `{error:"conflict", message}` → 抛 `ApiError(message, 409)`
+- 成功：HTTP 200 + `{data, trace}` → client 直接返回 `data`
+- 业务失败：HTTP 400（配额满为 507）+ `{error, params, data, trace}` → 抛 `RequestError`，带 `status` / `error` /
+  `params` / `data`
+- 未授权 / 权限不足：HTTP `401` / `403` + `{reason, message}` → 抛 `RequestError`，带 `status`
+  - `401` 会顺手清本地会话，外壳切回登录页；文案一律用控制台自己的「会话失效」，因为网关的 `message` 是英文短语
+- 冲突：HTTP `409` + `{reason:"conflict", message}` → 抛 `RequestError`（`status: 409`）
   （新建租户时 schema 被抢占走这条：提示 + 重新探索，**弹窗不关**，等操作者确认再开通）
 - 请求前缀：`${apiBase}/platform`（dev 下 `apiBase=/nexus`，由 vite 代理到后端）
+- 协议本身（会话头、JSON 编码、「这次是不是失败」、失败时那句话）在 `src/net/client.js`；本文件只注入控制台的会话、
+  前缀和 `data` 解包。界面按 `err.status` / `err.error` / `err.data` 分支，绝不按文案分支。
 
 ## 待接入
 

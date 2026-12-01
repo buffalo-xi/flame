@@ -56,11 +56,10 @@
 
 <script setup>
 import { ref, reactive, onMounted, onUnmounted } from 'vue'
-import apiConfig from '../config/api'
+import apiConfig, { api } from '../config/api'
 import { saveAuth } from '../utils/auth'
 import { ElMessage } from 'element-plus'
 import { useI18n } from 'vue-i18n'
-import { formatError } from '../../locales'
 
 const { t } = useI18n()
 
@@ -88,51 +87,27 @@ const handleLogin = async () => {
         schema: form.schema
       }
       
-      const response = await fetch(apiConfig.login, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(loginData)
-      })
-      
-      if (!response.ok) {
-        throw new Error(t('loginError.failedReason', { reason: response.status }))
+      // 失败（业务码或传输层）由请求层抛出，message 已是当前语言的句子
+      const result = await api.request(apiConfig.login, { method: 'POST', body: loginData })
+
+      // 登录成功，保存信息
+      if (result.data && result.data.token && result.data.user) {
+        saveAuth(result.data.token, result.data.user)
       }
-      
-      const result = await response.json()
-      
-      // 根据code判断登录状态
-      if (result.code === 200) {
-        // 登录成功，保存信息
-        if (result.data && result.data.token && result.data.user) {
-          saveAuth(result.data.token, result.data.user)
-        }
-        
-        if (form.rememberMe) {
-          localStorage.setItem('app_flame_auth_remembered_schema', form.schema)
-          localStorage.setItem('app_flame_auth_remembered_username', form.username)
-          localStorage.setItem('app_flame_auth_remember_me', 'true')
-        } else {
-          localStorage.removeItem('app_flame_auth_remembered_schema')
-          localStorage.removeItem('app_flame_auth_remembered_username')
-          localStorage.removeItem('app_flame_auth_remember_me')
-        }
-        
-        console.log(t('loginError.success'))
-        loading.value = false
-        emit('login-success')
+
+      if (form.rememberMe) {
+        localStorage.setItem('app_flame_auth_remembered_schema', form.schema)
+        localStorage.setItem('app_flame_auth_remembered_username', form.username)
+        localStorage.setItem('app_flame_auth_remember_me', 'true')
       } else {
-        // 登录失败，显示错误信息：后端带了 error 编码就按当前语言翻译，没带才回退 msg
-        const errorMessage = formatError(result) || t('loginError.failed')
-        console.error(t('loginError.failed'), errorMessage)
-        ElMessage({
-          message: errorMessage,
-          type: 'error',
-          duration: 2000
-        })
-        loading.value = false
+        localStorage.removeItem('app_flame_auth_remembered_schema')
+        localStorage.removeItem('app_flame_auth_remembered_username')
+        localStorage.removeItem('app_flame_auth_remember_me')
       }
+
+      console.log(t('loginError.success'))
+      loading.value = false
+      emit('login-success')
     } catch (err) {
       console.error(t('loginError.failed'), err)
       const errorMessage = t('loginError.failedReason', { reason: err.message })

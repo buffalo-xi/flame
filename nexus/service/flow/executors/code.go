@@ -20,9 +20,8 @@ func (e *CodeExecutor) Execute(node *flow.Node, ctx *flow.ExecContext, processID
 			nr.InitOutputVars(outputs)
 			nr.InitOutputBindings(outputs)
 		}
-		if locals, ok := node.Data.Config["locals"].(map[string]interface{}); ok {
-			nr.InitLocalVars(locals)
-		}
+		// No config.locals: locals belong to the containers, so a returned key named after one is undeclared here (the
+		// tools drop the block, validate_flow reports ignored_locals).
 	}
 
 	cfg, err := parseScriptNode(node, ctx, processID, nr)
@@ -36,6 +35,14 @@ func (e *CodeExecutor) Execute(node *flow.Node, ctx *flow.ExecContext, processID
 	}
 
 	if scriptResult == nil {
+		// Nothing was returned: no `return` at all, `__return__` left at None, JS undefined / null, a bare lua return.
+		// By contract that succeeds (a script may legitimately write nothing), but for a step that declares outputs it is
+		// almost always a missing return - the run then reports success with every output at its zero value, which reads
+		// as "the value is empty" rather than "the script never returned". One log line makes that visible in the run
+		// detail without changing the verdict.
+		if len(nr.OutputVars) > 0 {
+			nr.AddLogf("script returned no value: every declared output stays at its zero value")
+		}
 		nr.Finish(flow.StatusSuccess, "", "")
 		return nil
 	}

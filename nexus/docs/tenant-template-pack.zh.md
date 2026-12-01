@@ -73,8 +73,8 @@ var templateAssets embed.FS
 | 来源 | 内容 |
 | --- | --- |
 | `nexus/sql/main_core_tool_grants.sql` | main 的 6 个 required 组：`builtin:file` / `exec` / `shell` / `agent` / `skill` / `agent-admin` |
-| `nexus/sql/supervisor_on_demand_groups.sql` | 超级智能体的 5 个 allow 组：`builtin:skill-own` / `skill-admin` / `tool-grant` / `custom-tool` / `flow-admin` |
-| 同上 | 技能工具依赖：`skill-authoring`→`skill-own`+`skill-admin`；`agent-authoring`→`tool-grant`+`skill-admin`；`custom-tool-authoring`→`custom-tool`；`flow-authoring`→`flow-admin` |
+| `nexus/sql/supervisor_on_demand_groups.sql` | 超级智能体的 11 个 allow 组：`builtin:` `skill-own` / `skill-admin` / `skill-version` / `tool-grant` / `agent-version` / `agent-endpoint` / `custom-tool` / `custom-tool-version` / `flow-admin` / `flow-version` / `flow-endpoint`。幂等；**存量**租户拿到后续新增组只有这一条路径（模板 `seed.sql` 只物化新租户） |
+| 同上 | 技能工具依赖：`skill-authoring`→`skill-own`+`skill-admin`+`skill-version`；`agent-authoring`→`tool-grant`+`skill-admin`+`agent-version`+`agent-endpoint`；`custom-tool-authoring`→`custom-tool`+`custom-tool-version`；`flow-authoring`→`flow-admin`+`flow-version`+`flow-endpoint` |
 | 同上 | main 绑定这四份技能（起步套件，system prompt 会带上它们的说明） |
 | 同上（`seed.sql`） | 一个大模型供应商 `DeepSeek`（协议 `openai`、`https://api.deepseek.com`、图标 `/static/llm/compatible.png`、**`api_key` 留空**、**`enabled = false`**：没有 key 本来就调不通，而启用态的供应商是只读的，种成启用会挡住第一次填 key）及其模型 `deepseek-flash`（`gateway_model` 同名，`context_window` 120000，`extra_params` 为 `{"thinking": {"type": "disabled"}}`，`is_default = false`，避免一个没有 key 的模型占住默认位） |
 

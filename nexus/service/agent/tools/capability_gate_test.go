@@ -13,20 +13,26 @@ import (
 // can execute arbitrary code.
 func TestCapabilityOf(t *testing.T) {
 	cases := map[string]string{
-		CategoryExec:       capability.Exec,
-		CategoryShell:      capability.Shell,
-		CategoryScript:     capability.Code,
-		CategoryBrowser:    capability.Browser,
-		CategoryFile:       "",
-		CategoryAgent:      "",
-		CategorySkill:      "",
-		CategorySkillOwn:   "",
-		CategoryAgentAdmin: "",
-		CategorySkillAdmin: "",
-		CategoryToolGrant:  "",
-		CategoryCustomTool: "",
-		CategoryFlowAdmin:  "",
-		CategorySuper:      "",
+		CategoryExec:              capability.Exec,
+		CategoryShell:             capability.Shell,
+		CategoryScript:            capability.Code,
+		CategoryBrowser:           capability.Browser,
+		CategoryFile:              "",
+		CategoryAgent:             "",
+		CategorySkill:             "",
+		CategorySkillOwn:          "",
+		CategoryAgentAdmin:        "",
+		CategoryAgentEndpoint:     "",
+		CategoryAgentVersion:      "",
+		CategorySkillVersion:      "",
+		CategorySkillAdmin:        "",
+		CategoryToolGrant:         "",
+		CategoryCustomTool:        "",
+		CategoryCustomToolVersion: "",
+		CategoryFlowAdmin:         "",
+		CategoryFlowEndpoint:      "",
+		CategoryFlowVersion:       "",
+		CategorySuper:             "",
 	}
 	for cat, want := range cases {
 		if got := CapabilityOf(cat); got != want {
@@ -42,16 +48,22 @@ func TestEverySandboxToolMapsToCapability(t *testing.T) {
 	// The exemption list: these categories never touch the sandbox and need no capability tier.
 	// Anything not exempt here that maps to no capability is reported.
 	nonSandbox := map[string]bool{
-		CategoryFile:       true,
-		CategoryAgent:      true,
-		CategorySkill:      true,
-		CategorySkillOwn:   true,
-		CategoryAgentAdmin: true,
-		CategorySkillAdmin: true,
-		CategoryToolGrant:  true,
-		CategoryCustomTool: true,
-		CategoryFlowAdmin:  true,
-		CategorySuper:      true,
+		CategoryFile:              true,
+		CategoryAgent:             true,
+		CategorySkill:             true,
+		CategorySkillOwn:          true,
+		CategoryAgentAdmin:        true,
+		CategoryAgentEndpoint:     true,
+		CategoryAgentVersion:      true,
+		CategorySkillVersion:      true,
+		CategorySkillAdmin:        true,
+		CategoryToolGrant:         true,
+		CategoryCustomTool:        true,
+		CategoryCustomToolVersion: true,
+		CategoryFlowAdmin:         true,
+		CategoryFlowEndpoint:      true,
+		CategoryFlowVersion:       true,
+		CategorySuper:             true,
 	}
 	for _, tool := range List() {
 		m := tool.Meta()

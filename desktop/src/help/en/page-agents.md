@@ -7,8 +7,8 @@ New agent on the right. There is also a "system" toggle that only decides whethe
 agents (such as main) are shown; it changes no data.
 
 When the list shows no agent of your own — only main, or nothing at all with the system toggle off — a guide
-appears below: what an agent is, how to have main build one in chat, and how to assemble one by hand. It stays
-out of the way while you are searching.
+appears below: what an agent is, one line of chips for what it is good at, how to have main build one in chat, and
+how to assemble one by hand. It stays out of the way while you are searching.
 
 A card shows name, status, version (`v3` / "unreleased"), endpoint protocol tag, description and who last
 updated it. Hovering reveals five actions: restore, deprecate, endpoints, export as an asset package,
@@ -24,7 +24,7 @@ not deleted**. The `skills/` directory is read-only and maintained from the Skil
 
 ## ESC and leaving
 
-ESC walks out one layer at a time: the tool-grant sidebar and the version drawer first, then the settings panel; only when none is open does it leave the editor for the list. While renaming in the header, ESC cancels just that rename.
+ESC walks out one layer at a time: the tool-grant sidebar and the version drawer first, then the settings panel; only when none is open does it leave the editor for the list. While renaming in the header, ESC cancels just that rename. The version window needs neither ESC nor its x: pressing the mouse anywhere outside it puts it away, and pressing the header version badge again toggles it.
 
 Leaving with unsaved files asks first — the header Save only writes the file you have open, so anything unsaved is gone once you leave.
 
@@ -57,6 +57,14 @@ The version badge has three states (unreleased / v3 / v3 · changed) and opens t
 current draft", "Switch production", "Load into draft". Releasing does not touch the draft, switching only
 moves the production pointer, loading only rewrites the draft. For the full comparison see "Save, release,
 switch production, load into draft" in the help center.
+
+Each row also has "View": it opens the file tree that version froze (private skills included) read-only. Use it
+to see what the live version says — the draft is not touched, so you do not have to load it and then recover
+whatever you were editing.
+
+The super agent can do the same from chat ("release this agent", "go back to the previous version"): it writes
+the same version rows, and needs the tenant to allow "releasing versions" / "editing version drafts". The draft
+itself is still edited in the editor or in chat — a release only freezes it into a new version.
 
 ## Endpoints
 

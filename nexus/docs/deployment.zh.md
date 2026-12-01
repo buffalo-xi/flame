@@ -439,6 +439,11 @@ SQL → 种子 → 执行器 → 应用面），把它塞进一个脚本等于�
 
 `migrate.sh --check` 复刻 PoC 的不变式：`nexus/platform/sql/` 的文件集合必须与执行清单完全相等。
 
+其中两个迁移改变了「版本号」的含义，而且都无法补回过去：
+
+- `flow_run_version.sql` 给 `flow_run_records` 加 `flow_version`。存量运行一律 NULL——当时没采集，按 `started_at` 猜是错的（同一天里版本就可能变过）。运行历史里这些行显示为「—」，不是 `v0`；
+- `entity_version_counter.sql` 给 `flows` / `agents` / `skills` / `custom_tools` 加 `last_version`，并从 `MAX(version)` 回填。此后发布单调递增，一个号不会再指两份内容。但**迁移之前**被删掉的号无法追溯：历史被删空的实体从 v1 重新开始。如果外部记录（发布单、审计）还引用着那一时期的号，只能手工抬高计数器 —— `UPDATE <schema>.flows SET last_version = N WHERE name = '...'` —— 这是唯一尊重它的办法。
+
 ### 7.2 首次启动的种子数据
 
 种子落在**两个 schema**里，内容与 PoC 完全一致，只是承载方式按 schema 分：

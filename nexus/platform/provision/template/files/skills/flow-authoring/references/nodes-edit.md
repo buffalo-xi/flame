@@ -75,7 +75,15 @@ Arguments: `flow`, `type`, `label?`, `config?`, `parent_node?`.
   the node runs, so its own `outputs` / `locals` are still empty and the run fails with `failed to get variable …: var path …
   not found`. Read an upstream node instead; for a value that has to change between rounds use a flow variable, or write into
   the enclosing container's `outputs` / `locals` (`targets`). `validate_flow` reports `self_ref` for those cases, and the
-  same scan covers `args` for `dangling_ref` / `function_ref`.
+  same scan covers `args` for `dangling_ref` / `function_ref` / `ref_scope` — the last one when `source_ref` names a node
+  that runs **inside** a container body: references resolve up the chain only, so an outside reader never sees it and the
+  run fails with `node result not found`; read the container's `outputs` instead.
+- **A declaration carries a type, and the type is enforced on the way in.** Every `outputs` / `locals` / `loop_vars` /
+  `flow_vars` entry needs a `type`: `string` / `number` / `boolean` / `object` / `array[number|boolean|string|object]`.
+  `validate_flow` reports `decl_type` for a missing or unknown one, `value_type` for an assign literal that cannot fit its
+  target, and `type_mismatch` (a warning) when a row's `type` disagrees with the variable it reads or writes. At run time a
+  write is converted by the destination's declaration (`"7"` into a number becomes `7`) and a value it cannot hold — `null`,
+  text into a number, an object into a string — fails with `var`; a read is handed over unconverted.
 - `position` is canvas coordinates: absolute for top-level nodes, **relative to the parent container** for nodes inside one.
   Use it to fine-tune when automatic layout looks off, following the same rules as "Layout" in `SKILL.md`: `x`/`y` are
   multiples of 20, the main chain shares one `y` with an `x` step of 200 between adjacent leaves (380 after `branch` /

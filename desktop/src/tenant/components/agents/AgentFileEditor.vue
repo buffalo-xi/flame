@@ -121,9 +121,8 @@ import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { HomeFilled, Back, Folder, Document, Lock, Delete, Close, Refresh, View } from '@element-plus/icons-vue'
 import adminApi from '../../config/admin.js'
-import { getToken } from '../../utils/auth.js'
+import { api } from '../../config/api.js'
 import { renderMarkdown } from '../../utils/markdown.js'
-import { formatError } from '../../../locales'
 
 const props = defineProps({
   agentId: { type: String, default: '' },
@@ -137,11 +136,6 @@ const emit = defineEmits(['state'])
 
 // 脚本侧文案（校验、toast、确认框）走 t()
 const { t } = useI18n()
-
-const authHeaders = () => ({
-  'Content-Type': 'application/json',
-  'Authorization': `Bearer ${getToken()}`
-})
 
 const savingFile = ref(false)
 
@@ -165,10 +159,8 @@ const reloadOpenTabs = async () => {
   for (const t of tabs.value) {
     if (t.dirty) { skipped++; continue }
     try {
-      const res = await fetch(`${adminApi.agents.file(props.agentId)}?path=${encodeURIComponent(t.path)}`,
-        { headers: authHeaders() })
-      if (!res.ok) continue
-      const data = await res.json()
+      // 单个文件读不到就跳过：不影响其余 tab 的刷新
+      const data = await api.request(`${adminApi.agents.file(props.agentId)}?path=${encodeURIComponent(t.path)}`)
       const content = data?.data?.content
       if (typeof content === 'string' && content !== t.content) t.content = content
     } catch { /* 单个文件失败不影响其余刷新 */ }
@@ -187,10 +179,12 @@ const fmtSize = (n) => {
 // 列当前目录：目录在前、文件在后，组内按名称数字感知排序（与工作区同口径）
 const loadDir = async (p = dirPath.value) => {
   if (!props.agentId) return
-  const res = await fetch(`${adminApi.agents.files(props.agentId)}?path=${encodeURIComponent(p || '')}`,
-    { headers: authHeaders() })
-  const body = await res.json().catch(() => ({}))
-  if (body.code !== 200) { ElMessage.error(formatError(body) || t('fileEditor.loadDirFailed')); return }
+  // 失败就留在原目录（并说出原因），别把列表清成「空目录」
+  const body = await api.request(`${adminApi.agents.files(props.agentId)}?path=${encodeURIComponent(p || '')}`).catch((e) => {
+    ElMessage.error(e.message || t('fileEditor.loadDirFailed'))
+    return null
+  })
+  if (!body) return
   dirPath.value = body.data?.path || ''
   dirEntries.value = (body.data?.entries || [])
     .map((e) => ({ ...e, readonly: !!e.readonly }))
@@ -258,13 +252,7 @@ const uploadFiles = async (files) => {
         fd.append('file', f)
         fd.append('dir', dirPath.value)
         // 不能带 Content-Type：multipart 的 boundary 必须由浏览器生成
-        const res = await fetch(adminApi.agents.upload(props.agentId), {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${getToken()}` },
-          body: fd
-        })
-        const body = await res.json().catch(() => ({}))
-        if (body.code !== 200) throw new Error(formatError(body) || t('fileEditor.uploadFailed'))
+        await api.request(adminApi.agents.upload(props.agentId), { method: 'POST', body: fd })
         ok++
       } catch {
         failed.push(f.name)
@@ -346,13 +334,13 @@ const dragFileName = (name) => {
 const ensureDragPayload = async (e) => {
   if (!e || e.is_dir || dragPayload.has(e.path) || dragPending.has(e.path)) return
   if (typeof e.size !== 'number' || e.size < 0 || e.size > DATA_DRAG_MAX) return
-  const token = getToken()
-  if (!token || !props.agentId) return
+  if (!props.agentId) return
   dragPending.add(e.path)
   try {
-    const res = await fetch(
+    // raw：要字节本身，不是 JSON 信封
+    const res = await api.request(
       `${adminApi.agents.download(props.agentId)}?path=${encodeURIComponent(e.path)}`,
-      { headers: { Authorization: `Bearer ${token}` } }
+      { raw: true }
     )
     if (!res.ok) return
     const blob = await res.blob()
@@ -402,10 +390,11 @@ const onItemDragEnd = (ev) => {
 const openFile = async (path) => {
   const exist = tabs.value.find((t) => t.path === path)
   if (exist) { activeTab.value = path; return }
-  const res = await fetch(`${adminApi.agents.file(props.agentId)}?path=${encodeURIComponent(path)}`,
-    { headers: authHeaders() })
-  if (!res.ok) { ElMessage.error(t('fileEditor.readFileFailed')); return }
-  const data = await res.json()
+  const data = await api.request(`${adminApi.agents.file(props.agentId)}?path=${encodeURIComponent(path)}`).catch((e) => {
+    ElMessage.error(e.message || t('fileEditor.readFileFailed'))
+    return null
+  })
+  if (!data) return
   tabs.value.push({
     path,
     name: path.split('/').pop(),
@@ -424,12 +413,10 @@ const saveCurrentFile = async () => {
   if (!(await props.confirmSave(t('fileEditor.confirmSaveFile')))) return
   savingFile.value = true
   try {
-    const res = await fetch(adminApi.agents.file(props.agentId), {
+    await api.request(adminApi.agents.file(props.agentId), {
       method: 'PUT',
-      headers: authHeaders(),
-      body: JSON.stringify({ path: tab.path, content: tab.content })
+      body: { path: tab.path, content: tab.content }
     })
-    if (!res.ok) throw new Error(t('agent.saveFailed'))
     tab.dirty = false
     ElMessage.success(t('agent.saved'))
   } catch (e) {
@@ -492,25 +479,20 @@ const promptCreate = async (isDir) => {
   const rel = raw.trim().replace(/^\/+|\/+$/g, '')
   const fullPath = dirPath.value ? `${dirPath.value}/${rel}` : rel
   try {
-    const res = await fetch(adminApi.agents.file(props.agentId), {
+    await api.request(adminApi.agents.file(props.agentId), {
       method: 'POST',
-      headers: authHeaders(),
-      body: JSON.stringify({ path: fullPath, is_dir: isDir })
+      body: { path: fullPath, is_dir: isDir }
     })
-    const body = await res.json().catch(() => ({}))
-    if (body.code !== 200) {
-      // 判「同名已存在」按 error 编码，不比对文案（改文案不该改行为）
-      throw new Error(body.error === 'agent.file_exists'
-        ? t('fileEditor.alreadyExists', { path: fullPath })
-        : (formatError(body) || t('fileEditor.createFailed')))
-    }
     // 多层路径（scripts/run.sh）在当前层看不到，提示里必须写完整路径
     ElMessage.success(t(isDir ? 'fileEditor.createdDir' : 'fileEditor.createdFile', { path: fullPath }))
     await loadDir()
     // 文件建完直接进编辑器 —— 这里本来就是编辑器，不需要「先写内容再建」
     if (!isDir) await openFile(fullPath)
   } catch (e) {
-    ElMessage.error(e.message || t('fileEditor.createFailed'))
+    // 判「同名已存在」按 error 编码，不比对文案（改文案不该改行为）
+    ElMessage.error(e.error === 'agent.file_exists'
+      ? t('fileEditor.alreadyExists', { path: fullPath })
+      : (e.message || t('fileEditor.createFailed')))
   }
 }
 // 工作区根的入口文件 AGENT.md：可编辑但不可删除（与技能侧 SKILL.md 同口径）。
@@ -536,12 +518,9 @@ const removeEntry = async (e) => {
       { type: 'warning', confirmButtonText: t('common.delete'), cancelButtonText: t('common.cancel') })
   } catch { return }
   try {
-    const res = await fetch(`${adminApi.agents.file(props.agentId)}?path=${encodeURIComponent(e.path)}`, {
-      method: 'DELETE',
-      headers: authHeaders()
+    await api.request(`${adminApi.agents.file(props.agentId)}?path=${encodeURIComponent(e.path)}`, {
+      method: 'DELETE'
     })
-    const body = await res.json().catch(() => ({}))
-    if (body.code !== 200) throw new Error(formatError(body) || t('fileEditor.deleteFailed'))
     ElMessage.success(t('fileEditor.deleted', { name: e.path }))
     closeTabsUnder([e.path])
     await loadDir()
@@ -564,12 +543,9 @@ const removeSelected = async () => {
   const failed = []
   for (const p of paths) {
     try {
-      const res = await fetch(`${adminApi.agents.file(props.agentId)}?path=${encodeURIComponent(p)}`, {
-        method: 'DELETE',
-        headers: authHeaders()
+      await api.request(`${adminApi.agents.file(props.agentId)}?path=${encodeURIComponent(p)}`, {
+        method: 'DELETE'
       })
-      const body = await res.json().catch(() => ({}))
-      if (body.code !== 200) failed.push(p)
     } catch {
       failed.push(p)
     }

@@ -2,50 +2,31 @@
 
 中文 | [English](error-codes.md)
 
-前端要支持中英双语，后端的用户可见文案就不能再是「一句话」。本文定义 `code + params` 的形状，
-以及迁移方式。
+前端要支持中英双语，后端的用户可见文案就不能再是「一句话」。本文定义 `error + params` 的形状，以及新增一个码要改哪里。
 
-## 现状
+## 信封
 
-`xhttp` 信封（`tools/xhttp/http.go`）：
-
-```json
-{ "code": 200, "msg": "服务端点不存在: poet", "data": null, "trace": "host/path" }
-```
-
-问题：
-
-- `code` 只有 `200 / 400 / 507` 三个值，是**传输层分类**，不是业务语义；
-- `msg` 是拼好的中文，前端只能原样展示，无法翻译；
-- 拼进去的参数（`poet`）与文案粘连，前端即使用正则会拆，也没法处理单复数与语序。
-
-截至 2026-11，第一个问题已经消除：`nexus/` 里 `xhttp.ErrJSON` 调用点**归零**（函数本身也已从 `tools/xhttp` 删除），
-每个 handler 的响应都带 `error` 码（纯运维失败也带，统一是 `common.internal`）；前端中英两份文案包
-（`desktop/src/locales/{en,zh-CN}/error.json`）对后端会发出的每个码都有条目，用户能看到的错误不再回落到 `msg`。
-
-## 目标形状
-
-`code` 保留数字语义不变（兼容前端既有判断），新增 `error` 字段承载业务编码：
+`tools/xhttp/http.go` 只会写出下面三种形状之一，结果一律由 HTTP 状态码承载：
 
 ```json
-{
-  "code": 400,
-  "error": "endpoint.not_exposed",
-  "params": { "name": "poet" },
-  "msg": "服务端点未对外开放: poet",
-  "data": null,
-  "trace": "host/path"
-}
+{ "data": null, "trace": "host/path" }
+{ "error": "endpoint.not_exposed", "params": { "name": "poet" }, "data": null, "trace": "host/path" }
+{ "reason": "unauthorized", "message": "…" }
 ```
 
-约束：
-
-- `error` 缺省时前端回退到 `msg` —— 这只是**灰度期**的路径，见下方的顺序约束；
-- `msg` 是**英文诊断文本**（日志、curl、旧前端），不是用户可见文案。用户读到的任何一句话都由 `error` 码 + 语言包
-  渲染，所以 `msg` 绝不能成为用户可见错误的唯一通道；
-- **顺序约束**：把 `msg` 改成英文，必须排在 `error` 覆盖率到 100% **之后**（flow 执行层、`SendErrorResponse` 的
-  409/403/404、以及前端 24 个域）。提前改会让中文用户看到英文句子；
-- `params` 只放可展示的标量（名字、数量、上限），不放内网地址、SQL、堆栈。
+- 三行依次是：成功（`200`）、业务失败（`400`，配额满时为 `507`）、传输层失败（`401 / 403 / 404 / 409 / 5xx`）。
+  状态码就是结论，所以代理日志、APM 规则或 `curl -f` 不必解析 body 就能看出成败 —— 这是旧的「恒 200」信封做不到的；
+- 业务失败由 `error` 标记：两段式业务码，由前端翻译。**整数 `code` 字段已经不存在** —— 它只是把状态码又说了一遍，
+  而让一个事实有两张身份证（HTTP 200 里塞 `507`）正是旧信封歧义的来源；
+- `msg` 是给日志和 `curl` 的**英文诊断**，永远不是用户可见文案：只有实例带 `XHTTP_DIAGNOSTICS=1` 运行时才会发出，
+  且没有任何前端路径渲染它。用户读到的永远是 `error` + 语言包；语言包里没有条目的码（前端比后端旧，或码是运行时拼的）
+  显示通用失败文案；
+- 传输层失败由 `reason` 标记，单段枚举（`unauthorized` / `forbidden` / `conflict` …），刻意不叫 `error`：
+  一个字段名承载两套语法，正是这次换掉的那种歧义。这类响应目前只带 `message`，前端原样显示（翻译 `message` 是非目标，
+  见 `error-envelope-rework.md`）；
+- `params` 只放可展示的标量（名字、数量、上限），不放内网地址、SQL、堆栈；
+- 后端发出的每个码在中英两份文案包（`desktop/src/locales/{en,zh-CN}/error.json`）都有条目，这一点一旦不成立，
+  `scripts/check-locale.ps1 -Gate` 就会失败。
 
 ## 命名规则
 
@@ -57,7 +38,7 @@
 | `tenant` | `tenant.not_found`、`tenant.schema_taken` | `schema_taken` 对应 409 |
 | `endpoint` | `endpoint.not_found`、`endpoint.not_exposed`、`endpoint.not_released` | 端点域用 expose/retract 用词；`not_released` = 目标没有正式发布过版本，管理接口拒绝对外开放（超级智能体除外：它始终按草稿运行） |
 | `asset` | `asset.not_found`、`asset.not_available`、`asset.storage_unavailable`、`asset.build_conflict`（`params.build`、`data.existing`） | `not_available` = 存在但未对本租户开放 |
-| `flow` | `flow.not_released`、`flow.deprecated`、`flow.node_limit_exceeded`（`params.count`、`params.limit`）、`flow.endpoint_exposed`（`params.names`） | 与 `models.StatusDeprecated`「废弃」同词，界面也叫废弃。`node_limit_exceeded` = 图里的节点数超过租户配额（`flow_configs.max_node_count`），在保存与资产导入时校验。`endpoint_exposed` = 端点仍处于「对外开放」时拒绝删除（这是外部调用方可能正在用的入口）：请先「收回对外」；未对外开放的端点是流程的派生数据，随流程一起级联删除 |
+| `flow` | `flow.not_released`、`flow.deprecated`、`flow.node_limit_exceeded`（`params.count`、`params.limit`）、`flow.endpoint_exposed`（`params.names`）、`flow.last_version_undeletable`（`params.version`） | 与 `models.StatusDeprecated`「废弃」同词，界面也叫废弃。`node_limit_exceeded` = 图里的节点数超过租户配额（`flow_configs.max_node_count`），在保存与资产导入时校验。`endpoint_exposed` = 端点仍处于「对外开放」时拒绝删除（这是外部调用方可能正在用的入口）：请先「收回对外」；未对外开放的端点是流程的派生数据，随流程一起级联删除 |
 | `agent` | `agent.call_depth_exceeded`、`agent.not_found` | |
 | `skill` | `skill.not_found`、`skill.not_invocable`、`skill.invalid_command` | `not_invocable` = 技能存在但没开放为用户命令（`user_invocable` 未开）；`invalid_command` = `command_dispatch` 与 `command_tool` 不配套（只接受空值与 `tool`，选 `tool` 必须填目标工具） |
 | `tool` | `tool.not_found`、`tool.contract_readonly` | 自定义工具（`customtools`）；`contract_readonly` 覆盖 TOOL.json 的建 / 改 / 删 / 上传 |
@@ -73,7 +54,7 @@
 | `globalvar` | `globalvar.not_found`、`globalvar.in_use` | `in_use` = 引用面扫不出来；`referenced` = 扫出来了且确实有引用（带 `params.count`） |
 | `peer` | `peer.not_found`、`peer.unreachable` | 对端市场（`platform/handler/peers.go`）；`unreachable` = 连不上或令牌不对 |
 | `capability` | `capability.dependency_missing` | 能力开闭的依赖准入（`params.deps` 是「 / 」连接的候选清单） |
-| `quota` | `quota.session_storage_exceeded` | 对应 507 |
+| `quota` | `quota.session_storage_exceeded`、`quota.user_sessions_exceeded`、`quota.exceeded` | 对应 507；前两个由 `quotaErrCode` 按 metric 选出，最后一个是兜底 |
 | `sandbox` | `sandbox.not_ready` | |
 | `agentconfig` | `agentconfig.invalid_value`、`agentconfig.exceeds_system_limit` | 智能体运行参数（`platform/handler/agentconfigs.go` 与 `admin/agentconfigs`），形状同 `quota.*`：`params.field` / `params.min` / `params.limit`；本表没有 `-1`，所以 `min` 恒为 1 |
 | `common` | `common.invalid_params`、`common.internal` | |
@@ -101,9 +82,47 @@
 - 用 `publish` / `hide` 表示资产或端点（见术语文档）；
 - 只写 `error.1`、`error.2` 这类无语义编号；
 - 把变量拼进 `error`（`endpoint.not_exposed.poet` 是错的，名字进 `params`）；
-- 把点号编码塞进 `SendErrorResponse` 的 `error` —— 那是**传输层 reason 枚举**
+- 把点号编码塞进 `SendErrorResponse` 的 `reason` —— 那是**传输层原因枚举**
   （`not_found` / `unauthorized` / `forbidden` / `conflict` …），两套信封不要混；
-  这类响应（如租户开通抢占的 409、`mustOwnTenant` 的 403/404）暂时仍只有 `message`，前端按 `msg`/`message` 兜底。
+  这类响应（如租户开通抢占的 409、`mustOwnTenant` 的 403/404）暂时仍只有 `message`，前端原样显示
+  （`reason` 还没做翻译，见 `error-envelope-rework.md`）。
+
+## 脚本在调用点看不见的码
+
+`scripts/check-locale.ps1` 是从文本里抽码的，所以它只认三种写法：
+
+| 写法 | 位置 | 第几个实参 |
+|---|---|---|
+| `xhttp.ErrCode(c, "域.码", …)` | 各 handler（`ErrCodeData` / `ErrQuotaCode` 同一模式） | 第 2 个 |
+| `writeRPCErrorCode(w, id, 协议码, "域.码", …)` | `service/rpc/server/server.go` | 第 4 个 —— 第 3 个是 JSON-RPC 码 |
+| `ConfigError.Code` | `service/agent/config_error.go` | 结构体字面量 |
+
+运行时才拼出来的码它永远看不见，新增这类码时要人工兜住：
+
+- `quota.*` —— `quotaErrCode`（`admin/agents/files.go`）按 metric 选好码再交给 `ErrQuotaCode`，调用点上没有字面量可匹配；
+- `writeRPCErrorCode(..., ce.Code, ...)` —— 码走变量（`agent.ConfigError` 的 `llm.*`）；
+- `flow.check.code.*` 一族 —— 属于另一份 bundle（`flow.json`），由同一个脚本的第 8 节检查。
+
+两条容易忘、忘了就会误判的推论：「从未发出」列表里的条目不一定真死（上面这些动态码就落在那里），而抽取清单里没有的码
+也不等于不存在。
+
+`-Gate` 现在对 bundle 判定四件事，每一件坏掉时都是静默的：发出的码在两个 locale 里都有条目；两份 bundle 携带同一批 key；
+句子里的 `{占位符}` 被发出它的调用点填上（否则用户读到的是裸花括号）；上面那张域表写到的域在 `error.json` 里有对应小节。
+
+## 注册表
+
+`nexus/shared/errcodes` 把每个码存成一份有序清单，该包里的测试会遍历源码树，发现调用点用了清单里没有的字面量就失败。
+它的价值不是文档，而是：拼错一个码（`agent.not_foud`）过去能编译、能上线，最后在界面上退化成英文 `msg`，
+因为那个字符串和任何东西都没有关联。
+
+所以新增一个码是两处修改，各由不同的构建步骤把关：
+
+1. `nexus/shared/errcodes/errcodes.go` —— 按序插入；`go test ./shared/errcodes/` 会检查每个发出的字面量都已登记
+   （并检查清单保持有序，这样 diff 可读）；
+2. `desktop/src/locales/{en,zh-CN}/error.json` —— 两份语言包加同一个 key，否则 `scripts/check-locale.ps1 -Gate` 失败。
+
+分工有必要写清楚，因为很容易「修错那一个」：注册表是清单本身，闸门的正则只是初次发现孤立字面量的手段。
+注册了但运行时才产生的码（`quota.*`）没有字面量可找，对它只适用第 2 步。
 
 ## 迁移方式
 
@@ -127,7 +146,7 @@
    走 `writeRPCErrorCode` 落在 `error.data.error`。MCP 服务端按本文末节不改造；
    flow 执行层（executors 的 `rpc_target`）与被调方内部错误仍只有文案（没有编码通道）；
   **因配置缺失而跑不起来的一轮**只在 agent 层归类一次（`agent.ConfigError`：
-  `llm.no_default_model` / `llm.default_model_not_enabled`），各入口按自己的协议渲染 —— SSE 对话用带 `code` 的
+  `llm.no_default_model` / `llm.default_model_not_enabled`），各入口按自己的协议渲染 —— SSE 对话用带 `error` 的
   `RUN_ERROR` 帧；JSON-RPC 用 `-32002` 加 `error.data.error`；MCP 用 `isError` 结果带那句话（那边没有编码通道）；
   flow 节点记 `config`；`call_agent` 把带被调方名字的句子当工具结果返回。**一律不报** `common.internal` /
   `-32603` / `ErrCodeOther`：这是操作者要改配置，报「服务端故障」会把人支到错误的方向；
@@ -165,9 +184,9 @@
   `capability.dependency_missing`、`llm.preset_*`、`asset.*`，配额沿用 `quota.*`。
   至此 `ErrJSON + 中文` 在 `nexus` 已零残留（`admin/agents/session_guard.go` 那处是英文常量透出，
   中文只出现在注释里），MCP 服务端按末节不改造。
-3. **前端兜底**：语言包里维护 `error.*` 映射，查不到时回退 `msg`。
-   消费面已统一：组件里不再直出 `body.msg` / `data.msg`，一律 `formatError(res)`（内部就是
-   `te(error.xxx) ? t(...) : msg`），所以后端铺编码时前端不用跟着改。
+3. **前端渲染**（已完成）：语言包里维护 `error.*` 映射，统一走 `formatError(res)` —— 有条目就按码翻译并填 `params`，
+   没有条目就显示 `common.failed`。组件从不渲染 `msg`（不带 `XHTTP_DIAGNOSTICS` 时它根本不发），所以后端铺一个码，
+   前端只需要补一条语言包。
 
 ### 前端消费
 
@@ -200,3 +219,7 @@ MCP 的消费方是 LLM 宿主而非本项目的界面，`data.error` 对它价�
 
 对外入口的错误文案**不得泄漏存在性**：未授权与不存在必须用同一个 `error`（`endpoint.not_found`），
 且 `params` 里只带调用方自己给的名字。这条与 `service/rpc/server/server.go` 现有的处理一致，迁移时不要破坏。
+
+## 另见
+
+`error-envelope-rework.md` —— 信封为什么长这样、规范化要付什么代价、以及避免「改一半」的分期安排。

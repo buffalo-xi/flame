@@ -21,6 +21,7 @@ import (
 	agentsrepo "flame/nexus/shared/repository/agents"
 	skillsrepo "flame/nexus/shared/repository/skills"
 	repo "flame/nexus/shared/repository/toolgrants"
+	"flame/nexus/shared/tenantpolicy"
 	"flame/tools/xhttp"
 
 	"github.com/gin-gonic/gin"
@@ -71,8 +72,11 @@ func ListToolCatalog(c *gin.Context) {
 	}
 	// Capability view: when the platform has not enabled exec / browser the catalog still lists them but greys them out with a reason
 	// (the same "visible but unusable" rule as plugins - hiding them makes people think the tool is gone).
+	// The tenant policy switches are passed too: a class the tenant switched off cannot be bound either, and the panel has to
+	// say which switch it is instead of leaving the operator with "granted but missing".
 	catalog := toolgrant.NewCatalog(info.Schema, grantsRepo, isSupervisor).
-		WithCapabilities(capabilitypolicy.Snapshot(info.Schema))
+		WithCapabilities(capabilitypolicy.Snapshot(info.Schema)).
+		WithTenantPolicy(tenantpolicy.Lookup(info.Schema))
 	groups, err := catalog.Groups()
 	if err != nil {
 		xhttp.ErrCode(c, "common.internal", nil, err.Error(), "")
@@ -136,6 +140,11 @@ func SetAgentToolGrants(c *gin.Context) {
 	}
 
 	catalog := toolgrant.NewCatalog(info.Schema, grantsRepo, agentIsSupervisor(info, agentID))
+	// The tenant switches are read here only to report them back: a grant on a class the tenant switched off is not an
+	// error (the operator may be preparing it for when the switch is turned on), but it must not pass for a working one
+	// either - the run never binds the tool and the model is told policy_off.
+	policy := tenantpolicy.Lookup(info.Schema)
+	blockedRefs := map[string]bool{}
 	grants := make([]models.AgentToolGrant, 0, len(body.Grants))
 	requiredRefs := map[string]bool{}
 	for _, g := range body.Grants {
@@ -164,6 +173,14 @@ func SetAgentToolGrants(c *gin.Context) {
 		if g.GrantKind == models.GrantKindRequired {
 			requiredRefs[g.Ref] = true
 		}
+		if g.GrantKind != models.GrantKindDeny && policy != nil {
+			for _, ti := range list {
+				if ti.TenantPolicy != "" && !policy(ti.TenantPolicy) {
+					blockedRefs[g.Ref] = true
+					break
+				}
+			}
+		}
 		grants = append(grants, models.AgentToolGrant{
 			AgentID:   agentID,
 			GrantKind: g.GrantKind,
@@ -191,7 +208,11 @@ func SetAgentToolGrants(c *gin.Context) {
 			return
 		}
 	}
-	xhttp.OkJSON(c, "Success", gin.H{"count": len(grants)}, "")
+	xhttp.OkJSON(c, "Success", gin.H{
+		"count":                 len(grants),
+		"tenant_policy_blocked": len(blockedRefs),
+		"tenant_policy_refs":    sortedKeys(blockedRefs),
+	}, "")
 }
 
 // GetAgentEffectiveTools returns the tools actually in effect (degradation flags, sources, warnings), for UI preview and diagnosis.
@@ -217,7 +238,10 @@ func GetAgentEffectiveTools(c *gin.Context) {
 	isSupervisor := agent != nil && agent.IsSupervisor
 	catalog := toolgrant.NewCatalog(info.Schema, grantsRepo, isSupervisor).
 		WithCapabilities(capabilitypolicy.Snapshot(info.Schema))
-	res, err := toolgrant.NewResolver(catalog, info.Schema, visible, agent.ToolsUnrestricted).Resolve(agentID)
+	resolver := toolgrant.NewResolver(catalog, info.Schema, visible, agent.ToolsUnrestricted)
+	// Same tenant gate as the run: a preview that ignored it would show a tool the run never binds.
+	resolver.TenantPolicy = tenantpolicy.Lookup(info.Schema)
+	res, err := resolver.Resolve(agentID)
 	if err != nil {
 		xhttp.ErrCode(c, "common.internal", nil, err.Error(), "")
 		return
@@ -504,4 +528,15 @@ func GetRefUsages(c *gin.Context) {
 		return
 	}
 	xhttp.OkJSON(c, "Success", res, "")
+}
+
+// sortedKeys makes a set-derived response deterministic: a map range would reshuffle the refs between two identical
+// saves, and the client shows them in order.
+func sortedKeys(set map[string]bool) []string {
+	out := make([]string, 0, len(set))
+	for k := range set {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }

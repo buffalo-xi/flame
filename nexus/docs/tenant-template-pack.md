@@ -81,8 +81,8 @@ out half-built:
 | --- | --- |
 | `nexus/sql/main_core_tool_grants.sql` | main's 6 required groups: `builtin:file` / `exec` / `shell` / `agent` / `skill` / `agent-admin` |
 | same (`seed.sql`) | one LLM provider `DeepSeek` (protocol `openai`, `https://api.deepseek.com`, icon `/static/llm/compatible.png`, **empty `api_key`**, **`enabled = false`**: a keyless provider cannot serve a call, and an enabled provider is read-only, so seeding it enabled would block the first edit) plus its model `deepseek-flash` (`gateway_model` the same, `context_window` 120000, `extra_params` `{"thinking": {"type": "disabled"}}`, `is_default = false` so a keyless model never takes the default slot) |
-| `nexus/sql/supervisor_on_demand_groups.sql` | the supervisor agent's 5 allow groups: `builtin:skill-own` / `skill-admin` / `tool-grant` / `custom-tool` / `flow-admin` |
-| same | skill tool dependencies: `skill-authoring`→`skill-own`+`skill-admin`; `agent-authoring`→`tool-grant`+`skill-admin`; `custom-tool-authoring`→`custom-tool`; `flow-authoring`→`flow-admin` |
+| `nexus/sql/supervisor_on_demand_groups.sql` | the supervisor agent's 11 allow groups: `builtin:` `skill-own` / `skill-admin` / `skill-version` / `tool-grant` / `agent-version` / `agent-endpoint` / `custom-tool` / `custom-tool-version` / `flow-admin` / `flow-version` / `flow-endpoint`. Idempotent, and the only path by which an **existing** tenant picks up a later group (the template `seed.sql` materialises new tenants only) |
+| same | skill tool dependencies: `skill-authoring`→`skill-own`+`skill-admin`+`skill-version`; `agent-authoring`→`tool-grant`+`skill-admin`+`agent-version`+`agent-endpoint`; `custom-tool-authoring`→`custom-tool`+`custom-tool-version`; `flow-authoring`→`flow-admin`+`flow-version`+`flow-endpoint` |
 | same | main binds these four skills (the starter kit; its system prompt carries their descriptions) |
 
 Fixed uuids (the grant / binding rows in the seed reference them):

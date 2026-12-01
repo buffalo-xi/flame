@@ -1,31 +1,23 @@
-// /platform/* 的统一请求层。
+// /platform/* the console's request layer.
 //
-// 自包含：apiBase 的解析逻辑与控制台 config/base.js 一致（运行时真源都是
-// window.APP_CONFIG.apiBase / VITE_API_BASE），但本文件不 import 控制台代码，
-// 以便 src/platform/ 整棵树搬走。
+// It knows only what belongs to this subtree: the base path, which token it sends, that a 401 means a dead
+// session, and that a successful body is wrapped in `data`. Everything protocol-shaped — the session header,
+// JSON encoding, the decision "did this fail", and the sentence shown for it — comes from src/net/client, so
+// this subtree and the tenant app cannot drift apart again. apiBase is resolved here by the same rule the
+// tenant app uses in config/base.js (the runtime source of truth is window.APP_CONFIG.apiBase /
+// VITE_API_BASE), because src/platform/ must stay liftable out of the tree.
 //
-// 响应约定：
-//   - 成功：{code:200, msg, data}          → 返回 data
-//   - 业务失败：{code:400, msg}            → 抛 ApiError(msg)
-//   - 传输层未授权/无权限：401/403 {error, message} → 抛 ApiError(message, status)
-//     401 时会顺手清掉本地会话（令牌失效/账号被停用）
+// Response convention (nexus/docs/error-codes.md):
+//   - success: {code:200, msg, data}                    → resolves to `data`
+//   - business failure: {code:400, error, params, msg}   → throws RequestError with code / error / params / data
+//   - transport: 401/403/404/409/5xx {error, message}    → throws RequestError with the status
+//     401 also drops the local session (expired token, disabled account)
 
 import { getToken, clearAuth } from './auth'
+import { createClient, errorFrom, readJson, RequestError } from '../net/client'
 import i18n, { formatError } from '../locales'
 
 const t = (key, params) => i18n.global.t(key, params)
-
-export class ApiError extends Error {
-  constructor(message, status = 0, code = 0, data = null) {
-    super(message)
-    this.name = 'ApiError'
-    this.status = status
-    this.code = code
-    // 结构化附加信息（如导入撞名时的 { existing: {id, build, status} }）：
-    // 界面要靠它决定「弹覆盖确认」还是「直接报错」，不能只凭文案。
-    this.data = data
-  }
-}
 
 const resolveApiBase = () => {
   if (typeof window !== 'undefined' && window.APP_CONFIG?.apiBase) {
@@ -36,67 +28,27 @@ const resolveApiBase = () => {
 
 const apiBase = resolveApiBase()
 
-// bizMessage 把后端响应渲染成本地化文案：有 error 编码就按当前语言翻译，否则用原文。
-//
-// 不直接在 throw 处调 formatError 的原因：这三条分支的兜底文案各不相同，
-// 而且 payload 可能是 null（网关返回 HTML），需要统一挑出可用的那句话。
-const bizMessage = (payload, fallback) =>
-  formatError({
-    error: payload?.error,
-    params: payload?.params,
-    msg: payload?.msg || payload?.message || fallback
-  })
+// A 401 is always reported in the console's own words: the gateways send an English `message`, and letting it
+// through would put an English phrase into a Chinese bar (and the mirror image into the English one).
+const sessionExpired = () =>
+  formatError({ error: 'auth.session_expired', message: t('apiError.sessionExpired') })
 
-// request 发一个平台请求，返回 data；失败抛 ApiError。
-// auth=false 用于登录接口（还没有令牌）。
-export const request = async (path, { method = 'GET', body, auth = true } = {}) => {
-  const headers = { 'Content-Type': 'application/json' }
-  if (auth) {
-    const t = getToken()
-    if (t) headers.Authorization = `Bearer ${t}`
-  }
-
-  let resp
-  try {
-    resp = await fetch(`${apiBase}/platform${path}`, {
-      method,
-      headers,
-      body: body === undefined ? undefined : JSON.stringify(body)
-    })
-  } catch (err) {
-    throw new ApiError(
-      formatError({
-        error: 'common.network',
-        params: { reason: err.message },
-        msg: t('apiError.network', { reason: err.message })
-      })
-    )
-  }
-
-  let payload = null
-  try {
-    payload = await resp.json()
-  } catch {
-    /* 非 JSON 响应（如网关 502 HTML），下面按状态码报错 */
-  }
-
-  if (resp.status === 401) {
+const client = createClient({
+  getToken,
+  // The console's 401 is a dead session: drop it, then hand the caller the sentence that says to sign in again.
+  onUnauthorized: () => {
     clearAuth()
-    // 401 一律用本地的「会话失效」文案：后端的 message 在部分网关下是英文短语，
-    // 直接透出会出现「英文界面里混一句英文网关话」或反过来。
-    throw new ApiError(
-      formatError({ error: 'auth.session_expired', msg: payload?.message || t('apiError.sessionExpired') }),
-      401
-    )
-  }
-  if (!resp.ok) {
-    throw new ApiError(bizMessage(payload, t('apiError.requestFailedHttp', { status: resp.status })), resp.status, 0, payload?.data || null)
-  }
-  if (payload && payload.code !== undefined && payload.code !== 200) {
-    throw new ApiError(bizMessage(payload, t('apiError.requestFailed')), resp.status, payload.code, payload.data || null)
-  }
-  return payload ? payload.data : null
-}
+    throw new RequestError(sessionExpired(), { status: 401, error: 'auth.session_expired' })
+  },
+  // The console's envelope convention: a screen wants `data`, not the wrapper.
+  unwrap: (body) => (body ? body.data : null)
+})
+
+const url = (path) => `${apiBase}/platform${path}`
+
+// request sends one platform call and resolves to `data`; every failure throws RequestError.
+// auth=false is for login, where there is no token yet.
+const request = (path, opts = {}) => client.request(url(path), opts)
 
 const qs = (params) => {
   const p = new URLSearchParams()
@@ -109,73 +61,18 @@ const qs = (params) => {
 
 const seg = (v) => encodeURIComponent(v)
 
-// blobRequest 取二进制响应（资产包下载）。JSON 的 request() 把它当 JSON 解析会直接失败，
-// 所以单独一条：错误分支仍然是后端统一的 {code,msg}，只是成功分支回 Blob。
+// blobRequest takes a binary body (an asset package). The JSON path would choke on it, so the same client is
+// asked for the raw response and only the outcome is decided here — with the download's own wording when the
+// body has nothing to say.
 const blobRequest = async (path) => {
-  const t = getToken()
-  let resp
-  try {
-    resp = await fetch(`${apiBase}/platform${path}`, {
-      headers: t ? { Authorization: `Bearer ${t}` } : {}
-    })
-  } catch (err) {
-    throw new ApiError(t('apiError.network', { reason: err.message }))
-  }
-  if (resp.status === 401) {
-    clearAuth()
-    throw new ApiError(t('apiError.sessionExpired'), 401)
-  }
+  const resp = await client.request(url(path), { raw: true })
   if (!resp.ok) {
-    let msg = t('apiError.downloadFailed', { status: resp.status })
-    try {
-      const p = await resp.json()
-      msg = bizMessage(p, msg)
-    } catch {
-      /* 非 JSON 错误体，保留状态码文案 */
-    }
-    throw new ApiError(msg, resp.status)
+    throw errorFrom(await readJson(resp), resp, t('apiError.downloadFailed', { status: resp.status }))
   }
   const blob = await resp.blob()
   const cd = resp.headers.get('Content-Disposition') || ''
   const m = /filename="?([^";]+)"?/.exec(cd)
   return { blob, filename: m ? m[1] : 'asset.zip' }
-}
-
-// formRequest 发 multipart（文件上传）。Content-Type 必须留给浏览器自动加 boundary。
-const formRequest = async (path, formData) => {
-  const t = getToken()
-  let resp
-  try {
-    resp = await fetch(`${apiBase}/platform${path}`, {
-      method: 'POST',
-      headers: t ? { Authorization: `Bearer ${t}` } : {},
-      body: formData
-    })
-  } catch (err) {
-    throw new ApiError(t('apiError.network', { reason: err.message }))
-  }
-  let payload = null
-  try {
-    payload = await resp.json()
-  } catch {
-    /* 网关 502 之类 */
-  }
-  if (resp.status === 401) {
-    clearAuth()
-    throw new ApiError(payload?.message || t('apiError.sessionExpired'), 401)
-  }
-  if (!resp.ok) {
-    throw new ApiError(
-      bizMessage(payload, t('apiError.requestFailedHttp', { status: resp.status })),
-      resp.status,
-      payload?.code || 0,
-      payload?.data || null
-    )
-  }
-  if (payload && payload.code !== undefined && payload.code !== 200) {
-    throw new ApiError(formatError(payload) || t('apiError.requestFailed'), resp.status, payload.code, payload.data || null)
-  }
-  return payload ? payload.data : null
 }
 
 // 静态资源路径：icon 形如 /static/llm/openai.png（后端 static 挂载），完整 URL 原样返回。
@@ -238,12 +135,13 @@ export const api = {
   // 导出回 Blob（不能走 JSON request）；导入是 multipart，成功回 {asset, overwritten, warnings}。
   // 导入后一律 pending —— 对面审过不等于本机放行，要在审核页重新过一眼。
   exportAssetPackage: (id) => blobRequest(`/assets/${seg(id)}/package`),
+  // 导入是 multipart：FormData 交给 client 直接发送（Content-Type 必须留给浏览器自己加 boundary）。
   importAssetPackage: (file, { origin = '', force = false } = {}) => {
     const fd = new FormData()
     fd.append('file', file)
     if (origin) fd.append('origin', origin)
     if (force) fd.append('force', '1')
-    return formRequest('/asset-imports', fd)
+    return request('/asset-imports', { method: 'POST', body: fd })
   },
 
   // 跨服务器市场（两个方向）：

@@ -8,7 +8,8 @@
       "usersCount": "{n} user(s)",
       "globalVarsCount": "Tenant-wide",
       "quotaCount": "System cap + tenant",
-      "configCount": "System default + tenant"
+      "configCount": "System default + tenant",
+      "permissionsCount": "Write delegation"
     },
     "tabs": {
       "llm": {
@@ -54,6 +55,10 @@
       "agentConfig": {
         "title": "Agent run limits",
         "desc": "Limit an agent's iterations, call depth, tool count and output size (empty falls back to the system level)."
+      },
+      "agentPermissions": {
+        "title": "Agent permissions",
+        "desc": "Which write operations the super agent may perform for you: global variables, version drafts, releases, endpoint slots and exposure. All on by default; a change applies to the next tool call."
       }
     },
     "groups": {
@@ -70,7 +75,8 @@
       "rpcserverconfig": { "hint": "Inbound auth method", "kw": "rpc auth inbound server apikey oauth secret" },
       "svcauthbindings": { "hint": "API key / OAuth bindings", "kw": "credential binding service auth user apikey oauth secret" },
       "users": { "hint": "Accounts · roles · passwords · quotas", "kw": "user account role password quota reset" },
-      "tenantQuota": { "hint": "Tenant resource limits · bounded by the platform cap", "kw": "tenant quota limit agent skill workflow session space storage quota" }
+      "tenantQuota": { "hint": "Tenant resource limits · bounded by the platform cap", "kw": "tenant quota limit agent skill workflow session space storage quota" },
+      "agentPermissions": { "hint": "Write operations the super agent may perform, endpoints included", "kw": "agent permission grant write global variable version draft release rollback endpoint slot expose retract" }
     },
     "mcpUrlPlaceholder": "MCP service URL, e.g. {'http://localhost:8080/service/mcp/{schema}'}",
     "rpcUrlPlaceholder": "RPC service URL, e.g. {'http://localhost:8080/service/rpc/{schema}'}",
@@ -185,7 +191,6 @@
       "exceedSystem": "{field} cannot exceed the system value {value}",
       "saveFailed": "Failed to save",
       "saveFailedDetail": "Failed to save: {msg}",
-      "saveFailedRetry": "Failed to save, please try again later",
       "clampedNote": "Saved, but the runtime applies a lower value: {detail}",
       "saved": "{title} saved"
     },
@@ -244,6 +249,33 @@
       "hitAgent": "agent",
       "hitSkill": "skill",
       "hitDoc": "doc"
+    },
+    "agentPermissions": {
+      "refresh": "Refresh",
+      "scopeTip": "These switches only govern writes, not visibility: read tools (list variables, list versions, read a flow) always work; turning one off makes the matching write tool refuse with a pointer back here. All are on by default and a change takes effect on the next tool call.",
+      "agents_write_global_vars": {
+        "title": "Allow writing global variables",
+        "hint": "The super agent may create, change or delete this tenant's global variables through update_global_var. A write is tenant-wide and immediate, with no release step to undo it - one wrong value reaches every flow / agent / document that references the name on its next run."
+      },
+      "agents_write_versions": {
+        "title": "Allow editing version drafts",
+        "hint": "It may apply a historical version into the draft and delete a historical version. Only the draft and the history are touched; the version that is live in production is not."
+      },
+      "agents_publish_versions": {
+        "title": "Allow releasing versions",
+        "hint": "It may release, roll back and take a version offline - the three moves that shift the production pointer. With this off it can still prepare a draft, but you publish: that is what \"prepare first, publish by hand\" means here."
+      },
+      "agents_write_endpoints": {
+        "title": "Allow adding and removing endpoints",
+        "hint": "It may add or delete an mcp / rpc endpoint slot on an agent or a workflow (create_*_endpoint / delete_*_endpoint). A new slot is not exposed, so it only serves calls from inside the tenant; an endpoint outside callers already use has to be retracted before it can be deleted."
+      },
+      "agents_expose_endpoints": {
+        "title": "Allow exposing endpoints",
+        "hint": "It may expose endpoints to callers outside the tenant and retract them again (expose / retract). This is the one switch that lets an outside caller reach the tenant: once exposed, a service credential is enough to call it. Retracting keeps the endpoint record and its configuration, it just stops answering outside callers. Exposing needs a released version (the supervisor's own endpoints are exempt)."
+      },
+      "saved": "Saved: the next tool call follows the new setting",
+      "loadFailed": "Failed to read the permission settings: {msg}",
+      "saveFailed": "Failed to save: {msg}"
     },
     "users": {
       "refresh": "Refresh",
@@ -400,21 +432,16 @@
       "needName": "Please enter the connection name",
       "needUrl": "Please enter the connection URL",
       "needCommand": "Please enter the command",
-      "loadFailed": "Failed to load {title}",
       "loadFailedDetail": "Failed to load {title}: {msg}",
-      "saveFailed": "Failed to save {title}",
       "saveFailedDetail": "Failed to save {title}: {msg}",
       "updated": "{title} updated",
       "added": "{title} created",
-      "refreshFailed": "Refresh failed",
       "refreshToolsFailed": "Failed to refresh the tool list: {msg}",
       "toolsRefreshed": "Tool list refreshed",
-      "netError": "Network error",
       "enabledAndRefreshed": "Enabled and tools refreshed",
       "opFailed": "Operation failed: {msg}",
       "deleteConfirm": "Delete this {title}?",
       "deleteTitle": "Confirm",
-      "deleteFailed": "Failed to delete {title}",
       "deleteFailedDetail": "Failed to delete {title}: {msg}",
       "deleted": "{title} deleted"
     },

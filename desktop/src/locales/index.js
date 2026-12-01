@@ -99,20 +99,24 @@ export const currentLocaleShort = () => {
 }
 
 /**
- * formatError 把后端响应渲染成本地化文案。
+ * formatError 把后端响应渲染成本地化文案：业务码 → 语言包。
  *
- * 优先级：error 编码可翻译 → 用它；否则回落 msg。
- * 回落是必须的 —— 错误码是逐个接口铺开的，没铺到的接口只有 msg，
- * 而且新编码可能比语言包先上线。任何情况下都不该把 `error.xxx` 这种原文显示给用户。
+ * 只有两条路，都不读 `msg`：
+ *   - 有业务码且语言包有条目 → 按码翻译（变量从 params 填）；
+ *   - 有业务码但没有条目 → 通用失败文案（前端比后端旧，或码是运行时拼的）。绝不回落 `msg`：
+ *     那是给 curl 和日志看的英文诊断，显示出来就是把英文塞进中文界面；
+ *   - 没有业务码（传输层失败） → `message`。翻译传输层的 reason 是另一件事，
+ *     见 nexus/docs/error-envelope-rework.md 的非目标。
  *
- * @param {{error?: string, params?: object, msg?: string, message?: string}} res
+ * @param {{error?: string, params?: object, message?: string}} res
  */
 export function formatError(res) {
   if (!res) return ''
   const { t, te } = i18n.global
   const key = res.error ? `error.${res.error}` : ''
   if (key && te(key)) return t(key, res.params || {})
-  return res.msg || res.message || ''
+  if (res.error) return t('common.failed')
+  return res.message || ''
 }
 
 // 能力键 → 语言包路径。键名是接口口径（sandbox.exec 等），界面文案必须走本地化，
@@ -145,8 +149,9 @@ export function capabilityLabelKey(key, short = false) {
 const BUILTIN_GROUP_CATEGORIES = {
   file: true, exec: true, shell: true, script: true, browser: true,
   agent: true, skill: true, 'skill-own': true,
-  'agent-admin': true, 'skill-admin': true, 'tool-grant': true,
-  'custom-tool': true, 'flow-admin': true, super: true
+  'agent-admin': true, 'agent-endpoint': true, 'agent-version': true, 'skill-admin': true, 'skill-version': true,
+  'tool-grant': true, 'custom-tool': true, 'custom-tool-version': true, 'flow-admin': true, 'flow-version': true,
+  'flow-endpoint': true, super: true
 }
 
 /**

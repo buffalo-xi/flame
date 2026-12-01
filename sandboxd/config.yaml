@@ -187,9 +187,9 @@ langs:
 
   # node is not installed locally, so js is disabled for now: under mode=none startup validates that the host can
   # resolve it. Install Node (or switch to docker mode) and uncomment to restore it.
-  # js:
-  #   # It is called node under all three modes, so no commands override is needed.
-  #   command: node
+  js:
+    # It is called node under all three modes, so no commands override is needed.
+    command: node
 
 # Where the codehost host binary lives (shared by none / nsjail / docker).
 #
@@ -413,11 +413,11 @@ code:
         max: 8
       max_concurrent: 16
 
-    # js:
-    #   idle:
-    #     initial: 1
-    #     max: 4
-    #   max_concurrent: 8
+    js:
+      idle:
+        initial: 1
+        max: 4
+      max_concurrent: 8
 
     # How to turn a language off: comment out the **whole** entry (idle included).
     # Commenting out only idle would degrade to the silent performance cliff of "the language still runs but every call

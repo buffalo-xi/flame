@@ -7,6 +7,7 @@ export const runInfo = ref({
   flow_id: null,
   status: null,          // success / failed / cancelled
   run_type: null,
+  flow_version: 0,       // released version executed by this run; 0 = it ran the draft
   result: null,
   err_msg: null,
   node_count: 0,

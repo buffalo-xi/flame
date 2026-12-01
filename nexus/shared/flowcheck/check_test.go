@@ -50,6 +50,89 @@ func TestStepSplit(t *testing.T) {
 	}
 }
 
+// A wrong memory limit / window shape used to be treated as "unset" at run time, which read the tenant default (or
+// dropped the window) and returned more history than asked, with no signal. Step refuses the same shapes the executor
+// now fails on, so validate_flow catches them before the run.
+func TestStepMemoryConfigShapes(t *testing.T) {
+	bad := []struct {
+		name string
+		cfg  map[string]any
+	}{
+		{"limit is not a number", map[string]any{"limit": "abc"}},
+		{"window is not an object", map[string]any{"window": "hour"}},
+		{"window.enabled is not a boolean", map[string]any{"window": map[string]any{"enabled": "yes"}}},
+		{"window.value is not a number", map[string]any{"window": map[string]any{"value": "abc"}}},
+		{"window.unit is unknown", map[string]any{"window": map[string]any{"unit": "week", "value": 1}}},
+	}
+	for _, tc := range bad {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := Step("memory", tc.cfg, nil); err == nil {
+				t.Fatalf("Step must refuse %v", tc.cfg)
+			}
+		})
+	}
+
+	ok := []map[string]any{
+		{},
+		{"limit": 10},
+		{"limit": 0},
+		{"limit": -1},
+		{"window": map[string]any{"enabled": false, "unit": "hour", "value": 24}},
+		{"window": map[string]any{"enabled": true, "unit": "day", "value": 7}},
+		{"window": map[string]any{"enabled": true, "value": 0}},
+	}
+	for _, cfg := range ok {
+		if fs, err := Step("memory", cfg, nil); err != nil {
+			t.Fatalf("Step(%v) = %v", cfg, err)
+		} else if len(fs) != 0 {
+			t.Fatalf("Step(%v) findings = %v, want none", cfg, codes(fs))
+		}
+	}
+}
+
+// The keys of on_error are the actions themselves; there is no action field. Two shapes used to pass the check and then
+// do nothing at run time: {"action": "skip"} (the runner never reads it) and {"skip": {}} (a rule that can never match,
+// because matching is by code).
+func TestStepOnErrorShape(t *testing.T) {
+	bad := []struct {
+		name string
+		cfg  map[string]any
+		want string
+	}{
+		{"action field", map[string]any{"on_error": map[string]any{"action": "skip"}}, CodeOnErrorUnknownKey},
+		{"misspelled action", map[string]any{"on_error": map[string]any{"skp": map[string]any{"codes": []any{"script"}}}}, CodeOnErrorUnknownKey},
+		{"skip without codes", map[string]any{"on_error": map[string]any{"skip": map[string]any{}}}, CodeOnErrorCodes},
+		{"retry with empty codes", map[string]any{"on_error": map[string]any{"retry": map[string]any{"codes": []any{}}}}, CodeOnErrorCodes},
+		{"handler without codes", map[string]any{"on_error": map[string]any{"handler": map[string]any{"script": "return 'skip'"}}}, CodeOnErrorCodes},
+	}
+	for _, tc := range bad {
+		t.Run(tc.name, func(t *testing.T) {
+			fs, err := Step("code", tc.cfg, nil)
+			if err != nil {
+				t.Fatalf("Step = %v", err)
+			}
+			if !has(fs, SeverityError, tc.want) {
+				t.Fatalf("findings = %v, want %s", codes(fs), tc.want)
+			}
+		})
+	}
+
+	ok := []map[string]any{
+		{"on_error": map[string]any{"skip": map[string]any{"codes": []any{"script"}}}},
+		{"on_error": map[string]any{"retry": map[string]any{"codes": []any{"timeout"}, "max": float64(2)}}},
+		{"on_error": map[string]any{"post": map[string]any{"set_outputs": map[string]any{"text": ""}}}},
+	}
+	for _, cfg := range ok {
+		fs, err := Step("code", cfg, nil)
+		if err != nil {
+			t.Fatalf("Step(%v) = %v", cfg, err)
+		}
+		if has(fs, SeverityError, CodeOnErrorUnknownKey) || has(fs, SeverityError, CodeOnErrorCodes) {
+			t.Fatalf("Step(%v) findings = %v, want no on_error shape finding", cfg, codes(fs))
+		}
+	}
+}
+
 // A node dropped on the canvas has no config at all, and that is not an exemption: a code node without a script cannot run
 // whether the config block is missing or merely empty. A node type with nothing to configure stays silent.
 func TestStepJudgesEmptyConfig(t *testing.T) {
@@ -153,6 +236,94 @@ func TestStepResponseMode(t *testing.T) {
 	}
 	if fs, _ := Step("llm", llm("sse_stream"), nil); len(fs) != 0 {
 		t.Fatalf("a valid response_mode must be silent, got %v", codes(fs))
+	}
+}
+
+// A handler rejects template at parseHandler, and that rejection is a config error - the runner bypasses on_error for
+// config, so neither skip nor retry nor post can rescue the node. It therefore has to be caught here, and it must be
+// caught even when the sandbox's language list is unknown: template is rendered in Go and never asks the pool.
+func TestStepHandlerRejectsTemplate(t *testing.T) {
+	cases := []struct {
+		name string
+		typ  string
+		cfg  map[string]any
+		path string
+	}{
+		{
+			name: "llm",
+			typ:  "llm",
+			cfg: map[string]any{"llm": map[string]any{
+				"messages": []any{map[string]any{"role": "user", "content": "x"}},
+				"handler":  map[string]any{"lang": "template", "script": "{{ .input.content }}"},
+			}},
+			path: "llm.handler.lang",
+		},
+		{
+			name: "http",
+			typ:  "http",
+			cfg: map[string]any{"http": map[string]any{
+				"url":     "https://example.com",
+				"handler": map[string]any{"lang": "template", "script": "{{ .input.body }}"},
+			}},
+			path: "http.handler.lang",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// nil: the sandbox is down, so nothing else about a language can be decided
+			fs, err := Step(tc.typ, tc.cfg, nil)
+			if err != nil {
+				t.Fatalf("Step = %v", err)
+			}
+			if !has(fs, SeverityError, CodeHandlerTemplate) {
+				t.Fatalf("template on a handler must be an error, got %v", codes(fs))
+			}
+			found := false
+			for _, f := range fs {
+				if f.Code != CodeHandlerTemplate {
+					continue
+				}
+				found = true
+				if f.Path != tc.path {
+					t.Errorf("path = %q, want %q", f.Path, tc.path)
+				}
+			}
+			if !found {
+				t.Fatalf("no %s finding in %v", CodeHandlerTemplate, codes(fs))
+			}
+
+			// With a language list the same defect must be reported once, not twice.
+			fs, _ = Step(tc.typ, tc.cfg, []string{"lua", "python"})
+			count := 0
+			for _, f := range fs {
+				if f.Code == CodeHandlerTemplate || f.Code == CodeUnsupportedLang {
+					count++
+				}
+			}
+			if count != 1 {
+				t.Errorf("language findings = %d (%v), want exactly 1", count, codes(fs))
+			}
+		})
+	}
+}
+
+// The same value is legal where it is rendered in Go: a code script and both on_error handlers accept template.
+func TestStepTemplateAllowedElsewhere(t *testing.T) {
+	fs, _ := Step("code", map[string]any{
+		"code": map[string]any{"lang": "template", "script": "x"},
+	}, nil)
+	if has(fs, SeverityError, CodeHandlerTemplate) {
+		t.Fatalf("template on a code step must not be a handler finding, got %v", codes(fs))
+	}
+
+	fs, _ = Step("llm", map[string]any{"llm": map[string]any{
+		"messages": []any{map[string]any{"role": "user", "content": "x"}},
+		"on_error": map[string]any{"handler": map[string]any{
+			"lang": "template", "script": "{{ .error_message }}",
+		}},
+	}}, nil)
+	if has(fs, SeverityError, CodeHandlerTemplate) {
+		t.Fatalf("template on an on_error handler must not be reported, got %v", codes(fs))
 	}
 }
 
@@ -812,6 +983,142 @@ func TestOnErrorCodeNotProduced(t *testing.T) {
 	}
 }
 
+// config / internal / cancel are produced but never reach the fallback: the reason has to be the bypass, not "this node
+// never produces it" (a code node fails with config on a missing script or an unavailable language).
+func TestOnErrorCodeBypass(t *testing.T) {
+	fs, _ := Step("code", map[string]any{
+		"code":     map[string]any{"script": "return {}"},
+		"outputs":  map[string]any{},
+		"on_error": map[string]any{"skip": map[string]any{"codes": []any{"config"}}},
+	}, nil)
+	if !has(fs, SeverityWarning, CodeOnErrorCodeBypass) {
+		t.Fatalf("config on a code node must be reported as a bypass, got %v", codes(fs))
+	}
+	if has(fs, SeverityWarning, CodeOnErrorCodeUnused) {
+		t.Fatalf("config must not be reported as a code the node never produces, got %v", codes(fs))
+	}
+}
+
+// A flow target may only write a declared flow variable: the runner refuses the write with `var`, and a nil declaration
+// means the caller does not know the flow (an inline diagram), so the rule is skipped rather than guessed.
+func TestFlowTargetsUndeclaredFlowVar(t *testing.T) {
+	cfg := map[string]any{"targets": map[string]any{
+		"sum":  map[string]any{"source_type": "flow", "source_key": "sum"},
+		"box":  map[string]any{"source_type": "flow", "source_key": "box.total"},
+		"node": map[string]any{"source_type": "node", "source_ref": "2", "source_key": "nope"},
+	}}
+	declared := map[string]any{"sum": map[string]any{"type": "number"}, "box": map[string]any{"type": "object"}}
+	if fs := FlowTargets("code", cfg, declared); len(fs) != 0 {
+		t.Fatalf("declared names (and node targets) must pass, got %v", fs)
+	}
+	fs := FlowTargets("code", cfg, map[string]any{"other": map[string]any{"type": "number"}})
+	if len(fs) != 2 || fs[0].Code != CodeTargetVar || fs[0].Severity != SeverityError {
+		t.Fatalf("want two target_var errors for sum and box, got %v", fs)
+	}
+	if fs[0].Path != "targets.box.source_key" || fs[1].Path != "targets.sum.source_key" {
+		t.Errorf("paths = %q, %q, want one per entry in a stable order", fs[0].Path, fs[1].Path)
+	}
+	if fs := FlowTargets("code", cfg, nil); len(fs) != 0 {
+		t.Fatalf("an unknown declaration must skip the rule, got %v", fs)
+	}
+}
+
+// The diagram-level entry point threads the declaration through to the nodes, so validate_flow reports it too.
+func TestDiagramWithDeclarationsChecksTargets(t *testing.T) {
+	raw := json.RawMessage(`{"nodes":[
+		{"id":"1","type":"start"},
+		{"id":"2","type":"code","data":{"config":{"code":{"script":"return {}"},"targets":{"v":{"source_type":"flow","source_key":"v"}}}}}
+	],"edges":[{"id":"e1","source":"1","target":"2"}]}`)
+	fs, err := DiagramWithDeclarations(raw, nil, Declarations{FlowVars: map[string]any{}})
+	if err != nil {
+		t.Fatalf("DiagramWithDeclarations = %v", err)
+	}
+	found := false
+	for _, f := range fs {
+		if f.Code == CodeTargetVar && f.NodeID == "2" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("want a target_var finding on node 2, got %v", fs)
+	}
+	if fs, err := Diagram(raw, nil); err != nil {
+		t.Fatalf("Diagram = %v", err)
+	} else {
+		for _, f := range fs {
+			if f.Code == CodeTargetVar {
+				t.Fatalf("Diagram without a declaration must not report target_var, got %v", f)
+			}
+		}
+	}
+}
+
+// An input row may only read an env var the flow declares: env vars are created by a person, and an undeclared name fails the
+// run with `config`, which bypasses on_error. A nil name set means "unknown" (an inline diagram) and must stay quiet.
+func TestEnvInputsUndeclaredEnvVar(t *testing.T) {
+	cfg := map[string]any{"inputs": map[string]any{
+		"token": map[string]any{"source_type": "env", "source_key": "API_TOKEN"},
+		"host":  map[string]any{"source_type": "env", "source_key": "API.HOST"},
+		"other": map[string]any{"source_type": "flow", "source_key": "whatever"},
+	}}
+	if fs := EnvInputs("code", cfg, map[string]bool{"API_TOKEN": true, "API.HOST": true}); len(fs) != 0 {
+		t.Fatalf("declared names (and non-env rows) must pass, got %v", fs)
+	}
+	fs := EnvInputs("code", cfg, map[string]bool{})
+	if len(fs) != 2 || fs[0].Code != CodeInputSource || fs[0].Severity != SeverityError {
+		t.Fatalf("want two input_source errors, got %v", fs)
+	}
+	if fs[0].Path != "inputs.host.source_key" || fs[1].Path != "inputs.token.source_key" {
+		t.Errorf("paths = %q, %q, want one per entry in a stable order", fs[0].Path, fs[1].Path)
+	}
+	if fs := EnvInputs("code", cfg, nil); len(fs) != 0 {
+		t.Fatalf("an unknown declaration must skip the rule, got %v", fs)
+	}
+}
+
+// The diagram entry point carries EnvVars through to the nodes too, so validate_flow sees an undeclared env input.
+func TestDiagramWithDeclarationsChecksEnvInputs(t *testing.T) {
+	raw := json.RawMessage(`{"nodes":[
+		{"id":"1","type":"start"},
+		{"id":"2","type":"code","data":{"config":{"code":{"script":"return {}"},"inputs":{"token":{"source_type":"env","source_key":"API_TOKEN"}}}}}
+	],"edges":[{"id":"e1","source":"1","target":"2"}]}`)
+	fs, err := DiagramWithDeclarations(raw, nil, Declarations{EnvVars: map[string]bool{}})
+	if err != nil {
+		t.Fatalf("DiagramWithDeclarations = %v", err)
+	}
+	found := false
+	for _, f := range fs {
+		if f.Code == CodeInputSource && f.NodeID == "2" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("want an input_source finding on node 2, got %v", fs)
+	}
+	fs, err = DiagramWithDeclarations(raw, nil, Declarations{EnvVars: map[string]bool{"API_TOKEN": true}})
+	if err != nil {
+		t.Fatalf("DiagramWithDeclarations = %v", err)
+	}
+	for _, f := range fs {
+		if f.Code == CodeInputSource {
+			t.Fatalf("a declared env var must not be reported, got %v", f)
+		}
+	}
+}
+
+// outputs and targets are two write channels and a script routes each returned key to exactly one of them: the same name
+// in both fails the run with `var`. The step config alone never showed it, because targets are read from the flow's node map.
+func TestDeclConflictBetweenOutputsAndTargets(t *testing.T) {
+	fs, _ := Step("code", map[string]any{
+		"code":    map[string]any{"script": "return {}"},
+		"outputs": map[string]any{"v": map[string]any{"type": "number"}},
+		"targets": map[string]any{"v": map[string]any{"type": "number", "source_type": "flow", "source_key": "v"}},
+	}, nil)
+	if !has(fs, SeverityError, CodeDeclConflict) {
+		t.Fatalf("a name in both outputs and targets must be reported, got %v", codes(fs))
+	}
+}
+
 func TestOnErrorPostUnsupported(t *testing.T) {
 	fs, _ := Step("result", map[string]any{
 		"code":     map[string]any{"lang": "template", "script": "x"},
@@ -950,7 +1257,7 @@ func TestUnreachableSkipsCalledNodes(t *testing.T) {
 }
 
 // A code step that writes into an ancestor container through targets declares its variables there, so it is complete: only
-// a step declaring none of outputs / targets / locals throws away what its script returns.
+// a step declaring neither outputs nor targets throws away what its script returns.
 func TestCodeStepWithTargetsIsComplete(t *testing.T) {
 	fs, err := Step("code", map[string]any{
 		"code":    map[string]any{"script": "return { sum = 1 }"},
@@ -961,6 +1268,24 @@ func TestCodeStepWithTargetsIsComplete(t *testing.T) {
 	}
 	if has(fs, SeverityWarning, CodeOutputs) {
 		t.Fatalf("a step writing through targets must not be warned, got %v", codes(fs))
+	}
+}
+
+// A lone locals block does not make a code step complete any more: the node keeps no locals, so the script's keys are
+// rejected as undeclared, and the block itself is dead config.
+func TestCodeStepWithOnlyLocalsIsWarned(t *testing.T) {
+	fs, err := Step("code", map[string]any{
+		"code":   map[string]any{"script": "return { sum = 1 }"},
+		"locals": map[string]any{"sum": map[string]any{"type": "number"}},
+	}, nil)
+	if err != nil {
+		t.Fatalf("Step = %v", err)
+	}
+	if !has(fs, SeverityWarning, CodeOutputs) {
+		t.Fatalf("codes = %v, want the outputs warning: locals do not count on a code step", codes(fs))
+	}
+	if !has(fs, SeverityWarning, CodeIgnoredLocals) {
+		t.Fatalf("codes = %v, want ignored_locals as well", codes(fs))
 	}
 }
 
@@ -1122,6 +1447,186 @@ func TestWhileConditionMayReadOwnLocals(t *testing.T) {
 	}
 }
 
+// A container's locals are its own state: a body node reads and writes them, a node after the container does not. The
+// name in such a reference is usually spelled right, so this gets its own code (local_scope) instead of a source_key
+// hint - the mistake is the scope, not the name.
+func TestLocalReadableOnlyInsideBody(t *testing.T) {
+	const inside = `{"nodes":[
+		{"id":"1","type":"start"},
+		{"id":"2","type":"loop","data":{"config":{
+			"loop":{"type":"count","total_times":3},
+			"locals":{"acc":{"type":"number"}}
+		}}},
+		{"id":"3","type":"entry","parent_node":"2"},
+		{"id":"4","type":"code","parent_node":"2","data":{"config":{
+			"code":{"script":"return {}"},
+			"inputs":{"a":{"type":"number","source_type":"node","source_ref":"2","source_key":"acc"}}
+		}}}
+	],"edges":[{"id":"e1","source":"1","target":"2"},{"id":"e2","source":"3","target":"4"}]}`
+	if fs := checkDiagram(t, inside); has(fs, SeverityError, CodeLocalScope) || has(fs, SeverityError, CodeSourceKey) {
+		t.Fatalf("a body node reading the container's own local must pass, got %v", codes(fs))
+	}
+
+	const outside = `{"nodes":[
+		{"id":"1","type":"start"},
+		{"id":"2","type":"loop","data":{"config":{
+			"loop":{"type":"count","total_times":3},
+			"locals":{"acc":{"type":"number"}}
+		}}},
+		{"id":"3","type":"entry","parent_node":"2"},
+		{"id":"4","type":"code","parent_node":"2","data":{"config":{"code":{"script":"return {}"}}}},
+		{"id":"5","type":"code","data":{"config":{
+			"code":{"script":"return { b = input.a }"},
+			"inputs":{"a":{"type":"number","source_type":"node","source_ref":"2","source_key":"acc"}}
+		}}}
+	],"edges":[{"id":"e1","source":"1","target":"2"},{"id":"e2","source":"3","target":"4"},{"id":"e3","source":"2","target":"5"}]}`
+	fs := checkDiagram(t, outside)
+	var found *Finding
+	for i := range fs {
+		if fs[i].Code == CodeLocalScope {
+			found = &fs[i]
+		}
+	}
+	if found == nil {
+		t.Fatalf("a node after the loop reading its local must be reported, got %v", codes(fs))
+	}
+	if found.Severity != SeverityError || found.NodeID != "5" || found.Path != "inputs.a.source_key" {
+		t.Errorf("finding = %+v, want an error on node 5 at inputs.a.source_key", *found)
+	}
+	if has(fs, SeverityError, CodeSourceKey) {
+		t.Errorf("a local must not be reported as a missing output as well, got %v", codes(fs))
+	}
+}
+
+// The body is the whole scope: a sibling container inside the same body is not "inside" the first one, even though both
+// run under the same parent.
+func TestLocalNotReadableFromSiblingContainer(t *testing.T) {
+	fs := checkDiagram(t, `{"nodes":[
+		{"id":"1","type":"start"},
+		{"id":"2","type":"loop","data":{"config":{"loop":{"type":"count","total_times":2}}}},
+		{"id":"3","type":"entry","parent_node":"2"},
+		{"id":"4","type":"loop","parent_node":"2","data":{"config":{
+			"loop":{"type":"count","total_times":2},
+			"locals":{"acc":{"type":"number"}}
+		}}},
+		{"id":"5","type":"entry","parent_node":"4"},
+		{"id":"6","type":"code","parent_node":"4","data":{"config":{"code":{"script":"return {}"}}}},
+		{"id":"7","type":"code","parent_node":"2","data":{"config":{
+			"code":{"script":"return { b = input.a }"},
+			"inputs":{"a":{"type":"number","source_type":"node","source_ref":"4","source_key":"acc"}}
+		}}}
+	],"edges":[{"id":"e1","source":"1","target":"2"},{"id":"e2","source":"3","target":"4"},{"id":"e3","source":"5","target":"6"},{"id":"e4","source":"4","target":"7"}]}`)
+	if !has(fs, SeverityError, CodeLocalScope) {
+		t.Fatalf("a sibling container's local must not be readable, got %v", codes(fs))
+	}
+	if has(fs, SeverityError, CodeSourceKey) {
+		t.Fatalf("the local must not be reported as a missing output as well, got %v", codes(fs))
+	}
+}
+
+// The write direction is the same scope: a body node writes its container's locals, a node after the container does not.
+func TestLocalWritableOnlyInsideBody(t *testing.T) {
+	fs := checkDiagram(t, `{"nodes":[
+		{"id":"1","type":"start"},
+		{"id":"2","type":"loop","data":{"config":{
+			"loop":{"type":"count","total_times":3},
+			"locals":{"acc":{"type":"number"}}
+		}}},
+		{"id":"3","type":"entry","parent_node":"2"},
+		{"id":"4","type":"code","parent_node":"2","data":{"config":{
+			"code":{"script":"return { acc = 1 }"},
+			"targets":{"acc":{"type":"number","source_type":"node","source_ref":"2","source_key":"acc"}}
+		}}},
+		{"id":"5","type":"code","data":{"config":{
+			"code":{"script":"return { acc = 2 }"},
+			"targets":{"acc":{"type":"number","source_type":"node","source_ref":"2","source_key":"acc"}}
+		}}}
+	],"edges":[{"id":"e1","source":"1","target":"2"},{"id":"e2","source":"3","target":"4"},{"id":"e3","source":"2","target":"5"}]}`)
+	var inside, outside bool
+	for _, f := range fs {
+		if f.Code != CodeLocalScope {
+			continue
+		}
+		switch f.NodeID {
+		case "4":
+			inside = true
+		case "5":
+			outside = true
+		}
+	}
+	if inside {
+		t.Errorf("a body node writing its container's local must pass, got %v", codes(fs))
+	}
+	if !outside {
+		t.Fatalf("a node after the loop writing its local must be reported, got %v", codes(fs))
+	}
+	if has(fs, SeverityError, CodeTargetVar) {
+		t.Errorf("the target is declared; only the scope is wrong, got %v", codes(fs))
+	}
+}
+
+// A function's locals follow the same rule, but a reference from outside the body is already function_ref - one finding,
+// not two.
+func TestFunctionLocalOnlyInsideBody(t *testing.T) {
+	const inside = `{"nodes":[
+		{"id":"1","type":"start"},
+		{"id":"2","type":"function","data":{"config":{"locals":{"acc":{"type":"number"}}}}},
+		{"id":"3","type":"entry","parent_node":"2"},
+		{"id":"4","type":"code","parent_node":"2","data":{"config":{
+			"code":{"script":"return {}"},
+			"inputs":{"a":{"type":"number","source_type":"node","source_ref":"2","source_key":"acc"}}
+		}}}
+	],"edges":[{"id":"e1","source":"3","target":"4"}]}`
+	if fs := checkDiagram(t, inside); has(fs, SeverityError, CodeLocalScope) || has(fs, SeverityError, CodeSourceKey) {
+		t.Fatalf("a function body reading its own local must pass, got %v", codes(fs))
+	}
+
+	const outside = `{"nodes":[
+		{"id":"1","type":"start"},
+		{"id":"2","type":"function","data":{"config":{"locals":{"acc":{"type":"number"}}}}},
+		{"id":"3","type":"entry","parent_node":"2"},
+		{"id":"4","type":"code","parent_node":"2","data":{"config":{"code":{"script":"return {}"}}}},
+		{"id":"5","type":"code","data":{"config":{
+			"code":{"script":"return { b = input.a }"},
+			"inputs":{"a":{"type":"number","source_type":"node","source_ref":"2","source_key":"acc"}}
+		}}}
+	],"edges":[{"id":"e1","source":"3","target":"4"}]}`
+	fs := checkDiagram(t, outside)
+	if !has(fs, SeverityError, CodeFunctionRef) {
+		t.Fatalf("a function read from outside its body stays function_ref, got %v", codes(fs))
+	}
+	if has(fs, SeverityError, CodeLocalScope) {
+		t.Fatalf("function_ref owns that finding; local_scope must not repeat it, got %v", codes(fs))
+	}
+}
+
+// A name declared in both outputs and locals is refused, not resolved in favour of one side: a read checks outputs
+// first while a targets write lands in the local first, so the value is written and never read - on a run that reports
+// success. Picking a winner would hide exactly that.
+func TestDuplicateLocalAndOutputIsReported(t *testing.T) {
+	fs := checkDiagram(t, `{"nodes":[
+		{"id":"1","type":"start"},
+		{"id":"2","type":"loop","data":{"config":{
+			"loop":{"type":"count","total_times":3},
+			"outputs":{"acc":{"type":"number"}},
+			"locals":{"acc":{"type":"number"}}
+		}}},
+		{"id":"3","type":"entry","parent_node":"2"},
+		{"id":"4","type":"code","parent_node":"2","data":{"config":{"code":{"script":"return {}"}}}},
+		{"id":"5","type":"code","data":{"config":{
+			"code":{"script":"return { b = input.a }"},
+			"inputs":{"a":{"type":"number","source_type":"node","source_ref":"2","source_key":"acc"}},
+			"targets":{"acc":{"type":"number","source_type":"node","source_ref":"2","source_key":"acc"}}
+		}}}
+	],"edges":[{"id":"e1","source":"1","target":"2"},{"id":"e2","source":"3","target":"4"},{"id":"e3","source":"2","target":"5"}]}`)
+	if !has(fs, SeverityError, CodeDuplicateVar) {
+		t.Fatalf("a name declared in both outputs and locals must be reported, got %v", codes(fs))
+	}
+	if has(fs, SeverityError, CodeLocalScope) {
+		t.Fatalf("duplicate_var owns that shape; local_scope must not repeat it, got %v", codes(fs))
+	}
+}
+
 // A loop's iterations is a readable name: NodeResult.GetVariable resolves it and the run record stores it as the node's
 // extra, so source_key: iterations must pass. Otherwise loop.md's "iterations records the actual round count" would be true
 // only for a human reading the run record, and a flow could not act on the count at all.
@@ -1265,5 +1770,106 @@ func TestFunctionShapeRules(t *testing.T) {
 		if f.Code == CodeTargetVar && f.Path != "targets.total.source_key" {
 			t.Errorf("path = %q, want targets.total.source_key", f.Path)
 		}
+	}
+}
+
+// A node inside a container body is a different scope: the runner resolves a node reference by walking UP the process
+// chain, never down, so a reader outside the container fails at run time with "node result not found" even though the id
+// is spelled right. The check catches that before the run and names the container.
+func TestRefToNodeInsideContainerIsReported(t *testing.T) {
+	const outside = `{"nodes":[
+		{"id":"1","type":"start"},
+		{"id":"2","type":"process","data":{"config":{"outputs":{"inner":{"type":"string"}}}}},
+		{"id":"3","type":"entry","parent_node":"2"},
+		{"id":"10","type":"code","parent_node":"2","data":{"config":{
+			"code":{"script":"return { inner = 'x' }"},
+			"outputs":{"inner":{"type":"string"}}
+		}}},
+		{"id":"4","type":"code","data":{"config":{
+			"code":{"script":"return { y = input.x }"},
+			"inputs":{"x":{"type":"string","source_type":"node","source_ref":"10","source_key":"inner"}}
+		}}}
+	],"edges":[{"id":"e1","source":"1","target":"2"},{"id":"e2","source":"3","target":"10"},{"id":"e3","source":"2","target":"4"}]}`
+	fs := checkDiagram(t, outside)
+	var found *Finding
+	for i := range fs {
+		if fs[i].Code == CodeRefScope {
+			found = &fs[i]
+		}
+	}
+	if found == nil {
+		t.Fatalf("reading a node inside a container from outside must be reported, got %v", codes(fs))
+	}
+	if found.Severity != SeverityError || found.NodeID != "4" || found.Path != "inputs.x.source_ref" {
+		t.Errorf("finding = %+v, want an error on node 4 at inputs.x.source_ref", *found)
+	}
+	if !strings.Contains(found.Message, "process node 2") {
+		t.Errorf("the message should name the container, got %q", found.Message)
+	}
+	if has(fs, SeverityError, CodeSourceKey) {
+		t.Errorf("the output name is right, so source_key must not fire as well, got %v", codes(fs))
+	}
+}
+
+// The two shapes that do resolve: reading the container's own output from outside, and a body node reading a node above
+// it (the chain walks up). Neither may be reported - an over-eager finding is worse than a missing one.
+func TestRefScopeAllowsContainerOutputAndUpwardReads(t *testing.T) {
+	const viaContainer = `{"nodes":[
+		{"id":"1","type":"start"},
+		{"id":"2","type":"process","data":{"config":{"outputs":{"inner":{"type":"string"}}}}},
+		{"id":"3","type":"entry","parent_node":"2"},
+		{"id":"10","type":"code","parent_node":"2","data":{"config":{
+			"code":{"script":"return { inner = 'x' }"},
+			"targets":{"inner":{"type":"string","source_type":"node","source_ref":"2"}}
+		}}},
+		{"id":"4","type":"code","data":{"config":{
+			"code":{"script":"return { y = input.x }"},
+			"inputs":{"x":{"type":"string","source_type":"node","source_ref":"2","source_key":"inner"}}
+		}}}
+	],"edges":[{"id":"e1","source":"1","target":"2"},{"id":"e2","source":"3","target":"10"},{"id":"e3","source":"2","target":"4"}]}`
+	if fs := checkDiagram(t, viaContainer); has(fs, SeverityError, CodeRefScope) {
+		t.Fatalf("reading the container's own output must pass, got %v", codes(fs))
+	}
+
+	const upward = `{"nodes":[
+		{"id":"1","type":"start"},
+		{"id":"2","type":"code","data":{"config":{
+			"code":{"script":"return { up = 'x' }"},
+			"outputs":{"up":{"type":"string"}}
+		}}},
+		{"id":"3","type":"process"},
+		{"id":"4","type":"entry","parent_node":"3"},
+		{"id":"5","type":"code","parent_node":"3","data":{"config":{
+			"code":{"script":"return { z = input.u }"},
+			"inputs":{"u":{"type":"string","source_type":"node","source_ref":"2","source_key":"up"}}
+		}}}
+	],"edges":[{"id":"e1","source":"1","target":"2"},{"id":"e2","source":"2","target":"3"},{"id":"e3","source":"4","target":"5"}]}`
+	// A warning about the container's empty outputs block is expected; nothing here may be an error.
+	for _, f := range checkDiagram(t, upward) {
+		if f.Severity == SeverityError {
+			t.Fatalf("a body node reading an outer node must pass, got %+v", f)
+		}
+	}
+}
+
+// A sibling container is not an enclosing one: its body runs in a process the reader's chain never visits.
+func TestRefScopeRejectsSiblingContainer(t *testing.T) {
+	const sibling = `{"nodes":[
+		{"id":"1","type":"start"},
+		{"id":"2","type":"process"},
+		{"id":"3","type":"entry","parent_node":"2"},
+		{"id":"4","type":"process","parent_node":"2"},
+		{"id":"5","type":"entry","parent_node":"4"},
+		{"id":"6","type":"code","parent_node":"4","data":{"config":{
+			"code":{"script":"return { v = 'x' }"},
+			"outputs":{"v":{"type":"string"}}
+		}}},
+		{"id":"7","type":"code","parent_node":"2","data":{"config":{
+			"code":{"script":"return { w = input.v }"},
+			"inputs":{"v":{"type":"string","source_type":"node","source_ref":"6","source_key":"v"}}
+		}}}
+	],"edges":[{"id":"e1","source":"1","target":"2"},{"id":"e2","source":"3","target":"4"},{"id":"e3","source":"5","target":"6"},{"id":"e4","source":"4","target":"7"}]}`
+	if fs := checkDiagram(t, sibling); !has(fs, SeverityError, CodeRefScope) {
+		t.Fatalf("a sibling container's node must not be readable, got %v", codes(fs))
 	}
 }

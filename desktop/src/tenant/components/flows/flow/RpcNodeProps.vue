@@ -169,8 +169,7 @@ import { Plus, Delete, Help, Timer, Link, MagicStick, Lightning, Promotion, Refr
 import OutputVarsConfig from './OutputVarsConfig.vue'
 import ToolDetailDialog from './ToolDetailDialog.vue'
 import OnErrorConfig from './OnErrorConfig.vue'
-import apiConfig from '../../../config/api.js'
-import { getToken } from '../../../utils/auth.js'
+import apiConfig, { api } from '../../../config/api.js'
 import { resolveSourceIcon } from './nodeSourceIcons.js'
 import { getDataTypeIcon, getDataTypeIconClass } from './dataTypeBadge.js'
 import { RPC_OUTPUTS } from '../nodeFactory.js'
@@ -266,17 +265,10 @@ const handleShowInputVariableSelect = (name, event) => {
 // ── RPC 配置方法 ──
 const fetchConnections = async () => {
   try {
-    const token = getToken()
-    const response = await fetch(apiConfig.admin.rpcConnections.base, {
+    const data = await api.request(apiConfig.admin.rpcConnections.base, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`
-      },
-      body: JSON.stringify({ page: 1, limit: -1, sort_by: ['name'], sort_order: ['desc'] })
+      body: { page: 1, limit: -1, sort_by: ['name'], sort_order: ['desc'] }
     })
-    if (!response.ok) throw new Error(t('flow.message.rpcConnectionsFailed'))
-    const data = await response.json()
     connections.value = data?.data?.items || []
   } catch (e) {
     console.error(t('flow.message.rpcConnectionsFailed') + ':', e)
@@ -298,13 +290,7 @@ const fetchTools = async (connId) => {
   if (toolsConnId.value === connId) return
   tools.value = []
   try {
-    const token = getToken()
-    const response = await fetch(apiConfig.admin.rpcConnections.tools(connId), {
-      method: 'GET',
-      headers: { 'Authorization': `Bearer ${token}` }
-    })
-    if (!response.ok) throw new Error(t('flow.message.toolsFailed'))
-    const data = await response.json()
+    const data = await api.request(apiConfig.admin.rpcConnections.tools(connId))
     const items = data?.data?.items || data?.data || []
     tools.value = Array.isArray(items) ? items : []
     toolsConnId.value = connId
@@ -317,17 +303,10 @@ const fetchTools = async (connId) => {
 const fetchEndpoints = async () => {
   endpoints.value = []
   try {
-    const token = getToken()
-    const response = await fetch(apiConfig.admin.svcEndpoints.base, {
+    const data = await api.request(apiConfig.admin.svcEndpoints.base, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`
-      },
-      body: JSON.stringify({ page: 1, limit: 200, protocol: 'rpc', sort_by: ['name'], sort_order: ['asc'] })
+      body: { page: 1, limit: 200, protocol: 'rpc', sort_by: ['name'], sort_order: ['asc'] }
     })
-    if (!response.ok) throw new Error(t('flow.message.endpointsFailed'))
-    const data = await response.json()
     const items = data?.data?.items || data?.data || []
     const list = Array.isArray(items) ? items : []
     endpoints.value = props.flowId

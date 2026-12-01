@@ -295,10 +295,11 @@ import {
   HomeFilled, Back, Picture, VideoCamera, Headset, Box, Tickets, DataLine, Download, View, Delete, EditPen
 } from '@element-plus/icons-vue'
 import adminApi from '../config/admin.js'
+import { api } from '../config/api.js'
 import { getToken } from '../utils/auth.js'
 import { renderMarkdown } from '../utils/markdown.js'
 import { sessionContext } from '../store/sessionContext.js'
-import { formatError } from '../../locales'
+import { readJson, messageFor } from '../../net/client.js'
 import { formatDateTime } from '@/utils/datetime.js'
 
 // 分割线侧：会话可见时贴左侧（对话区↔工作台）；工作台单独存在时贴右侧（工作台↔内容区）
@@ -468,18 +469,12 @@ const wsUsagePct = computed(() => {
 })
 const loadWsUsage = async () => {
   const { sessionId } = sessionContext
-  if (!sessionId) return
-  const token = getToken()
-  if (!token) return
+  if (!sessionId || !getToken()) return
   try {
-    const res = await fetch(adminApi.sessions.usage(sessionId), {
-      headers: { Authorization: `Bearer ${token}` }
-    })
-    const data = await res.json().catch(() => ({}))
-    if (data.code === 200 && data.data) {
-      wsUsage.value = { used: data.data.used_bytes || 0, limit: data.data.limit_bytes ?? -1 }
-      wsUsageLoadedAt.value = Date.now()
-    }
+    const data = await api.request(adminApi.sessions.usage(sessionId))
+    if (!data?.data) return
+    wsUsage.value = { used: data.data.used_bytes || 0, limit: data.data.limit_bytes ?? -1 }
+    wsUsageLoadedAt.value = Date.now()
   } catch { /* 用量条是辅助信息，不因它弹错 */ }
 }
 
@@ -508,14 +503,11 @@ const showQuotaHint = async (msg) => {
 
 const wsList = async (p = wsPath.value) => {
   const { agentId, sessionId } = sessionContext
-  if (!agentId || !sessionId) return
-  const token = getToken()
-  if (!token) return
+  if (!agentId || !sessionId || !getToken()) return
   const url = adminApi.agents.sessionFiles(agentId, sessionId, p || '')
   try {
-    const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } })
-    const data = await res.json()
-    if (data.code === 200 && data.data) {
+    const data = await api.request(url)
+    if (data?.data) {
       wsPath.value = data.data.path || ''
       wsEntries.value = decorateWsEntries(data.data.entries || [])
       wsLoadedAt.value = Date.now()
@@ -631,9 +623,7 @@ const wsRemove = async (e) => {
   if (!token) return
   try {
     const url = adminApi.agents.sessionFile(agentId, sessionId, e.path)
-    const res = await fetch(url, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } })
-    const data = await res.json().catch(() => ({}))
-    if (data.code !== 200) throw new Error(formatError(data) || t('workbench.deleteFailed'))
+    await api.request(url, { method: 'DELETE' })
     ElMessage.success(t('workbench.deleted', { path: e.path }))
     closeWsTabsUnder([e.path])
     await wsList()
@@ -677,13 +667,10 @@ const wsRename = async (e, fromRecent = false) => {
   const token = getToken()
   if (!token) return
   try {
-    const res = await fetch(adminApi.agents.sessionRename(agentId, sessionId), {
+    await api.request(adminApi.agents.sessionRename(agentId, sessionId), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ path: e.path, new_path: newPath })
+      body: { path: e.path, new_path: newPath }
     })
-    const data = await res.json().catch(() => ({}))
-    if (data.code !== 200) throw new Error(formatError(data) || t('workbench.renameFailed'))
     ElMessage.success(t('workbench.renamed', { path: newPath }))
     // 旧路径上的一切都作废：预览标签是按路径绑定的，拖出缓存也按路径存
     closeWsTabsUnder([e.path])
@@ -723,9 +710,7 @@ const wsRemoveRecent = async (f) => {
   if (!token) return
   try {
     const url = adminApi.agents.sessionFile(agentId, sessionId, f.path)
-    const res = await fetch(url, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } })
-    const data = await res.json().catch(() => ({}))
-    if (data.code !== 200) throw new Error(formatError(data) || t('workbench.deleteFailed'))
+    await api.request(url, { method: 'DELETE' })
     ElMessage.success(t('workbench.deleted', { path: f.path }))
     // 已打开的预览标签也要关掉，否则留一个点开是空的页
     closeWsTabsUnder([f.path])
@@ -765,9 +750,7 @@ const wsClearRecent = async () => {
     for (const p of paths) {
       try {
         const url = adminApi.agents.sessionFile(agentId, sessionId, p)
-        const res = await fetch(url, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } })
-        const data = await res.json().catch(() => ({}))
-        if (data.code !== 200) failed.push(p)
+        await api.request(url, { method: 'DELETE' })
       } catch {
         failed.push(p)
       }
@@ -815,9 +798,7 @@ const wsRemoveSelected = async () => {
   for (const p of paths) {
     try {
       const url = adminApi.agents.sessionFile(agentId, sessionId, p)
-      const res = await fetch(url, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } })
-      const data = await res.json().catch(() => ({}))
-      if (data.code !== 200) failed.push(p)
+      await api.request(url, { method: 'DELETE' })
     } catch {
       failed.push(p)
     }
@@ -865,9 +846,7 @@ const wsClearAll = async () => {
     for (const p of paths) {
       try {
         const url = adminApi.agents.sessionFile(agentId, sessionId, p)
-        const res = await fetch(url, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } })
-        const data = await res.json().catch(() => ({}))
-        if (data.code !== 200) failed.push(p)
+        await api.request(url, { method: 'DELETE' })
       } catch {
         failed.push(p)
       }
@@ -919,22 +898,18 @@ const wsCreateEntry = async (rawName, isDir, content = '') => {
   const full = wsPath.value ? `${wsPath.value}/${rel}` : rel
   const token = getToken()
   if (!token) return ''
-  const res = await fetch(
-    adminApi.agents.sessionFile(agentId, sessionId),
-    {
+  try {
+    await api.request(adminApi.agents.sessionFile(agentId, sessionId), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ path: full, is_dir: isDir, content: isDir ? '' : content })
-    }
-  )
-  const data = await res.json().catch(() => ({}))
-  if (data.code !== 200) {
+      body: { path: full, is_dir: isDir, content: isDir ? '' : content }
+    })
+  } catch (e) {
     // 判「同名已存在」按 error 编码，不比对中文 / 英文文案（改文案不该改行为）
-    const err = new Error(data.error === 'agent.file_exists'
+    const err = new Error(e.error === 'agent.file_exists'
       ? t('workbench.exists', { path: full })
-      : (formatError(data) || t('workbench.createFailed')))
-    err.code = data.code // 507 = 会话空间满，调用方据此给「去清理」引导
-    err.data = data.data // 507 时带 evicted：预检已经删掉的文件，必须一并告诉用户
+      : (e.message || t('workbench.createFailed')))
+    err.status = e.status // 507 = 会话空间满，调用方据此给「去清理」引导
+    err.data = e.data // 507 时带 evicted：预检已经删掉的文件，必须一并告诉用户
     throw err
   }
   return full
@@ -992,7 +967,7 @@ const wsCreateFile = async () => {
     wsNewOpen.value = false
     await afterWsCreated(full, false)
   } catch (err) {
-    if (err.code === 507) {
+    if (err.status === 507) {
       warnEvicted(err.data)
       await showQuotaHint(err.message)
     } else ElMessage.error(err.message || t('workbench.createFailed'))
@@ -1046,18 +1021,15 @@ const uploadToWsDir = async (files) => {
         fd.append('file', f)
         fd.append('session_id', sessionId)
         fd.append('dir', dir) // 空串 = 工作区根，后端会兜底成 uploads/ 的只有 chat 那条不传 dir 的路径
-        const res = await fetch(adminApi.agents.uploadSessionFile(agentId), {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${token}` },
-          body: fd
-        })
-        const data = await res.json().catch(() => ({}))
-        if (data.code !== 200) {
-          if (data.code === 507) {
-            quotaMsg = formatError(data) || t('workbench.quotaFull')
-            quotaData = data.data
+        let data = null
+        try {
+          data = await api.request(adminApi.agents.uploadSessionFile(agentId), { method: 'POST', body: fd })
+        } catch (e) {
+          if (e.status === 507) {
+            quotaMsg = e.message || t('workbench.quotaFull')
+            quotaData = e.data
           }
-          throw new Error(formatError(data) || t('workbench.uploadFailed'))
+          throw new Error(e.message || t('workbench.uploadFailed'))
         }
         warnEvicted(data.data)
         ok++
@@ -1195,12 +1167,12 @@ const ensureDragData = async (e) => {
   if (!agentId || !sessionId) return
   if (typeof e.size !== 'number' || e.size < 0 || e.size > DATA_DRAG_MAX) return
   if (wsDataCache.has(e.path) || wsDataPending.has(e.path)) return
-  const token = getToken()
-  if (!token) return
+  if (!getToken()) return
   wsDataPending.add(e.path)
   try {
     const url = adminApi.agents.sessionDownload(agentId, sessionId, e.path)
-    const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } })
+    // raw：要的是字节本身，不是 JSON 信封
+    const res = await api.request(url, { raw: true })
     if (!res.ok) return
     const blob = await res.blob()
     if (blob.size > DATA_DRAG_MAX) return
@@ -1281,15 +1253,12 @@ const dirOf = (p) => {
 // 「新生成的文件」：后端扫根目录 + 一层子目录，按 mtime 倒序给前 30 条
 const loadRecent = async () => {
   const { agentId, sessionId } = sessionContext
-  if (!agentId || !sessionId) return
-  const token = getToken()
-  if (!token) return
+  if (!agentId || !sessionId || !getToken()) return
   recentLoading.value = true
   try {
     const url = adminApi.agents.sessionRecent(agentId, sessionId, 30)
-    const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } })
-    const data = await res.json()
-    if (data.code === 200 && data.data) recentFiles.value = data.data.files || []
+    const data = await api.request(url)
+    if (data?.data) recentFiles.value = data.data.files || []
   } catch (err) {
     console.error('failed to load recent files:', err)
   } finally {
@@ -1345,8 +1314,7 @@ const revokeWsBlob = (tabId) => {
 // 读取标签内容（首次打开与「重新读取」共用）。失败把原因留在标签里，不弹全局提示
 const loadWsFileTab = async (t) => {
   if (!t || t.type !== 'wsfile' || !t.payload) return
-  const token = getToken()
-  if (!token) return
+  if (!getToken()) return
   const { agentId, sessionId, path: p } = t.payload
   const kind = wsFileKind(t.payload.name)
   t.payload.kind = kind
@@ -1360,23 +1328,17 @@ const loadWsFileTab = async (t) => {
 
   try {
     if (kind === 'text' || kind === 'markdown') {
-      const res = await fetch(adminApi.agents.sessionFile(agentId, sessionId, p), { headers: { Authorization: `Bearer ${token}` } })
-      const data = await res.json()
-      if (data.code === 200 && data.data) {
-        const c = data.data.content || ''
-        // 无扩展名的文件一律按文本读（Dockerfile / LICENSE / Makefile）：真塞的是二进制（含 NUL）
-        // 就退回「不支持预览」，免得用户对着满屏乱码还要自己去找下载按钮。
-        if (kind === 'text' && c.includes('\u0000')) {
-          t.payload.kind = 'binary'
-          t.payload.content = ''
-          return
-        }
-        t.payload.content = c
-      } else {
+      // 失败交给下面的 catch：常见原因是超过 2 MiB 的查看上限、文件已被删除，原因由请求层翻译
+      const data = await api.request(adminApi.agents.sessionFile(agentId, sessionId, p))
+      const c = data?.data?.content || ''
+      // 无扩展名的文件一律按文本读（Dockerfile / LICENSE / Makefile）：真塞的是二进制（含 NUL）
+      // 就退回「不支持预览」，免得用户对着满屏乱码还要自己去找下载按钮。
+      if (kind === 'text' && c.includes('\u0000')) {
+        t.payload.kind = 'binary'
         t.payload.content = ''
-        // 常见原因：超过 2 MiB 的查看上限、文件已被删除
-        t.payload.error = formatError(data) || t('workbench.readFailed')
+        return
       }
+      t.payload.content = c
       return
     }
 
@@ -1386,12 +1348,9 @@ const loadWsFileTab = async (t) => {
       return
     }
 
-    // image / pdf：拿 blob 生成 objectURL 给 <img> / <iframe>
-    const res = await fetch(adminApi.agents.sessionDownload(agentId, sessionId, p), { headers: { Authorization: `Bearer ${token}` } })
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}))
-      throw new Error(formatError(body) || t('workbench.readFailed'))
-    }
+    // image / pdf：拿 blob 生成 objectURL 给 <img> / <iframe>（raw：要字节，不是 JSON 信封）
+    const res = await api.request(adminApi.agents.sessionDownload(agentId, sessionId, p), { raw: true })
+    if (!res.ok) throw new Error(messageFor(await readJson(res), res))
     const blob = await res.blob()
     const url = URL.createObjectURL(blob)
     wsBlobUrls.set(t.id, url)
@@ -1427,13 +1386,12 @@ const downloadWsEntry = (e) => {
 const fetchTicketUrl = async ({ agentId, sessionId, path: p }) => {
   const token = getToken()
   if (!token) throw new Error(t('workbench.notLoggedIn'))
-  const res = await fetch(adminApi.agents.downloadTicket(agentId), {
+  const body = await api.request(adminApi.agents.downloadTicket(agentId), {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-    body: JSON.stringify({ session_id: sessionId, path: p })
+    body: { session_id: sessionId, path: p }
   })
-  const body = await res.json().catch(() => ({}))
-  if (body.code !== 200 || !body.data) throw new Error(formatError(body) || t('workbench.downloadFailed'))
+  // A 200 with no ticket is still a failure: the guard is on the payload, not on the status.
+  if (!body?.data) throw new Error(t('workbench.downloadFailed'))
   const d = body.data
   const qs = new URLSearchParams({
     session_id: sessionId,

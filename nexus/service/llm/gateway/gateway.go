@@ -59,6 +59,30 @@ type ToolCall struct {
 	FromText bool
 }
 
+// ToolCallsJSON is the one shape a tool call takes outside Go: the flow node's tool_calls output, the handler's input
+// and the admin test page all render through it. Without it the struct encodes its own field names (ID / Name / Args /
+// FromText) while everything else a flow author reads is snake_case.
+//
+// It always returns a non-nil slice and every item always carries args ({} when the call has none): the declared type is
+// array[object], and a shape that changes with the data is one no template can be written against. FromText stays out on
+// purpose - it records how the call arrived (a structured field or a text marker the model wrote), which is a transport
+// detail, not something an author acts on.
+func ToolCallsJSON(calls []ToolCall) []map[string]any {
+	out := make([]map[string]any, 0, len(calls))
+	for _, tc := range calls {
+		args := tc.Args
+		if args == nil {
+			args = map[string]any{}
+		}
+		out = append(out, map[string]any{
+			"id":   tc.ID,
+			"name": tc.Name,
+			"args": args,
+		})
+	}
+	return out
+}
+
 // ToolDef is a tool definition.
 type ToolDef struct {
 	Name        string

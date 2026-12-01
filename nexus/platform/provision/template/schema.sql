@@ -62,6 +62,9 @@ CREATE TABLE agents (
     -- Default reply language (BCP-47, e.g. zh-CN). NULL = not configured: the caller's _meta.language wins, then the
     -- input's own language, then the product default. It is part of the definition (released, versioned, packed).
     default_language character varying(35),
+    -- High-water mark of the version numbers ever issued (0 = never released). Releases take last_version + 1, not
+    -- MAX(version) + 1: a pruned row must not hand its number to a different content later.
+    last_version integer DEFAULT 0 NOT NULL,
     CONSTRAINT agents_status_check CHECK ((status = ANY (ARRAY[1, 3])))
 );
 COMMENT ON COLUMN agents.status IS '1:正常,3:废弃（不设「锁定」：线上由版本管理，废弃自动收回端点）';
@@ -114,6 +117,10 @@ CREATE TABLE flow_run_records (
     started_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP CONSTRAINT pipe_run_records_started_at_not_null NOT NULL,
     finished_at timestamp with time zone,
     run_type character varying(10),
+    -- flow_version is the released version this run actually executed; NULL means the run worked on the draft
+    -- (the editor's debugger / a trial run). Without it, "which version did this production run execute" could only
+    -- be guessed from the timestamp.
+    flow_version integer,
     run_args jsonb,
     run_limits jsonb,
     run_flow_vars jsonb,
@@ -145,6 +152,8 @@ CREATE TABLE flows (
     updated_by uuid,
     endpoints jsonb DEFAULT '[]'::jsonb,
     status smallint DEFAULT 1 CONSTRAINT flow_instances_status_not_null NOT NULL,
+    -- High-water mark of the version numbers ever issued (0 = never released); see agents.last_version.
+    last_version integer DEFAULT 0 NOT NULL,
     CONSTRAINT flow_instances_status_check CHECK ((status = ANY (ARRAY[1, 3]))),
     CONSTRAINT flows_limits_range_check CHECK ((timeout >= '-1'::integer) AND (max_exec_count >= '-1'::integer))
 );
@@ -394,7 +403,9 @@ CREATE TABLE custom_tools (
     status integer DEFAULT 1 NOT NULL,
     created_by character varying(64) DEFAULT ''::character varying NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    -- High-water mark of the version numbers ever issued (0 = never released); see agents.last_version.
+    last_version integer DEFAULT 0 NOT NULL
 );
 CREATE TABLE session_records (
     id uuid CONSTRAINT pipe_session_memory_id_not_null NOT NULL,
@@ -488,7 +499,10 @@ CREATE TABLE skills (
     user_invocable boolean DEFAULT false,
     command_dispatch character varying,
     command_tool character varying,
-    restricted boolean DEFAULT true NOT NULL
+    restricted boolean DEFAULT true NOT NULL,
+    -- High-water mark of the version numbers ever issued (0 = never released); see agents.last_version. Private skills
+    -- are versioned as part of their agent, so this stays 0 for them.
+    last_version integer DEFAULT 0 NOT NULL
 );
 COMMENT ON COLUMN skills.metadata IS '扩展元数据：恒为非空 JSON 对象，空对象表示无扩展字段（NOT NULL）';
 COMMENT ON COLUMN skills.status IS '1:正常,3:废弃（skill 无端点；不设「锁定」）';

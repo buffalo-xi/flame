@@ -117,11 +117,10 @@ import { ref, computed, h, watch, onUnmounted, onActivated, onDeactivated } from
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox, ElButton, ElTag } from 'element-plus'
 import adminApi from '../config/admin.js'
-import { getToken } from '../utils/auth.js'
+import { api } from '../config/api.js'
 import RunHistory from './RunHistory.vue'
 import AgentHistory from './AgentHistory.vue'
 import HelpButton from '../../help/HelpButton.vue'
-import { formatError } from '../../locales'
 
 // 列定义与下拉选项都要跟着语言切换重算，所以它们不是常量数组而是 computed ——
 // el-table-v2 的列是渲染函数，locale 变了不会自动重渲染，只有 data（columns）变了才会。
@@ -192,7 +191,6 @@ let clockTimer = null
 // 当前生效的轮询间隔（随条目数在 POLL_MS / POLL_MS_BUSY 之间切换）
 let pollMs = POLL_MS
 
-const authHeaders = () => ({ Authorization: `Bearer ${getToken()}` })
 
 const shortId = (id) => (id ? String(id).slice(0, 8) : '—')
 
@@ -216,9 +214,7 @@ const fmtDuration = (ms) => {
 const load = async (silent = false) => {
   if (!silent) loading.value = true
   try {
-    const res = await fetch(adminApi.running(kind.value), { headers: authHeaders() })
-    const body = await res.json().catch(() => ({}))
-    if (body.code !== 200) throw new Error(formatError(body) || t('running.loadFailed'))
+    const body = await api.request(adminApi.running(kind.value))
     rows.value = body.data?.runs || []
     complete.value = body.data?.complete !== false
     instance.value = body.data?.instance || ''
@@ -250,14 +246,10 @@ const stopRun = async (row) => {
   }
   stopping.value = { ...stopping.value, [row.run_id]: true }
   try {
-    const res = await fetch(adminApi.runningStop, {
+    const body = await api.request(adminApi.runningStop, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...authHeaders() },
-      body: JSON.stringify({ kind: row.kind, run_id: row.run_id, session_id: row.session_id })
+      body: { kind: row.kind, run_id: row.run_id, session_id: row.session_id }
     })
-    const body = await res.json().catch(() => ({}))
-    if (body.code !== 200) throw new Error(formatError(body) || t('running.stopFailed'))
-
     const reason = body.data?.reason
     if (reason === 'stopped') {
       ElMessage.success(t('running.stopResultStopped'))

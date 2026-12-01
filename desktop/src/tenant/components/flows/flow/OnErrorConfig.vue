@@ -266,7 +266,7 @@
 import { ref, watch, computed, onMounted, nextTick, inject } from 'vue'
 import { ElCheckbox, ElInput, ElSelect, ElOption, ElTag, ElSwitch } from 'element-plus'
 import { apiBase } from '@/tenant/config/base.js'
-import { getAuthHeader } from '@/tenant/utils/auth.js'
+import { api } from '@/tenant/config/api.js'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
@@ -333,20 +333,15 @@ const supportsPost = computed(() => {
 // Fetch capabilities
 onMounted(async () => {
   try {
-    const resp = await fetch(`${apiBase}/admin/flow/node-capabilities`, {
-      headers: getAuthHeader()
-    })
-    if (resp.ok) {
-      const res = await resp.json()
-      const data = res && res.data ? res.data : {}
-      globalErrorCodes.value = data.all_error_codes || []
-      delete data.all_error_codes
-      // Not node types: these two are rule tables owned by their own consumers (the raise picker, the concurrency
-      // checkbox), and leaving them here would only invite a lookup against a type that does not exist.
-      delete data.raisable_codes
-      delete data.non_member_types
-      nodeCapabilities.value = data
-    }
+    const res = await api.request(`${apiBase}/admin/flow/node-capabilities`)
+    const data = res && res.data ? res.data : {}
+    globalErrorCodes.value = data.all_error_codes || []
+    delete data.all_error_codes
+    // Not node types: these two are rule tables owned by their own consumers (the raise picker, the concurrency
+    // checkbox), and leaving them here would only invite a lookup against a type that does not exist.
+    delete data.raisable_codes
+    delete data.non_member_types
+    nodeCapabilities.value = data
   } catch (e) {
     console.error('Failed to fetch node capabilities:', e)
   } finally {

@@ -12,6 +12,7 @@ import (
 	"flame/nexus/shared/capabilitypolicy"
 	agents "flame/nexus/shared/repository/agents"
 	"flame/nexus/shared/repository/toolgrants"
+	"flame/nexus/shared/tenantpolicy"
 	"flame/tools/xlog"
 )
 
@@ -63,7 +64,10 @@ func (m *toolCatalogManager) Search(_ context.Context, query, agentName, agentID
 	}
 	repo := toolgrants.NewRepository()
 	cat := toolgrant.NewCatalog(m.schema, repo, isSupervisor).
-		WithCapabilities(capabilitypolicy.Snapshot(m.schema))
+		WithCapabilities(capabilitypolicy.Snapshot(m.schema)).
+		// A tool the tenant switched off stays visible but marked: search_tools is how the supervisor learns which refs
+		// exist, and hiding it would make "it cannot be bound" look like "the ref is wrong".
+		WithTenantPolicy(tenantpolicy.Lookup(m.schema))
 
 	all, err := cat.AllTools()
 	if err != nil {

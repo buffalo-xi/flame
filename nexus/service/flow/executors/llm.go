@@ -2,7 +2,9 @@ package executors
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -65,9 +67,8 @@ func (e *LLMExecutor) Execute(node *flow.Node, ctx *flow.ExecContext, processID 
 	outputs = ensureFixedOutputs(outputs, llmFixedOutputVars)
 	nr.InitOutputVars(outputs)
 	nr.InitOutputBindings(outputs)
-	if locals, ok := node.Data.Config["locals"].(map[string]interface{}); ok {
-		nr.InitLocalVars(locals)
-	}
+	// No config.locals here: locals belong to the containers (loop / process / function). A declaration on this node is
+	// reported by validate_flow as ignored_locals, and the node tools drop it before it is stored.
 
 	// 3. Resolve the input variables and build the template context
 	inputArgs, buildErr := resolveInputVars(node, ctx, processID, nr)
@@ -83,7 +84,7 @@ func (e *LLMExecutor) Execute(node *flow.Node, ctx *flow.ExecContext, processID 
 	}
 
 	// 5. Resolve the model
-	model, herr := resolveLLMModel(ctx, llmCfg)
+	model, herr := resolveLLMModel(ctx, llmCfg, nr)
 	if herr != nil {
 		return failf(nr, herr.ErrCode, herr.ErrMsg)
 	}
@@ -112,7 +113,11 @@ func (e *LLMExecutor) Execute(node *flow.Node, ctx *flow.ExecContext, processID 
 }
 
 // resolveLLMModel looks the model up by gateway_model; an empty value falls back to the default model.
-func resolveLLMModel(ctx *flow.ExecContext, llmCfg map[string]interface{}) (*models.LLMModel, *scriptExecError) {
+//
+// A missing row is the author's typo and becomes not_found (on_error can catch it); anything else is a database failure.
+// Neither ErrMsg carries the driver text: ErrMsg is what the author reads in the run record and what on_error.patterns
+// match against, so a string such as "sql: no rows in result set" belongs in the node log instead.
+func resolveLLMModel(ctx *flow.ExecContext, llmCfg map[string]interface{}, nr *flow.NodeResult) (*models.LLMModel, *scriptExecError) {
 	authInfo := &auth.AuthInfo{Schema: ctx.Schema}
 	modelRepo := llmmodelsrepo.NewPostgresRepository()
 
@@ -120,7 +125,11 @@ func resolveLLMModel(ctx *flow.ExecContext, llmCfg map[string]interface{}) (*mod
 	if gatewayModel == "" {
 		def, err := modelRepo.GetDefault(authInfo)
 		if err != nil {
-			return nil, &scriptExecError{ErrCode: flow.ErrCodeNotFound, ErrMsg: fmt.Sprintf("no model specified and no default model exists: %v", err)}
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil, &scriptExecError{ErrCode: flow.ErrCodeNotFound, ErrMsg: "no model specified and the tenant has no default model"}
+			}
+			nr.AddLogf("reading the default model failed: %v", err)
+			return nil, &scriptExecError{ErrCode: flow.ErrCodeOther, ErrMsg: "failed to read the tenant's default model"}
 		}
 		if string(def.GatewayID) == "" {
 			return nil, &scriptExecError{ErrCode: flow.ErrCodeConfig, ErrMsg: "the default model is not enabled (gateway_id is empty), so it cannot be called"}
@@ -130,7 +139,11 @@ func resolveLLMModel(ctx *flow.ExecContext, llmCfg map[string]interface{}) (*mod
 
 	model, err := modelRepo.GetByGatewayModel(authInfo, gatewayModel)
 	if err != nil {
-		return nil, &scriptExecError{ErrCode: flow.ErrCodeNotFound, ErrMsg: fmt.Sprintf("failed to look up model %s: %v", gatewayModel, err)}
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, &scriptExecError{ErrCode: flow.ErrCodeNotFound, ErrMsg: fmt.Sprintf("model %q is not configured in this tenant", gatewayModel)}
+		}
+		nr.AddLogf("looking up model %q failed: %v", gatewayModel, err)
+		return nil, &scriptExecError{ErrCode: flow.ErrCodeOther, ErrMsg: fmt.Sprintf("failed to look up model %q", gatewayModel)}
 	}
 	return model, nil
 }
@@ -291,7 +304,10 @@ func (e *LLMExecutor) executeComplete(
 			return failf(nr, flow.ErrCodeVar, fmt.Sprintf("failed to write reasoning_content: %v", err))
 		}
 	}
-	if err := nr.SetOutputVarWithFire("tool_calls", resp.ToolCalls); err != nil {
+	// Declared as array[object], so it is written through the one external shape: [] when there are no calls (never null)
+	// and {id, name, args} per call - the same object the handler receives as input.tool_calls.
+	toolCalls := gateway.ToolCallsJSON(resp.ToolCalls)
+	if err := nr.SetOutputVarWithFire("tool_calls", toolCalls); err != nil {
 		return failf(nr, flow.ErrCodeVar, fmt.Sprintf("failed to write tool_calls: %v", err))
 	}
 
@@ -301,7 +317,7 @@ func (e *LLMExecutor) executeComplete(
 			"mode":              "complete",
 			"content":           resp.Content,
 			"reasoning_content": resp.ReasoningContent,
-			"tool_calls":        resp.ToolCalls,
+			"tool_calls":        toolCalls,
 			"done":              true,
 		}
 		if serr := executeLLMHandlerScript(ctx, nr, handlerLang, handlerScript, inputs, handlerTimeout); serr != nil {
@@ -370,7 +386,7 @@ func (e *LLMExecutor) executeStream(
 				"mode":              "sse_stream",
 				"content":           chunk.Content,
 				"reasoning_content": chunk.ReasoningContent,
-				"tool_calls":        chunk.ToolCalls,
+				"tool_calls":        gateway.ToolCallsJSON(chunk.ToolCalls),
 				"done":              chunk.Done,
 			}
 			if serr := executeLLMHandlerScript(ctx, nr, handlerLang, handlerScript, inputs, handlerTimeout); serr != nil {
@@ -379,10 +395,10 @@ func (e *LLMExecutor) executeStream(
 		}
 	}
 
-	if len(lastToolCalls) > 0 {
-		if err := nr.SetOutputVarWithFire("tool_calls", lastToolCalls); err != nil {
-			return failf(nr, flow.ErrCodeVar, fmt.Sprintf("failed to write tool_calls: %v", err))
-		}
+	// Written unconditionally, through the same conversion complete mode uses: the declared type is array[object], so
+	// "no tool calls" is [] in both modes, with the same keys in both.
+	if err := nr.SetOutputVarWithFire("tool_calls", gateway.ToolCallsJSON(lastToolCalls)); err != nil {
+		return failf(nr, flow.ErrCodeVar, fmt.Sprintf("failed to write tool_calls: %v", err))
 	}
 
 	nr.Finish(flow.StatusSuccess, "", "")

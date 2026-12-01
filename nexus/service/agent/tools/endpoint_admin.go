@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"flame/nexus/shared/tenantpolicy"
 )
 
 // ===== Service endpoints (svc_endpoints) — supervisor only =====
@@ -48,6 +50,33 @@ var (
 	ErrEndpointExposed     = errors.New("the endpoint is still exposed")
 	ErrEndpointNotReleased = errors.New("the target has no released version yet")
 )
+
+// The tenant switch is split like the versioning one: agents_write_endpoints covers the two actions that build the
+// structure (create / delete a slot, which is unexposed until someone says otherwise), agents_expose_endpoints the two
+// that decide whether an outside caller can reach the tenant. Retract shares the expose key on purpose - exposing
+// allowed but retracting not would leave the agent unable to undo an exposure it caused.
+//
+// writeEndpointsAllowed / exposeEndpointsAllowed are seams: a unit test flips them instead of standing up
+// platform.tenant_settings.
+var (
+	writeEndpointsAllowed  = tenantpolicy.WriteEndpointsAllowed
+	exposeEndpointsAllowed = tenantpolicy.ExposeEndpointsAllowed
+)
+
+// requireEndpointWrite / requireEndpointExpose report the switch in one sentence, with where to turn it back on.
+func requireEndpointWrite(c *Context) error {
+	if c != nil && writeEndpointsAllowed(c.Schema) {
+		return nil
+	}
+	return errors.New("the tenant has not allowed agents to edit endpoints: ask the user to turn on Settings → Agent permissions → \"allow adding and removing endpoints\"")
+}
+
+func requireEndpointExpose(c *Context) error {
+	if c != nil && exposeEndpointsAllowed(c.Schema) {
+		return nil
+	}
+	return errors.New("the tenant has not allowed agents to expose endpoints: ask the user to turn on Settings → Agent permissions → \"allow exposing endpoints\"")
+}
 
 // ===== shared helpers =====
 
@@ -158,6 +187,18 @@ func createEndpoint(ctx context.Context, c *Context, domain string, args map[str
 		}, nil
 	}
 
+	if err := requireEndpointWrite(c); err != nil {
+		return nil, err
+	}
+	wantExposed := argBool(args, "exposed")
+	if wantExposed {
+		// exposed=true is an exposure action, not a structural one: creating the slot unexposed is the way in when the
+		// tenant withdrew the expose permission, and the model says so instead of silently dropping the flag.
+		if err := requireEndpointExpose(c); err != nil {
+			return nil, err
+		}
+	}
+
 	current, err := c.EndpointAdmin.List(ctx, domain, name)
 	if err != nil {
 		return nil, endpointError(domain, err)
@@ -167,12 +208,11 @@ func createEndpoint(ctx context.Context, c *Context, domain string, args map[str
 			return map[string]any{
 				"created":  false,
 				"endpoint": ep,
-				"note": fmt.Sprintf("the endpoint already exists; use expose_%s_endpoint / retract_%s_endpoint to change whether it answers outside callers", domain, domain),
+				"note":     fmt.Sprintf("the endpoint already exists; use expose_%s_endpoint / retract_%s_endpoint to change whether it answers outside callers", domain, domain),
 			}, nil
 		}
 	}
 
-	wantExposed := argBool(args, "exposed")
 	st, err := c.EndpointAdmin.Create(ctx, domain, name, protocol, wantExposed)
 	deferred := false
 	if err != nil && wantExposed && errors.Is(err, ErrEndpointNotReleased) {
@@ -209,6 +249,9 @@ func deleteEndpoint(ctx context.Context, c *Context, domain string, args map[str
 	if domain == "flow" && protocol == "rpc" {
 		return nil, endpointError(domain, fmt.Errorf("%w (protocol rpc)", ErrEndpointManaged))
 	}
+	if err := requireEndpointWrite(c); err != nil {
+		return nil, err
+	}
 	if err := c.EndpointAdmin.Delete(ctx, domain, name, protocol); err != nil {
 		return nil, endpointError(domain, err)
 	}
@@ -217,6 +260,9 @@ func deleteEndpoint(ctx context.Context, c *Context, domain string, args map[str
 
 // setEndpointExposed flips the exposure switch on the named protocols (empty = every endpoint of the target).
 func setEndpointExposed(ctx context.Context, c *Context, domain string, args map[string]any, exposed bool) (any, error) {
+	if err := requireEndpointExpose(c); err != nil {
+		return nil, err
+	}
 	name, err := endpointTarget(domain, args)
 	if err != nil {
 		return nil, err
@@ -254,12 +300,13 @@ type createAgentEndpointTool struct{}
 func (t *createAgentEndpointTool) Meta() ToolMeta {
 	return ToolMeta{
 		Name:     "create_agent_endpoint",
-		Category: CategoryAgentAdmin,
+		Category: CategoryAgentEndpoint,
 		Description: "Add an endpoint slot (mcp / rpc) to an **agent** (supervisor only). The endpoint name always equals the agent name; " +
 			"a newly created endpoint is not exposed unless exposed=true, so it only serves calls from inside the tenant. " +
 			"Exposing needs the agent to have a released version (the supervisor itself is exempt: its entry points read the draft); " +
 			"when exposed=true and no version is released yet, the slot is still created unexposed and the answer carries release_required " +
-			"instead of failing. Calling it when the slot already exists changes nothing and returns created=false with the current state.",
+			"instead of failing. Calling it when the slot already exists changes nothing and returns created=false with the current state. " +
+			"Requires the tenant switch `agents_write_endpoints`; requesting exposed=true also needs `agents_expose_endpoints`.",
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -283,10 +330,11 @@ type deleteAgentEndpointTool struct{}
 func (t *deleteAgentEndpointTool) Meta() ToolMeta {
 	return ToolMeta{
 		Name:     "delete_agent_endpoint",
-		Category: CategoryAgentAdmin,
+		Category: CategoryAgentEndpoint,
 		Description: "Delete one endpoint slot (mcp / rpc) of an **agent** (supervisor only). An endpoint that is still exposed is refused — " +
 			"retract it first (retract_agent_endpoint), because outside callers may be using it right now. " +
-			"Use create_agent_endpoint to add the slot back.",
+			"Use create_agent_endpoint to add the slot back. " +
+			"Requires the tenant switch `agents_write_endpoints`.",
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -309,10 +357,11 @@ type exposeAgentEndpointTool struct{}
 func (t *exposeAgentEndpointTool) Meta() ToolMeta {
 	return ToolMeta{
 		Name:     "expose_agent_endpoint",
-		Category: CategoryAgentAdmin,
+		Category: CategoryAgentEndpoint,
 		Description: "Expose an **agent's** endpoints to callers outside the tenant (supervisor only). The endpoint slots must already exist " +
 			"(create_agent_endpoint); this only flips the switch. Refused while the agent is deprecated, or when it has never released a version " +
-			"and is not the supervisor (its entry points read the draft, so it is exempt).",
+			"and is not the supervisor (its entry points read the draft, so it is exempt). " +
+			"Requires the tenant switch `agents_expose_endpoints`.",
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -333,10 +382,11 @@ type retractAgentEndpointTool struct{}
 func (t *retractAgentEndpointTool) Meta() ToolMeta {
 	return ToolMeta{
 		Name:     "retract_agent_endpoint",
-		Category: CategoryAgentAdmin,
+		Category: CategoryAgentEndpoint,
 		Description: "Retract an **agent's** endpoints: they stop answering outside callers, while the endpoint records and their " +
 			"configuration stay (supervisor only). Omit protocols to retract every endpoint of the agent. Never refused — any state can be " +
-			"taken offline, and this is the prerequisite for deleting an exposed endpoint.",
+			"taken offline, and this is the prerequisite for deleting an exposed endpoint. " +
+			"Requires the tenant switch `agents_expose_endpoints` (the same key as exposing, so an exposure can always be undone).",
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -359,12 +409,13 @@ type createFlowEndpointTool struct{}
 func (t *createFlowEndpointTool) Meta() ToolMeta {
 	return ToolMeta{
 		Name:     "create_flow_endpoint",
-		Category: CategoryFlowAdmin,
+		Category: CategoryFlowEndpoint,
 		Description: "Add an endpoint slot to a **workflow** (supervisor only). The endpoint name always equals the workflow name. " +
 			"protocol=mcp creates the MCP slot (unexposed unless exposed=true). protocol=rpc is kept for the contract but changes nothing today: " +
 			"a flow's RPC endpoint is created together with the flow and only has an exposure switch, so the answer says created=false and points " +
 			"at expose_flow_endpoint / retract_flow_endpoint. Exposing needs a released version — a fresh flow has none, so exposed=true creates the " +
-			"slot unexposed and returns release_required: have the user release in the console, then call expose_flow_endpoint.",
+			"slot unexposed and returns release_required: have the user release in the console, then call expose_flow_endpoint. " +
+			"Requires the tenant switch `agents_write_endpoints`; requesting exposed=true also needs `agents_expose_endpoints`.",
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -388,10 +439,11 @@ type deleteFlowEndpointTool struct{}
 func (t *deleteFlowEndpointTool) Meta() ToolMeta {
 	return ToolMeta{
 		Name:     "delete_flow_endpoint",
-		Category: CategoryFlowAdmin,
+		Category: CategoryFlowEndpoint,
 		Description: "Delete a **workflow's** MCP endpoint slot (supervisor only). protocol=mcp deletes it, and it must be retracted first. " +
 			"protocol=rpc is refused: the RPC endpoint is created with the flow and references such as local:rpc:<name> point at it, so it is " +
-			"retracted (or the flow deprecated) instead of deleted.",
+			"retracted (or the flow deprecated) instead of deleted. " +
+			"Requires the tenant switch `agents_write_endpoints`.",
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -414,10 +466,11 @@ type exposeFlowEndpointTool struct{}
 func (t *exposeFlowEndpointTool) Meta() ToolMeta {
 	return ToolMeta{
 		Name:     "expose_flow_endpoint",
-		Category: CategoryFlowAdmin,
+		Category: CategoryFlowEndpoint,
 		Description: "Expose a **workflow's** endpoints (mcp / rpc) to callers outside the tenant (supervisor only). Both slots must exist: " +
 			"MCP comes from create_flow_endpoint, RPC is created with the flow. Refused while the flow is deprecated or has no released version — " +
-			"release it in the console's version panel first, then expose.",
+			"release it in the console's version panel first, then expose. " +
+			"Requires the tenant switch `agents_expose_endpoints`.",
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -438,10 +491,11 @@ type retractFlowEndpointTool struct{}
 func (t *retractFlowEndpointTool) Meta() ToolMeta {
 	return ToolMeta{
 		Name:     "retract_flow_endpoint",
-		Category: CategoryFlowAdmin,
+		Category: CategoryFlowEndpoint,
 		Description: "Retract a **workflow's** endpoints (mcp / rpc): they stop answering outside callers, the endpoint records stay " +
 			"(supervisor only). Omit protocols to retract all of them. Never refused, and it is the prerequisite for deleting an exposed " +
-			"MCP endpoint (the managed RPC endpoint is never deleted).",
+			"MCP endpoint (the managed RPC endpoint is never deleted). " +
+			"Requires the tenant switch `agents_expose_endpoints` (the same key as exposing, so an exposure can always be undone).",
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -457,7 +511,90 @@ func (t *retractFlowEndpointTool) Execute(ctx context.Context, c *Context, args 
 	return setEndpointExposed(ctx, c, "flow", args, false)
 }
 
+// ===== list_agent_endpoints / list_flow_endpoints =====
+//
+// The read path of the endpoint domain, and the only way to see the exposure state without touching it. Before it existed the
+// state was a by-product of a write (create is idempotent and reports "already there", expose / retract return the new list),
+// so "is this exposed?" cost a write - and with agents_write_endpoints / agents_expose_endpoints switched off it could not be
+// asked at all. No tenant switch: the switches govern writes, not the index (the same rule as list_*_versions), which is also
+// what keeps the endpoint group cards grantable while only some members are blocked.
+
+func listEndpoints(ctx context.Context, c *Context, domain string, args map[string]any) (any, error) {
+	name, err := endpointTarget(domain, args)
+	if err != nil {
+		return nil, err
+	}
+	if c.EndpointAdmin == nil {
+		return nil, errors.New("endpoint administration is unavailable in this context")
+	}
+	list, err := c.EndpointAdmin.List(ctx, domain, name)
+	if err != nil {
+		return nil, endpointError(domain, err)
+	}
+	exposed := make([]string, 0, len(list))
+	for _, ep := range list {
+		if ep.Exposed {
+			exposed = append(exposed, ep.Protocol)
+		}
+	}
+	return map[string]any{
+		"target_type": domain,
+		"target":      name,
+		"count":       len(list),
+		"exposed":     exposed, // which protocols outside callers can reach right now
+		"endpoints":   list,    // every slot with its own exposure switch
+	}, nil
+}
+
+type listAgentEndpointsTool struct{}
+
+func (t *listAgentEndpointsTool) Meta() ToolMeta {
+	return ToolMeta{
+		Name:     "list_agent_endpoints",
+		Category: CategoryAgentEndpoint,
+		Description: "List an agent's endpoint slots (mcp / rpc) and whether each one is exposed to callers outside the tenant " +
+			"(supervisor only). Read-only and always available (no tenant switch): this is where the state comes from - " +
+			"create_agent_endpoint is idempotent but still a write, and expose / retract change what you are reading.",
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"name": map[string]any{"type": "string", "description": "Agent name (an endpoint name always equals it)"},
+			},
+			"required": []any{"name"},
+		},
+	}
+}
+
+func (t *listAgentEndpointsTool) Execute(ctx context.Context, c *Context, args map[string]any) (any, error) {
+	return listEndpoints(ctx, c, "agent", args)
+}
+
+type listFlowEndpointsTool struct{}
+
+func (t *listFlowEndpointsTool) Meta() ToolMeta {
+	return ToolMeta{
+		Name:     "list_flow_endpoints",
+		Category: CategoryFlowEndpoint,
+		Description: "List a workflow's endpoint slots (mcp / rpc) and whether each one is exposed to callers outside the tenant " +
+			"(supervisor only). Read-only and always available (no tenant switch). A flow's RPC slot is created together with the " +
+			"flow, so a flow with no MCP slot shows rpc only; create_flow_endpoint adds the MCP one.",
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"name": map[string]any{"type": "string", "description": "Workflow name (an endpoint name always equals it)"},
+			},
+			"required": []any{"name"},
+		},
+	}
+}
+
+func (t *listFlowEndpointsTool) Execute(ctx context.Context, c *Context, args map[string]any) (any, error) {
+	return listEndpoints(ctx, c, "flow", args)
+}
+
 func init() {
+	Register(&listAgentEndpointsTool{})
+	Register(&listFlowEndpointsTool{})
 	Register(&createAgentEndpointTool{})
 	Register(&deleteAgentEndpointTool{})
 	Register(&exposeAgentEndpointTool{})

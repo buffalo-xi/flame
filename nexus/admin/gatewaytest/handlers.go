@@ -2,7 +2,6 @@ package gatewaytest
 
 import (
 	"context"
-	"encoding/json"
 	"time"
 
 	"flame/nexus/service/llm/gateway"
@@ -129,7 +128,7 @@ func RunGatewayTest(c *gin.Context) {
 	response.Steps = append(response.Steps, testStepResult{
 		Step: "generate", Status: "ok", Detail: map[string]any{
 			"content":    genResp.Content,
-			"tool_calls": genResp.ToolCalls,
+			"tool_calls": gateway.ToolCallsJSON(genResp.ToolCalls),
 		},
 	})
 
@@ -313,7 +312,7 @@ func GenerateTest(c *gin.Context) {
 
 		xhttp.OkJSON(c, "Stream success", gin.H{
 			"content":    content,
-			"tool_calls": toolCalls,
+			"tool_calls": gateway.ToolCallsJSON(toolCalls),
 		}, "")
 		return
 	}
@@ -326,24 +325,7 @@ func GenerateTest(c *gin.Context) {
 
 	detail := map[string]any{
 		"content":    genResp.Content,
-		"tool_calls": formatToolCalls(genResp.ToolCalls),
+		"tool_calls": gateway.ToolCallsJSON(genResp.ToolCalls),
 	}
 	xhttp.OkJSON(c, "Generate success", detail, "")
-}
-
-// formatToolCalls renders ToolCall.Args as JSON strings so they are readable
-func formatToolCalls(calls []gateway.ToolCall) []map[string]any {
-	result := make([]map[string]any, 0, len(calls))
-	for _, tc := range calls {
-		item := map[string]any{
-			"id":   tc.ID,
-			"name": tc.Name,
-		}
-		if tc.Args != nil {
-			argsJSON, _ := json.Marshal(tc.Args)
-			item["args"] = json.RawMessage(argsJSON)
-		}
-		result = append(result, item)
-	}
-	return result
 }

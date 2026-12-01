@@ -34,17 +34,22 @@ func (r *PostgresRepository) SaveRun(schema string, run *models.FlowRunRecord, n
 	if v := strings.TrimSpace(run.UserID); v != "" {
 		userID = v
 	}
+	// A draft run has no version to name: NULL, not 0, so "not a release" stays distinguishable in SQL from a number.
+	var flowVersion interface{}
+	if run.FlowVersion > 0 {
+		flowVersion = run.FlowVersion
+	}
 
 	// 1. Insert the run record
 	if err := tx.QueryRow(`
 		INSERT INTO `+schema+`.flow_run_records
 			(id, flow_id, status, run_type, result, progress, progress_truncated, progress_size, err_msg, node_count, duration_ms, started_at, finished_at,
-			 run_args, run_limits, run_flow_vars, run_flow_vars_truncated, run_flow_vars_size, drafts, session_id, user_id)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
+			 run_args, run_limits, run_flow_vars, run_flow_vars_truncated, run_flow_vars_size, drafts, session_id, user_id, flow_version)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)
 		RETURNING id`,
 		run.ID, run.FlowID, run.Status, run.RunType, run.Result, run.Progress, run.ProgressTruncated, run.ProgressSize, run.ErrMsg, run.NodeCount, run.DurationMs, run.StartedAt, run.FinishedAt,
 		run.RunArgs, run.RunLimits, run.RunFlowVars, run.RunFlowVarsTruncated, run.RunFlowVarsSize, run.Drafts,
-		sessionID, userID,
+		sessionID, userID, flowVersion,
 	).Scan(&run.ID); err != nil {
 		return err
 	}
@@ -197,7 +202,7 @@ func (r *PostgresRepository) ListRuns(schema string, flowId string, runType stri
 	// string is unsupported). session_id::text is required - COALESCE on a uuid column and an empty string literal does
 	// not type-check.
 	listSQL := `SELECT id, flow_id, COALESCE(session_id::text, ''), COALESCE(user_id::text, ''), status, COALESCE(run_type, ''), result, progress, progress_truncated, progress_size, err_msg, node_count, duration_ms, started_at, finished_at,
-			run_args, run_limits, run_flow_vars, run_flow_vars_truncated, run_flow_vars_size, drafts
+			run_args, run_limits, run_flow_vars, run_flow_vars_truncated, run_flow_vars_size, drafts, COALESCE(flow_version, 0)
 		FROM ` + schema + `.flow_run_records ` + where +
 		fmt.Sprintf(" ORDER BY started_at DESC, id DESC LIMIT $%d OFFSET $%d", argIdx, argIdx+1)
 	args = append(args, limit, offset)
@@ -214,7 +219,7 @@ func (r *PostgresRepository) ListRuns(schema string, flowId string, runType stri
 		if err := rows.Scan(&rec.ID, &rec.FlowID, &rec.SessionID, &rec.UserID, &rec.Status, &rec.RunType, &rec.Result, &rec.Progress, &rec.ProgressTruncated, &rec.ProgressSize, &rec.ErrMsg,
 			&rec.NodeCount, &rec.DurationMs, &rec.StartedAt, &rec.FinishedAt,
 			&rec.RunArgs, &rec.RunLimits, &rec.RunFlowVars, &rec.RunFlowVarsTruncated, &rec.RunFlowVarsSize,
-			&rec.Drafts); err != nil {
+			&rec.Drafts, &rec.FlowVersion); err != nil {
 			return nil, 0, err
 		}
 		records = append(records, &rec)
@@ -227,12 +232,12 @@ func (r *PostgresRepository) GetRunDetail(schema string, runID string) (*models.
 	var run models.FlowRunRecord
 	err := db.DB.QueryRow(`
 		SELECT id, flow_id, COALESCE(session_id::text, ''), COALESCE(user_id::text, ''), status, COALESCE(run_type, ''), result, progress, progress_truncated, progress_size, err_msg, node_count, duration_ms, started_at, finished_at,
-			run_args, run_limits, run_flow_vars, run_flow_vars_truncated, run_flow_vars_size, drafts
+			run_args, run_limits, run_flow_vars, run_flow_vars_truncated, run_flow_vars_size, drafts, COALESCE(flow_version, 0)
 		FROM `+schema+`.flow_run_records WHERE id = $1`, runID).Scan(
 		&run.ID, &run.FlowID, &run.SessionID, &run.UserID, &run.Status, &run.RunType, &run.Result, &run.Progress, &run.ProgressTruncated, &run.ProgressSize, &run.ErrMsg,
 		&run.NodeCount, &run.DurationMs, &run.StartedAt, &run.FinishedAt,
 		&run.RunArgs, &run.RunLimits, &run.RunFlowVars, &run.RunFlowVarsTruncated, &run.RunFlowVarsSize,
-		&run.Drafts)
+		&run.Drafts, &run.FlowVersion)
 	if err != nil {
 		return nil, nil, err
 	}

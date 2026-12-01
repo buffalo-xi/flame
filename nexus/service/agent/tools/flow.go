@@ -14,6 +14,7 @@ import (
 
 	"flame/nexus/shared/callchain"
 	"flame/nexus/shared/flowcheck"
+	globalvarsrepo "flame/nexus/shared/repository/globalvars"
 	"flame/nexus/shared/sandboxinfo"
 
 	"github.com/google/uuid"
@@ -88,7 +89,16 @@ type FlowInfo struct {
 // "there are no inputs" from "there are inputs but they cannot be read".
 type FlowDetail struct {
 	FlowInfo
-	Diagram   json.RawMessage `json:"diagram"`
+	Diagram json.RawMessage `json:"diagram"`
+	// FlowVars is the flow-variable declaration (flows.flow_vars), always present for a saved flow: "{}" means "nothing
+	// declared", which the static check needs - a targets row cannot write a flow variable that is not in this map.
+	FlowVars json.RawMessage `json:"flow_vars,omitempty"`
+	// EnvVars is the environment-variable declaration, projected to name -> {type, description, has_value}. **No value is
+	// ever included**, for any type: env vars may hold secrets, and a value in a tool result ends up in a transcript. Writing
+	// goes through update_flow_env_vars, whose set is merged into the stored row (so the caller never has to echo a value it
+	// cannot read). Always present ("{}" = nothing declared), because an input row reading a name that is not here fails the
+	// run with config.
+	EnvVars   json.RawMessage `json:"env_vars,omitempty"`
 	Arguments json.RawMessage `json:"arguments,omitempty"`
 	// Blocks lists the concurrency scopes of this diagram: the host, the nodes it dispatches, and its limit / join mode.
 	// "Which scope am I in" is then answerable from the tool output instead of inferred from parent_node plus a flag.
@@ -182,8 +192,10 @@ type FlowRunDetail struct {
 	RunID   string `json:"run_id"`
 	Status  string `json:"status"`
 	RunType string `json:"run_type,omitempty"` // call / debug / task
-	ErrMsg  string `json:"err_msg,omitempty"`
-	Result  string `json:"result,omitempty"`
+	// FlowVersion is the released version the run executed; omitted for a draft run (debug / preview).
+	FlowVersion int    `json:"flow_version,omitempty"`
+	ErrMsg      string `json:"err_msg,omitempty"`
+	Result      string `json:"result,omitempty"`
 	// StopReason / StopNodeID are the same summary as on FlowRunResult, derived from the stored node records: "exit" means an
 	// exit node ended this run early. Derived rather than stored, because the exit node's own record is the evidence - a
 	// separate column would be a second copy that can drift.
@@ -220,15 +232,21 @@ type FlowRunNode struct {
 	// how a group's overlap is read off the record instead of inferred from total duration.
 	StartTime string `json:"start_time,omitempty"`
 	EndTime   string `json:"end_time,omitempty"`
-	// The three variable fields come from the stored jsonb and are decoded into objects; over the limit they degrade into a
-	// {_truncated, _bytes, keys} summary.
+	// The three variable fields come from the stored jsonb and are decoded into objects; above the tool's own per-field cap
+	// they degrade into a {_truncated, _bytes, keys} summary.
 	InputVars  any    `json:"input_vars,omitempty"`
 	OutputVars any    `json:"output_vars,omitempty"`
 	LocalVars  any    `json:"local_vars,omitempty"`
 	Extra      any    `json:"extra,omitempty"` // type-specific results (HTTP status, LLM token usage, ...)
 	Logs       string `json:"logs,omitempty"`
-	// Truncated means it was already truncated when stored - re-reading will not reveal the whole value, so do not conclude
-	// "these are all the values there are".
+	// Storage capped these at 64KB per field on the way in, by dropping whole top-level keys. The flag says so per field:
+	// with it set, a name missing from the map above was dropped at write time, not "never written by the step", and the
+	// key list in this tool's summary is only what survived storage.
+	InputVarsTruncated  bool `json:"input_vars_truncated,omitempty"`
+	OutputVarsTruncated bool `json:"output_vars_truncated,omitempty"`
+	LocalVarsTruncated  bool `json:"local_vars_truncated,omitempty"`
+	// Truncated means something was degraded on the way out (storage and / or this tool) - re-reading will not reveal the
+	// whole value, so do not conclude "these are all the values there are".
 	Truncated bool `json:"truncated,omitempty"`
 }
 
@@ -257,6 +275,13 @@ type FlowsManager interface {
 	// UpdateArguments replaces only the entry argument declaration (used by update_flow_arguments): name, description, diagram
 	// and limits are untouched. id first, name as fallback; not found returns (nil, nil).
 	UpdateArguments(ctx context.Context, id, name string, arguments json.RawMessage) (*FlowInfo, error)
+	// UpdateFlowVars replaces only the flow-variable declaration (used by update_flow_vars): name, description, diagram and
+	// arguments are untouched. id first, name as fallback; not found returns (nil, nil).
+	UpdateFlowVars(ctx context.Context, id, name string, flowVars json.RawMessage) (*FlowInfo, error)
+	// UpdateEnvVars patches only env_vars (used by update_flow_env_vars): set is a JSON object keyed by name, remove a list of
+	// names, and every other column is untouched. A patch rather than a whole column because the tool never sees a stored
+	// value; the values that are not sent stay as they are. id first, name as fallback; not found returns (nil, nil).
+	UpdateEnvVars(ctx context.Context, id, name string, set json.RawMessage, remove []string) (*FlowInfo, error)
 	// Delete removes by id or name and returns the deleted row (for the caller to echo back); not found returns (nil, nil).
 	Delete(ctx context.Context, id, name string) (*FlowInfo, error)
 	// RunTest test-runs a saved workflow (real execution).
@@ -271,6 +296,68 @@ type FlowsManager interface {
 	// GetRun reads one run record (the run plus all node records, with variables and error stacks).
 	// Not found returns (nil, nil) and the caller reports "not found".
 	GetRun(ctx context.Context, runID string) (*FlowRunDetail, error)
+
+	// Find resolves a workflow by id or name without loading the diagram: the version tools need the id first and Get would
+	// carry tens of KB of diagram for nothing. Not found returns (nil, nil).
+	Find(ctx context.Context, id, name string) (*FlowInfo, error)
+	// The version surface, all keyed by a resolved flow id. Each one maps the repository's sentinels onto actionable errors:
+	// ErrNoReleasedVersion ("nothing is released"), ErrCannotDeleteCurrentVersion ("switch production first") and a missing
+	// target version.
+	ListVersions(ctx context.Context, flowID string) ([]FlowVersionInfo, error)
+	// VersionState reports which version production runs (0 = nothing released) and whether the draft differs from the
+	// current version. Separate from ListVersions because it must not load the diagram.
+	VersionState(ctx context.Context, flowID string) (current int, draftChanged bool, err error)
+	// ReadVersion reads one frozen version whole; a missing version is an error naming it. Read-only: never touches the
+	// draft (apply_flow_version is the call that overwrites it).
+	ReadVersion(ctx context.Context, flowID string, version int) (*FlowVersionDefinition, error)
+	// ReleaseVersion freezes the draft into a new version and makes it current: production switches immediately.
+	ReleaseVersion(ctx context.Context, flowID, note string) (*FlowVersionInfo, error)
+	// RollbackVersion points production at an existing version (the console's "上线 / 回滚"): the draft is untouched.
+	RollbackVersion(ctx context.Context, flowID string, version int) (*FlowVersionInfo, error)
+	// ApplyVersion writes a version back into the draft (the console's "取版本当草稿"): production is untouched.
+	ApplyVersion(ctx context.Context, flowID string, version int) error
+	// UnreleaseVersion clears is_current only and returns the version that was taken offline. Nothing released is an error
+	// ErrNoReleasedVersion equivalent, reported to the model as "there is nothing to unrelease".
+	UnreleaseVersion(ctx context.Context, flowID string) (int, error)
+	// DeleteVersion deletes one historical version. The current one is refused: taking a service offline is unrelease.
+	DeleteVersion(ctx context.Context, flowID string, version int) error
+}
+
+// FlowVersionInfo is one version row as the tools report it: no diagram, no file bodies.
+//
+// `current` (not the column's `is_current`) is the key the other three version domains use in their tool rows: the model
+// reads these results side by side, and two names for one boolean is a trap that costs a wrong comparison.
+type FlowVersionInfo struct {
+	Version       int    `json:"version"`
+	Current       bool   `json:"current"`
+	Note          string `json:"note,omitempty"`
+	CreatedByName string `json:"created_by_name,omitempty"`
+	CreatedAt     string `json:"created_at,omitempty"`
+}
+
+// FlowVersionDefinition is the body of read_flow_version: one frozen version, whole. The header says which version it is;
+// the rest is the definition exactly as frozen - the name included, because a rename after the release does not rewrite
+// history, and a reader comparing "what production runs" against "what I am editing" must see what the version carries.
+//
+// Why it exists: `draft_changed` says the draft moved on, and apply_flow_version can load the old content - but loading it
+// overwrites the draft. Reading the released copy has to be possible without that side effect.
+type FlowVersionDefinition struct {
+	Version       int    `json:"version"`
+	Current       bool   `json:"current"`
+	Note          string `json:"note,omitempty"`
+	CreatedByName string `json:"created_by_name,omitempty"`
+	CreatedAt     string `json:"created_at,omitempty"`
+
+	Name          string          `json:"name"`
+	Description   string          `json:"description,omitempty"`
+	Diagram       json.RawMessage `json:"diagram"`
+	FlowVars      json.RawMessage `json:"flow_vars,omitempty"`
+	EnvVars       json.RawMessage `json:"env_vars,omitempty"`
+	Arguments     json.RawMessage `json:"arguments,omitempty"`
+	Timeout       int             `json:"timeout"`
+	MaxExecCount  int             `json:"max_exec_count"`
+	StoreRuns     bool            `json:"store_runs"`
+	SessionMemory bool            `json:"session_memory"`
 }
 
 // flowStepTypes are the node types allowed in steps, matching the executors.RegisterExecutor registry one to one.
@@ -400,22 +487,27 @@ var concurrentParamSchema = map[string]any{
 		"scope settings (limit, join, timeout) go in the host's config.parallel.",
 }
 
-// applyInputsPolicy drops config.inputs from a node type that never reads it and returns the echo back to the caller (an
-// empty string = nothing to say).
+// applyIgnoredConfig drops the variable blocks a node type never reads and returns the echoes back to the caller (an empty
+// slice = nothing to say).
 //
-// It exists for the process case: the body chain reads the outer nodes' outputs directly (a source_type: node reference
-// resolves through the process chain) and writes back through targets, so an inputs block has no reader - it looks like
-// data flow and does nothing at run time. The canvas cannot produce such a block (ProcessNodeProps has no inputs section);
-// create_flow and the node tools can, which is why the rule lives here.
-func applyInputsPolicy(cfg map[string]any, typ, where string) string {
-	if cfg == nil || !flowcheck.IgnoresInputs(typ) {
-		return ""
+// Two cases look like data flow and do nothing at run time: a type with no input reader (a process body reads the outer
+// nodes' outputs directly and writes back through targets) and a leaf node, which keeps no locals (only loop / process /
+// function do). The canvas cannot produce either block (ProcessNodeProps has no inputs section, and only the container
+// panels have a locals section); create_flow and the node tools can, which is why the rule lives here.
+func applyIgnoredConfig(cfg map[string]any, typ, where string) []string {
+	if cfg == nil {
+		return nil
 	}
-	if _, ok := cfg["inputs"]; !ok {
-		return ""
+	var out []string
+	if _, ok := cfg["inputs"]; ok && flowcheck.IgnoresInputs(typ) {
+		delete(cfg, "inputs")
+		out = append(out, fmt.Sprintf("%s (%s): config.inputs removed — %s", where, typ, flowcheck.InputsIgnoredReason(typ)))
 	}
-	delete(cfg, "inputs")
-	return fmt.Sprintf("%s (%s): config.inputs removed — %s", where, typ, flowcheck.InputsIgnoredReason(typ))
+	if _, ok := cfg["locals"]; ok && flowcheck.IgnoresLocals(typ) {
+		delete(cfg, "locals")
+		out = append(out, fmt.Sprintf("%s (%s): config.locals removed — %s", where, typ, flowcheck.LocalsIgnoredReason(typ)))
+	}
+	return out
 }
 
 // diagramBuilder is the build accumulator: it owns id allocation, edge numbering and warnings.
@@ -649,11 +741,9 @@ func (b *diagramBuilder) emitChain(steps []FlowStep, from, handle string, depth 
 		}
 		b.warnings = append(b.warnings, cfgWarnings...)
 
-		// A type with no consumer for inputs: the block is dropped rather than stored, so a copy-pasted one does not sit in
-		// the diagram looking like data flow.
-		if w := applyInputsPolicy(st.Config, typ, fmt.Sprintf("step %d", i+1)); w != "" {
-			b.warnings = append(b.warnings, w)
-		}
+		// Blocks this type has no reader for are dropped rather than stored, so a copy-pasted one does not sit in the
+		// diagram looking like data flow.
+		b.warnings = append(b.warnings, applyIgnoredConfig(st.Config, typ, fmt.Sprintf("step %d", i+1))...)
 
 		label := strings.TrimSpace(st.Label)
 		if label == "" {
@@ -1401,6 +1491,76 @@ func validateStepConfig(typ string, cfg map[string]any) ([]string, error) {
 		warnings = append(warnings, f.Message)
 	}
 	return warnings, nil
+}
+
+// flowVarsDecl decodes a flow's flow_vars declaration for the static checks. nil means "unknown" (an inline diagram has no
+// declaration next to it); a JSON "{}" means "nothing declared", which is a fact the check can act on: no targets row may
+// write a flow variable then.
+func flowVarsDecl(raw json.RawMessage) map[string]any {
+	if len(raw) == 0 || !json.Valid(raw) {
+		return nil
+	}
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil
+	}
+	if m == nil {
+		return map[string]any{}
+	}
+	return m
+}
+
+// FlowEnvVarsProjection projects flows.env_vars into what a tool may see: name -> {type, description, has_value}. The value
+// is dropped for every type, not only for secret - a value that reaches a prompt ends up in a transcript, while the agent
+// only needs the name to wire source_type=env. has_value says whether the operator filled it in (a declared-but-empty secret
+// is a different problem from a missing one).
+//
+// Exported because the agent service builds FlowDetail before a tool ever runs: the projection has to happen where the row is
+// read, not in the tool, otherwise the plaintext value has already crossed into the detail that gets rendered.
+func FlowEnvVarsProjection(raw json.RawMessage) json.RawMessage {
+	out := map[string]any{}
+	if len(raw) > 0 && json.Valid(raw) {
+		var vars map[string]any
+		if err := json.Unmarshal(raw, &vars); err == nil {
+			for name, value := range vars {
+				decl := map[string]any{"has_value": false}
+				if m, ok := value.(map[string]any); ok {
+					if typ, ok := m["type"].(string); ok {
+						decl["type"] = typ
+					}
+					if desc, ok := m["description"].(string); ok && desc != "" {
+						decl["description"] = desc
+					}
+					if v, ok := m["value"].(string); ok {
+						decl["has_value"] = v != ""
+					}
+				}
+				out[name] = decl
+			}
+		}
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		return json.RawMessage("{}")
+	}
+	return b
+}
+
+// envVarNames turns the projected declaration into the name set the static check needs. nil means "unknown" (nothing to
+// check against); "{}" is "nothing declared", where every env input is a finding.
+func envVarNames(raw json.RawMessage) map[string]bool {
+	if len(raw) == 0 || !json.Valid(raw) {
+		return nil
+	}
+	var vars map[string]any
+	if err := json.Unmarshal(raw, &vars); err != nil {
+		return nil
+	}
+	names := make(map[string]bool, len(vars))
+	for name := range vars {
+		names[name] = true
+	}
+	return names
 }
 
 // sandboxScriptLangs returns the sandbox's workflow script language list, or nil when the sandbox is down / too old to
@@ -2159,6 +2319,8 @@ func (t *validateFlowTool) Execute(ctx context.Context, c *Context, args map[str
 
 	var raw json.RawMessage
 	var arguments json.RawMessage
+	var flowVars map[string]any
+	var envVars map[string]bool
 	if ref != "" {
 		if c.Flows == nil {
 			return nil, errors.New("flow manager not available")
@@ -2174,6 +2336,12 @@ func (t *validateFlowTool) Execute(ctx context.Context, c *Context, args map[str
 		// A saved flow also carries its entry-argument declaration: reconcile it with the diagram in the same pass (an inline
 		// diagram has no declaration, so there is nothing to compare there).
 		arguments = detail.Arguments
+		// Same for flow_vars: only a saved flow tells us which flow variables exist, and a targets row writing any other
+		// name fails the run with `var`.
+		flowVars = flowVarsDecl(detail.FlowVars)
+		// And the env-var names: an input row naming one that is not declared fails the run with config (which bypasses
+		// on_error), whether the declaration was written in the canvas or by update_flow_env_vars.
+		envVars = envVarNames(detail.EnvVars)
 	} else {
 		raw = json.RawMessage(rawDiagram)
 		if !json.Valid(raw) {
@@ -2181,11 +2349,15 @@ func (t *validateFlowTool) Execute(ctx context.Context, c *Context, args map[str
 		}
 	}
 
-	findings, err := flowcheck.Diagram(raw, sandboxScriptLangs())
+	findings, err := flowcheck.DiagramWithDeclarations(raw, sandboxScriptLangs(), flowcheck.Declarations{
+		FlowVars: flowVars,
+		EnvVars:  envVars,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("cannot check the diagram: %w", err)
 	}
 	findings = append(findings, flowcheck.Arguments(raw, arguments)...)
+	findings = append(findings, flowcheck.Globals(raw, tenantGlobalNames(ctx, c.Schema))...)
 	if findings == nil {
 		findings = []flowcheck.Finding{}
 	}
@@ -2201,6 +2373,28 @@ func (t *validateFlowTool) Execute(ctx context.Context, c *Context, args map[str
 		"verdict":       verdict,
 		"findings":      findings,
 	}, nil
+}
+
+// tenantGlobalNames lists the tenant's global variable names for the static check.
+//
+// nil means "could not read": flowcheck.Globals turns that into a global_check_skipped warning, not silence - a check that
+// answers "no errors" must say when one of its inputs was missing.
+//
+// It is a variable rather than a plain function so a test can stub the read and prove the *wiring* (that validate_flow
+// actually merges the finding); the rule itself is tested in shared/flowcheck. Same convention as globalSandbox.
+var tenantGlobalNames = func(ctx context.Context, schema string) map[string]struct{} {
+	if schema == "" {
+		return nil
+	}
+	rows, err := globalvarsrepo.NewRepository().List(schema)
+	if err != nil {
+		return nil
+	}
+	names := make(map[string]struct{}, len(rows))
+	for _, r := range rows {
+		names[r.Name] = struct{}{}
+	}
+	return names
 }
 
 // ===== delete_flow =====
@@ -2378,12 +2572,13 @@ func (t *readFlowRunTool) Meta() ToolMeta {
 	return ToolMeta{
 		Name:     "read_flow_run",
 		Category: CategoryFlowAdmin,
-		Description: "Read the full detail of one workflow run: overall status, inputs / flow variables, " +
+		Description: "Read the full detail of one workflow run: overall status, the released version it executed (`flow_version`, " +
+			"absent when the run worked on the draft), inputs / flow variables, " +
 			"and each node's input / output / local variables, error code, error stack, logs, retry count and error-handling action. " +
 			"`stop_reason` = exit means an exit node ended the run early, so the steps after it never ran (status stays success). " +
 			"run_flow only answers \"did it succeed, where did it stop\"; this answers \"why\" — fetched by run_id. " +
 			"run_id comes from run_flow's result or from the run-records list in the UI (records produced by UI debug runs are queryable too). " +
-			"Only failed nodes are returned by default; the variables are a persisted snapshot, already truncated per top-level key at 64KB when stored.",
+			"Only failed nodes are returned by default; the variables are a persisted snapshot, and two caps apply: storage drops whole top-level keys once a field passes 64KB (its input_vars_truncated / output_vars_truncated / local_vars_truncated flag says which), then this tool degrades any field still above 8KB to a {_truncated, _bytes, keys} summary whose key list is only what survived storage.",
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -2453,8 +2648,9 @@ func filterFlowRunNodes(detail *FlowRunDetail, onlyFailed bool, wanted []string)
 	detail.Nodes = kept
 }
 
-// flowRunVarLimit is the return cap (in bytes) for one variable field. Storage already truncates at 64KB per top-level key, but
-// one run can have dozens of nodes x 4 fields, and returning them all is megabytes.
+// flowRunVarLimit is this tool's cap (in bytes) for one variable field, well below storage's 64KB per field: one run can have
+// dozens of nodes x 4 fields, and returning them all is megabytes. It is a second, independent layer - storage may already
+// have dropped whole top-level keys, which the per-field *_truncated flags report.
 const flowRunVarLimit = 8 * 1024
 
 // clipFlowRunDetail clips read_flow_run's result: output / logs / stacks are cut as text, variables degrade to a JSON summary.
@@ -2500,8 +2696,9 @@ func clipFlowRunDetail(detail *FlowRunDetail, limit int) {
 // clipVar replaces an over-limit variable value with a "size + top-level key list" summary.
 //
 // It cannot be cut at N bytes like text: these values are JSON objects, and half of one is not valid JSON, so the outer
-// serialisation fails outright (the whole tool result becomes an error). A summary is valid and still conveys "the keys are all
-// here, the values are too large".
+// serialisation fails outright (the whole tool result becomes an error). A summary is valid and still conveys "these are the
+// keys, the values are too large" - but the key list is only what storage kept: check the field's *_truncated flag before
+// reading a missing name as "the step never wrote it".
 func clipVar(v any, limit int) (any, bool) {
 	if v == nil || limit <= 0 {
 		return v, false
@@ -2563,4 +2760,6 @@ func init() {
 	Register(&updateNodeTool{})
 	Register(&deleteNodeTool{})
 	Register(&updateFlowArgumentsTool{})
+	Register(&updateFlowVarsTool{})
+	Register(&updateFlowEnvVarsTool{})
 }

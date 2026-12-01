@@ -44,9 +44,8 @@ import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import apiConfig from '../../../config/api.js'
-import { getToken } from '../../../utils/auth.js'
 import { useUsers } from '../useUsers.js'
-import { formatError } from '../../../../locales'
+import { api } from '../../../config/api.js'
 
 const props = defineProps({
   // 当前 tab 是否激活：切到本页才拉数据，别进设置页就多打一个请求
@@ -121,12 +120,8 @@ const tqEffectiveText = computed(() =>
 async function loadTenantQuota() {
   tqLoading.value = true
   try {
-    const token = getToken()
-    const resp = await fetch(apiConfig.admin.tenantQuota, { headers: { Authorization: `Bearer ${token}` } })
-    if (!resp.ok) return
-    const data = await resp.json()
-    if (data.code !== 200) return
-    const d = data.data || {}
+    const data = await api.request(apiConfig.admin.tenantQuota)
+    const d = data?.data || {}
     tqSys.value = d.system || {}
     tqFb.value = d.fallback || {}
     tqEff.value = d.effective || {}
@@ -162,14 +157,7 @@ async function saveTenantQuota() {
   }
   tqSaving.value = true
   try {
-    const token = getToken()
-    const resp = await fetch(apiConfig.admin.tenantQuota, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify(body)
-    })
-    const data = await resp.json().catch(() => ({}))
-    if (data.code !== 200) throw new Error(formatError(data) || t('settings.quota.saveFailed'))
+    await api.request(apiConfig.admin.tenantQuota, { method: 'PUT', body })
     ElMessage.success(t('settings.quota.saved'))
     await loadTenantQuota()
     await loadUsers() // 「跟随租户」的默认值要跟着变

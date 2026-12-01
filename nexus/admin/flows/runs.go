@@ -24,6 +24,7 @@ type runDetail struct {
 	FlowID               string          `json:"flow_id"`
 	Status               string          `json:"status"`
 	RunType              string          `json:"run_type"`
+	FlowVersion          int             `json:"flow_version"` // 0 = the run worked on the draft
 	Result               string          `json:"result"`
 	ErrMsg               string          `json:"err_msg"`
 	NodeCount            int             `json:"node_count"`
@@ -82,6 +83,7 @@ func toRunDetail(r *models.FlowRunRecord) *runDetail {
 		FlowID:               r.FlowID,
 		Status:               r.Status,
 		RunType:              r.RunType,
+		FlowVersion:          r.FlowVersion,
 		Result:               r.Result,
 		ErrMsg:               r.ErrMsg,
 		NodeCount:            r.NodeCount,

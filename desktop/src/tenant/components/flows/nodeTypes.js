@@ -29,7 +29,10 @@ import CommentNode from './flow/CommentNode.vue'
 // 26 个节点组件只在这里被引用，所以整块连同 import 一起搬出 Flow.vue。
 // 依赖以参数注入：这些操作属于组件运行时状态，.js 不去反向引用它。
 export function createNodeTypes({
-  deleteNode, getNodeById, handleNodeHandleClick, handleUpdateNodeData, onBranchDeleteChild, updateEdges, updateNodeLabel
+  deleteNode, getNodeById, handleNodeHandleClick, handleUpdateNodeData, onBranchDeleteChild, updateEdges, updateNodeLabel,
+  // Read-only preview flag, read lazily so a mounted graph can be told apart from a frozen one. Only the comment node needs
+  // it today - its textarea is the one real input on the canvas.
+  isReadonly = () => false
 }) {
   return {
   start: (props) => h(StartNode, {
@@ -137,6 +140,7 @@ export function createNodeTypes({
   }),
   comment: (props) => h(CommentNode, {
     ...props,
+    readonly: isReadonly(),
     'onDelete': (nodeId) => deleteNode(nodeId),
     'onUpdateData': (updateData) => handleUpdateNodeData(updateData),
     getNodeById: getNodeById

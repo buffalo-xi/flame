@@ -30,4 +30,16 @@ for (const type of Object.keys(DURATION)) {
   }
 }
 
+// Clicking a toast dismisses it: once the sentence is read, sitting out the timer is pointless, and an
+// error toast often covers the very control it is talking about.
+//
+// Element Plus 2.x has no closeOnClick option, and the handler it returns exposes close() only (no DOM
+// node to bind to), so the click is caught once here instead of at 500 call sites: anything inside
+// .el-message dismisses the visible batch. Toasts are transient text notices, so taking the stack down
+// together is acceptable. The close button stops propagation and keeps closing its own message only.
+document.addEventListener('click', (event) => {
+  if (!event.target?.closest?.('.el-message')) return
+  ElMessage.closeAll()
+})
+
 export default ElMessage

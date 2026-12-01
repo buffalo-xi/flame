@@ -179,11 +179,10 @@ import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { CaretRight, Folder, Tools, Connection } from '@element-plus/icons-vue'
 import adminApi from '../../config/admin.js'
-import { getToken } from '../../utils/auth.js'
+import { api } from '../../config/api.js'
 import GroupPanel from './GroupPanel.vue'
 import ToolDetailPanel from './ToolDetailPanel.vue'
 import UsageView from './UsageView.vue'
-import { formatError } from '../../../locales'
 import { groupName, groupDesc } from '../../utils/groupText.js'
 
 const emit = defineEmits(['count', 'nav'])
@@ -206,8 +205,6 @@ const toggleSection = (key) => {
 const groupPanelRef = ref(null)
 const usageRef = ref(null)
 const detailRef = ref(null)
-
-const authHeaders = () => ({ Authorization: `Bearer ${getToken()}` })
 
 // MCP / RPC 是协议名，两种语言都不翻
 const KIND_LABEL_KEYS = { builtin: 'kindBuiltin', local: 'kindLocal', group: 'kindGroup', preset: 'kindPreset' }
@@ -253,15 +250,13 @@ const load = async () => {
   loading.value = true
   loadError.value = ''
   try {
-    const [cRes, gRes] = await Promise.all([
-      fetch(adminApi.toolCatalog.list(), { headers: authHeaders() }),
-      fetch(adminApi.toolGroups.list, { headers: authHeaders() })
+    const [cBody, gBody] = await Promise.all([
+      api.request(adminApi.toolCatalog.list()),
+      // 自定义工具组是附加信息：读不到就当没有组，不跟着目录一起失败
+      api.request(adminApi.toolGroups.list).catch(() => null)
     ])
-    const cBody = await cRes.json().catch(() => ({}))
-    const gBody = await gRes.json().catch(() => ({}))
-    if (cBody.code !== 200) throw new Error(formatError(cBody) || t('toolsTab.loadFailed'))
     catalog.value = cBody.data || { groups: [] }
-    customGroups.value = gBody.code === 200 ? (gBody.data?.items || []) : []
+    customGroups.value = gBody?.data?.items || []
     emit('count', toolRefCount.value)
   } catch (e) {
     loadError.value = e.message || t('toolsTab.loadFailed')
@@ -288,9 +283,7 @@ const refreshTools = async (g) => {
     const url = g.kind === 'mcp'
       ? adminApi.mcpConnections.refreshTools(g.source_id)
       : adminApi.rpcConnections.refreshTools(g.source_id)
-    const res = await fetch(url, { method: 'POST', headers: authHeaders() })
-    const body = await res.json().catch(() => ({}))
-    if (body.code !== 200) throw new Error(formatError(body) || t('toolsTab.refreshFailed'))
+    await api.request(url, { method: 'POST' })
     ElMessage.success(t('toolsTab.refreshed'))
     await load()
   } catch (e) {

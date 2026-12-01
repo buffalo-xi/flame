@@ -21,6 +21,7 @@ import (
 	"strings"
 
 	"flame/nexus/shared/flowdoc"
+	"flame/nexus/shared/flowvars"
 )
 
 // Severity levels of a Finding.
@@ -45,49 +46,61 @@ type Finding struct {
 
 // Known finding codes. Stable strings, so a client can key behaviour on them.
 const (
-	CodeShape              = "shape"               // a config block has the wrong JSON type (refused at creation)
-	CodeIncomplete         = "incomplete"          // a required key is missing: the step fails at run time
-	CodeOutputs            = "outputs"             // a code step declares no outputs, so returned variables are dropped
-	CodeOnErrorScript      = "on_error_script"     // an on_error handler declares an action but no script
-	CodeNoOp               = "no_op"               // the step is config-complete but does nothing (an empty assign)
-	CodeUnsupportedLang    = "unsupported_lang"    // the sandbox does not pool that language
-	CodeDuplicateLabel     = "duplicate_label"     // labels must be unique (labels are how refs are written)
-	CodeUnknownType        = "unknown_type"        // no executor and not a visual node
-	CodeEdgeEndpoint       = "edge_endpoint"       // an edge points at a node that does not exist
-	CodeCrossParent        = "cross_parent"        // an edge crosses a container boundary
-	CodeMultiOutgoing      = "multi_outgoing"      // more than one outgoing edge on a single-edge node
-	CodeMultiIncoming      = "multi_incoming"      // more than one incoming edge on a node
-	CodeNoIncoming         = "no_incoming"         // an incoming edge on start / entry, which the runner enters itself
-	CodeNoOutgoing         = "no_outgoing"         // an outgoing edge on a terminal node
-	CodeContainerEntry     = "container_entry"     // a container has no (or several) entry children
-	CodeBranchEdge         = "branch_edge"         // a branch child has no outgoing edge to route to
-	CodeBranchOutlet       = "branch_outlet"       // a branch child routes through several edges, or a handle names nothing
-	CodeBranchCondition    = "branch_condition"    // a branch child has no condition script, so it is skipped
-	CodeConditionReturn    = "condition_no_return" // a condition script never returns a value, so it can never be true
-	CodeConditionInput     = "condition_input_ref" // a condition reads input.X, which the node does not hand in
-	CodeInputSource        = "input_source"        // an input row the runner cannot resolve, so the step fails before it runs
-	CodeArgumentUndeclared = "argument_undeclared" // a node reads an entry argument the flow does not declare
-	CodeArgumentOptional   = "argument_optional"   // a declared entry argument is not in required, so a caller may omit it
-	CodeIntentTemperature  = "intent_temperature"  // an intent step classifies at a sampled temperature, so routing is not stable
-	CodeChildID            = "child_id"            // a branch child has no id, so no edge can route to it
-	CodeCallTarget         = "call_target"         // call.target does not name a function node
-	CodeCallArgs           = "call_args"           // call.args does not match the target function's params
-	CodeDanglingRef        = "dangling_ref"        // source_ref points at a node that does not exist
-	CodeSelfRef            = "self_ref"            // a node's own inputs read that same node's outputs / locals
-	CodeFunctionRef        = "function_ref"        // a function node is referenced from outside its own body
-	CodeFunctionEdge       = "function_edge"       // an edge touches a function node
-	CodeNestedFunction     = "nested_function"     // a function node sits inside another container
-	CodeTargetVar          = "target_var"          // targets.X writes a variable the container does not declare
-	CodeSourceKey          = "source_key"          // source_key is not an output the source node declares
-	CodeLoopSource         = "loop_source"         // each-mode source_key is not declared in inputs
-	CodeControlScope       = "control_scope"       // a break / continue that no loop can consume
-	CodeReturnScope        = "return_scope"        // a return outside a function, the signal's only consumer
-	CodeUnreachable        = "unreachable"         // no incoming edge and not the start node
-	CodeOnErrorAction      = "on_error_action"     // the node does not declare that action, so the runner ignores the block
-	CodeOnErrorCode        = "on_error_code"       // an error code that does not exist at all
-	CodeOnErrorPost        = "on_error_post"       // post configured on a node that does not support it
-	CodeIgnoredInputs      = "ignored_inputs"      // config.inputs on a node type that never reads it
-	CodeSkippedOutputRead  = "skipped_output_read" // a skipped node leaves no default, yet a downstream node reads its outputs
+	CodeShape              = "shape"                // a config block has the wrong JSON type (refused at creation)
+	CodeIncomplete         = "incomplete"           // a required key is missing: the step fails at run time
+	CodeOutputs            = "outputs"              // a code step declares no outputs, so returned variables are dropped
+	CodeOnErrorScript      = "on_error_script"      // an on_error handler declares an action but no script
+	CodeNoOp               = "no_op"                // the step is config-complete but does nothing (an empty assign)
+	CodeUnsupportedLang    = "unsupported_lang"     // the sandbox does not pool that language
+	CodeHandlerTemplate    = "handler_template"     // a handler declares template, which its executor rejects
+	CodeDuplicateLabel     = "duplicate_label"      // labels must be unique (labels are how refs are written)
+	CodeUnknownType        = "unknown_type"         // no executor and not a visual node
+	CodeEdgeEndpoint       = "edge_endpoint"        // an edge points at a node that does not exist
+	CodeCrossParent        = "cross_parent"         // an edge crosses a container boundary
+	CodeMultiOutgoing      = "multi_outgoing"       // more than one outgoing edge on a single-edge node
+	CodeMultiIncoming      = "multi_incoming"       // more than one incoming edge on a node
+	CodeNoIncoming         = "no_incoming"          // an incoming edge on start / entry, which the runner enters itself
+	CodeNoOutgoing         = "no_outgoing"          // an outgoing edge on a terminal node
+	CodeContainerEntry     = "container_entry"      // a container has no (or several) entry children
+	CodeBranchEdge         = "branch_edge"          // a branch child has no outgoing edge to route to
+	CodeBranchOutlet       = "branch_outlet"        // a branch child routes through several edges, or a handle names nothing
+	CodeBranchCondition    = "branch_condition"     // a branch child has no condition script, so it is skipped
+	CodeConditionReturn    = "condition_no_return"  // a condition script never returns a value, so it can never be true
+	CodeConditionInput     = "condition_input_ref"  // a condition reads input.X, which the node does not hand in
+	CodeInputSource        = "input_source"         // an input row the runner cannot resolve, so the step fails before it runs
+	CodeUnknownGlobalVar   = "unknown_global_var"   // an input names a global variable the tenant does not have
+	CodeGlobalCheckSkipped = "global_check_skipped" // the tenant's global variables could not be read, so nothing was checked
+	CodeArgumentUndeclared = "argument_undeclared"  // a node reads an entry argument the flow does not declare
+	CodeArgumentOptional   = "argument_optional"    // a declared entry argument is not in required, so a caller may omit it
+	CodeIntentTemperature  = "intent_temperature"   // an intent step classifies at a sampled temperature, so routing is not stable
+	CodeChildID            = "child_id"             // a branch child has no id, so no edge can route to it
+	CodeCallTarget         = "call_target"          // call.target does not name a function node
+	CodeCallArgs           = "call_args"            // call.args does not match the target function's params
+	CodeDanglingRef        = "dangling_ref"         // source_ref points at a node that does not exist
+	CodeSelfRef            = "self_ref"             // a node's own inputs read that same node's outputs / locals
+	CodeFunctionRef        = "function_ref"         // a function node is referenced from outside its own body
+	CodeRefScope           = "ref_scope"            // source_ref names a node inside a nested scope, which the reader cannot see
+	CodeDeclType           = "decl_type"            // a declaration has no type, or one the engine does not know
+	CodeValueType          = "value_type"           // an assign literal cannot be converted to the target's declared type
+	CodeTypeMismatch       = "type_mismatch"        // a row declares a type other than the variable it is bound to
+	CodeFunctionEdge       = "function_edge"        // an edge touches a function node
+	CodeNestedFunction     = "nested_function"      // a function node sits inside another container
+	CodeTargetVar          = "target_var"           // targets.X writes a variable the container does not declare
+	CodeSourceKey          = "source_key"           // source_key is not an output the source node declares
+	CodeLocalScope         = "local_scope"          // a container's local is read or written from outside its body
+	CodeDuplicateVar       = "duplicate_var"        // a name declared in both outputs and locals, whose read and write directions disagree
+	CodeLoopSource         = "loop_source"          // each-mode source_key is not declared in inputs
+	CodeControlScope       = "control_scope"        // a break / continue that no loop can consume
+	CodeReturnScope        = "return_scope"         // a return outside a function, the signal's only consumer
+	CodeUnreachable        = "unreachable"          // no incoming edge and not the start node
+	CodeOnErrorAction      = "on_error_action"      // the node does not declare that action, so the runner ignores the block
+	CodeOnErrorCode        = "on_error_code"        // an error code that does not exist at all
+	CodeOnErrorPost        = "on_error_post"        // post configured on a node that does not support it
+	CodeOnErrorUnknownKey  = "on_error_unknown_key" // a key that is not retry / skip / handler / post, so the runner reads no rule
+	CodeOnErrorCodes       = "on_error_codes"       // a rule without codes can never match, so it does nothing
+	CodeIgnoredInputs      = "ignored_inputs"       // config.inputs on a node type that never reads it
+	CodeIgnoredLocals      = "ignored_locals"       // config.locals on a leaf node, which keeps none
+	CodeSkippedOutputRead  = "skipped_output_read"  // a skipped node leaves no default, yet a downstream node reads its outputs
 
 	// Naming: `concurrent_*` covers the member flag itself (where it may sit, what it may reach), `parallel_*` covers the
 	// scope's runtime shape (visibility, conflicting writers, a scope that can never run two at once, nesting).
@@ -105,6 +118,15 @@ const (
 // CodeOnErrorCodeUnused is a real error code the node type never produces: a dead rule, so a warning - and its own code,
 // because the wording has to stay apart from "that code does not exist" (which is an error).
 const CodeOnErrorCodeUnused = "on_error_code_unused"
+
+// CodeOnErrorCodeBypass is a real code that does reach the node but never reaches on_error: the runner hands config /
+// internal failures and a cancellation straight back (shouldBypassOnError), so a rule naming one of them can never fire.
+// Its own code because "this node never produces it" is a different, and here wrong, statement.
+const CodeOnErrorCodeBypass = "on_error_code_bypass"
+
+// CodeDeclConflict is one name declared in two of outputs / targets / locals. The script path routes a returned key to
+// exactly one of the three (applyScriptResult -> checkDeclConflict) and refuses the whole step otherwise.
+const CodeDeclConflict = "decl_conflict"
 
 // CodeOnErrorShadowed is a handler that an earlier skip rule already claims: matching order is retry -> skip ->
 // handler, so those messages never reach the handler script. Its own code for the same reason as the one above - the
@@ -215,6 +237,51 @@ func Step(typ string, cfg map[string]any, langs []string) ([]Finding, error) {
 		add(SeverityWarning, CodeIgnoredInputs, "inputs", fmt.Sprintf(
 			"%s nodes read no config.inputs (%s), so this block does nothing at run time", typ, InputsIgnoredReason(typ)))
 	}
+	// Same for locals: only the containers keep them. A leaf node never initialises the set, so the block is dead config
+	// and a script returning one of its names fails with "undeclared variable" - the author reads it as a scratch slot.
+	if _, ok := cfg["locals"]; ok && IgnoresLocals(typ) {
+		add(SeverityWarning, CodeIgnoredLocals, "locals", fmt.Sprintf(
+			"%s nodes keep no config.locals (%s), so this block does nothing at run time", typ, LocalsIgnoredReason(typ)))
+	}
+	// outputs and locals are two channels whose runtime resolution runs in opposite directions: a read checks OutputVars
+	// before LocalVars, while a targets write tries SetLocalVar first. A shared name is therefore written into the local
+	// and read from the output - a write that never surfaces, on a run that reports success. Leaf nodes are exempt: their
+	// locals block is dead config and ignored_locals already says so.
+	if !IgnoresLocals(typ) {
+		if dup := intersectNames(declaredNames(cfg["outputs"]), declaredNames(cfg["locals"])); len(dup) > 0 {
+			add(SeverityError, CodeDuplicateVar, "locals", fmt.Sprintf(
+				"%s declares %s in both outputs and locals: a read resolves outputs before locals while a write lands in the local first, so the written value is never read; keep the name on one channel (outputs when it has to leave the container, locals when only the body uses it)",
+				typ, strings.Join(dup, ", ")))
+		}
+	}
+	// A script routes each returned key to exactly one destination and refuses the whole step if a name sits in two sets
+	// (applyScriptResult -> checkDeclConflict, a `var` error). Only script-driven steps have that ambiguity: a code step, or
+	// any step whose post.handler script writes the same declarations.
+	if typ == "code" || hasHandlerScript(cfg) {
+		outs, targets, locals := declaredNames(cfg["outputs"]), declaredNames(cfg["targets"]), declaredNames(cfg["locals"])
+		pairs := []struct {
+			a, b   map[string]bool
+			an, bn string
+		}{
+			{outs, targets, "outputs", "targets"},
+			{targets, locals, "targets", "locals"},
+		}
+		// outputs / locals is the older duplicate_var rule above; it already covers this pair whenever locals are read at
+		// all, and reporting the same name twice reads as two unrelated problems.
+		if IgnoresLocals(typ) {
+			pairs = append(pairs, struct {
+				a, b   map[string]bool
+				an, bn string
+			}{outs, locals, "outputs", "locals"})
+		}
+		for _, pair := range pairs {
+			if dup := intersectNames(pair.a, pair.b); len(dup) > 0 {
+				add(SeverityError, CodeDeclConflict, "targets", fmt.Sprintf(
+					"%s step declares %s in both %s and %s: the run fails with a var error (the variable is declared in both %s and %s); keep the name on one channel",
+					typ, strings.Join(dup, ", "), pair.an, pair.bn, pair.an, pair.bn))
+			}
+		}
+	}
 
 	// loop.type decides which field is read later, so a wrong value guarantees a run-time error.
 	if lc, ok := cfg["loop"].(map[string]any); ok {
@@ -229,18 +296,46 @@ func Step(typ string, cfg map[string]any, langs []string) ([]Finding, error) {
 	}
 
 	switch typ {
+	case "memory":
+		// limit / window are parsed before the query runs, and a wrong shape used to be treated as "unset": the node
+		// then read the tenant default (or dropped the window) and returned more history than the author asked for,
+		// with no signal. The executor now fails with config; the diagram check has to say the same thing first.
+		if raw, ok := cfg["limit"]; ok && !isNumber(raw) {
+			return nil, fmt.Errorf("step memory: config.limit must be a number, got %T", raw)
+		}
+		if raw, ok := cfg["window"]; ok {
+			w, ok := raw.(map[string]any)
+			if !ok {
+				return nil, fmt.Errorf("step memory: config.window must be an object, got %T", raw)
+			}
+			if v, ok := w["enabled"]; ok {
+				if _, ok := v.(bool); !ok {
+					return nil, fmt.Errorf("step memory: config.window.enabled must be a boolean, got %T", v)
+				}
+			}
+			if v, ok := w["value"]; ok && !isNumber(v) {
+				return nil, fmt.Errorf("step memory: config.window.value must be a number, got %T", v)
+			}
+			if v, ok := w["unit"]; ok {
+				s, ok := v.(string)
+				if !ok || !memoryWindowUnits[s] {
+					return nil, fmt.Errorf("step memory: config.window.unit must be one of second / minute / hour / day, got %v", v)
+				}
+			}
+		}
 	case "code":
 		code, _ := cfg["code"].(map[string]any)
 		if script, ok := code["script"].(string); !ok || strings.TrimSpace(script) == "" {
 			add(SeverityError, CodeIncomplete, "code.script", "code step has no code.script and fails with script not found at run time")
 		}
 		// A step that writes into an ancestor container through targets (a function's outputs, a loop's locals) has no
-		// config.outputs and is complete; only a step that declares none of the three sets throws every returned key away.
+		// config.outputs and is complete; a step that declares neither throws every returned key away. locals do not count:
+		// this node keeps none, so a lone locals block is dead config alongside the warning it already gets.
 		if !declaresAnyVariable(cfg) {
 			// Not an error: the step runs, it just loses every variable the script returns. Its own code, not
 			// "incomplete": a client that words findings by code would otherwise print the same sentence for a missing
 			// script (an error) and a missing outputs block (a warning) on the same node.
-			add(SeverityWarning, CodeOutputs, "outputs", "code step has no config.outputs / targets / locals: variables returned by the script are rejected as undeclared")
+			add(SeverityWarning, CodeOutputs, "outputs", "code step has no config.outputs / targets: variables returned by the script are rejected as undeclared")
 		}
 	case "http":
 		httpCfg, _ := cfg["http"].(map[string]any)
@@ -400,6 +495,20 @@ func Step(typ string, cfg map[string]any, langs []string) ([]Finding, error) {
 			if kind != "output" && kind != "target" {
 				add(SeverityError, CodeIncomplete, path, fmt.Sprintf(
 					"assign step has kind=%q, which is neither output nor target; the run fails before assigning anything", kind))
+				continue
+			}
+			// A literal value is decidable here; a template ("{{ ... }}") is only known once the run renders it, so that case
+			// is left to the write itself, which fails with `var` when the rendered text does not fit the declaration.
+			if subPath, _ := item["path"].(string); strings.TrimSpace(subPath) != "" {
+				continue
+			}
+			value, _ := item["value"].(string)
+			if strings.Contains(value, "{{") {
+				continue
+			}
+			if varType := assignDeclaredType(cfg, kind, target); varType != "" && !flowvars.LiteralFits(value, varType) {
+				add(SeverityError, CodeValueType, path,
+					fmt.Sprintf("assign writes %q into %q, which is declared %s: the write fails with var at run time (write a value the declaration can hold, or convert it first)", value, target, varType))
 			}
 		}
 	case "raise":
@@ -434,12 +543,24 @@ func Step(typ string, cfg map[string]any, langs []string) ([]Finding, error) {
 		}
 	}
 
+	// A node's own handler rejects template outright (parseHandler), and that rejection is a config error: the runner
+	// bypasses on_error for config, so the node cannot be rescued by skip / retry / handler / post. It is also a fact
+	// about the executor rather than about the sandbox's pool (template renders in Go), so this rule runs even when
+	// langs is unknown - which is exactly when validate_flow has nothing else to say about a language.
+	for _, lf := range langFields(typ, cfg) {
+		if lf.lang != "template" || lf.templateOK {
+			continue
+		}
+		add(SeverityError, CodeHandlerTemplate, lf.path, fmt.Sprintf(
+			"step %s has %s=template, which this handler rejects: the run fails with a config error that on_error cannot catch (use lua, python or javascript)",
+			typ, lf.path))
+	}
+
 	// Language fields are checked against the sandbox's "workflow script languages" list: a wrong one is invisible when
-	// saving and on the canvas, and only fails at run time with unsupported_lang.
+	// saving and on the canvas, and only fails at run time with unsupported_lang. template is skipped here: whether it
+	// is legal for a given field is decided above by templateOK, not by the pool.
 	if langs != nil {
 		for _, lf := range langFields(typ, cfg) {
-			// template is rendered in pure Go and does not use the sandbox's code pool, but it is legal for result /
-			// progress.
 			if lf.lang == "template" || contains(langs, lf.lang) {
 				continue
 			}
@@ -473,6 +594,18 @@ func checkOnError(typ string, cfg map[string]any) []Finding {
 		out = append(out, Finding{Severity: severity, Code: code, NodeType: typ, Path: path, Message: msg, Hint: hint})
 	}
 
+	// The keys are the actions themselves - there is no "action" field. A block written as {"action": "skip"} is read by
+	// nobody: the runner looks up retry / skip / handler / post by name, so the whole block is dead config.
+	for key := range oe {
+		switch key {
+		case "retry", "skip", "handler", "post":
+		default:
+			add(SeverityError, CodeOnErrorUnknownKey, "on_error."+key, fmt.Sprintf(
+				"on_error has an unknown key %q: the keys are retry / skip / handler / post, and there is no action field, so this block does nothing at run time", key),
+				"write the action as the key: {\"skip\": {\"codes\": [\"script\"]}}")
+		}
+	}
+
 	for _, action := range []string{"retry", "skip", "handler"} {
 		block := objectOf(oe[action])
 		if block == nil {
@@ -484,6 +617,13 @@ func checkOnError(typ string, cfg map[string]any) []Finding {
 				"%s nodes do not declare the %s action, so the runner ignores this block at run time", typ, action),
 				"remove it, or use an action this node declares")
 			continue
+		}
+		// Matching is by code (runner.matchCodes), so a rule without codes never fires. The empty list is the more
+		// insidious half: the rule is constructed and silently never matches, with nothing in the log.
+		if _, ok := block["codes"]; !ok || len(stringSlice(block["codes"])) == 0 {
+			add(SeverityError, CodeOnErrorCodes, path+".codes", fmt.Sprintf(
+				"%s node has %s without codes: matching is by code, so this rule never fires", typ, path),
+				"list at least one error code, e.g. [\"script\"]")
 		}
 		if action == "handler" {
 			if script, _ := block["script"].(string); strings.TrimSpace(script) == "" {
@@ -497,6 +637,15 @@ func checkOnError(typ string, cfg map[string]any) []Finding {
 				add(SeverityError, CodeOnErrorCode, path+".codes", fmt.Sprintf(
 					"%q is not an error code the runtime can produce", c),
 					"use one of: "+strings.Join(AllErrorCodes, ", "))
+				continue
+			}
+			// config / internal / cancel are real codes a code node does produce (a missing script, an unsupported
+			// language, a broken sandbox), but shouldBypassOnError hands them straight back, so the rule is dead whatever
+			// the capability table says. Checked before ProducesCode so the message names the real reason.
+			if onErrorBypassCodes[c] {
+				add(SeverityWarning, CodeOnErrorCodeBypass, path+".codes", fmt.Sprintf(
+					"%q never reaches on_error: the runner hands config / internal failures and a cancelled run straight back to the caller, so this rule can never fire", c),
+					"remove "+c+" from codes and fix the failure itself (a config error is a broken step, not a bad call)")
 				continue
 			}
 			if !caps.ProducesCode(c) {
@@ -759,6 +908,10 @@ func stringSlice(v any) []string {
 type langField struct {
 	path string
 	lang string
+	// templateOK marks the fields where template is a legal value: it renders in Go without touching the sandbox, so
+	// the code / branch / loop scripts and both on_error handlers accept it. A node's config.<type>.handler is not
+	// one of them - parseHandler rejects template there, before anything is called.
+	templateOK bool
 }
 
 // langFields collects every "script language" field in a node's config.
@@ -768,24 +921,24 @@ type langField struct {
 // copy per case: missing one means missing one "created fine, fails at run time" entry point.
 func langFields(typ string, cfg map[string]any) []langField {
 	var out []langField
-	add := func(path string, obj map[string]any) {
+	add := func(path string, obj map[string]any, templateOK bool) {
 		if s, _ := obj["lang"].(string); s != "" {
-			out = append(out, langField{path: path, lang: s})
+			out = append(out, langField{path: path, lang: s, templateOK: templateOK})
 		}
 	}
 	switch typ {
 	case "code", "result", "progress":
-		add("code.lang", objectOf(cfg["code"]))
+		add("code.lang", objectOf(cfg["code"]), true)
 	case "branch":
-		add("branch.lang", objectOf(cfg["branch"]))
+		add("branch.lang", objectOf(cfg["branch"]), true)
 	case "loop":
-		add("loop.lang", objectOf(cfg["loop"]))
+		add("loop.lang", objectOf(cfg["loop"]), true)
 	case "http", "rpc", "mcp", "llm":
-		add(typ+".handler.lang", objectOf(objectOf(cfg[typ])["handler"]))
+		add(typ+".handler.lang", objectOf(objectOf(cfg[typ])["handler"]), false)
 	}
 	if oe := objectOf(cfg["on_error"]); oe != nil {
-		add("on_error.handler.lang", objectOf(oe["handler"]))
-		add("on_error.post.handler.lang", objectOf(objectOf(oe["post"])["handler"]))
+		add("on_error.handler.lang", objectOf(oe["handler"]), true)
+		add("on_error.post.handler.lang", objectOf(objectOf(oe["post"])["handler"]), true)
 	}
 	return out
 }
@@ -818,12 +971,36 @@ func objectOf(v any) map[string]any {
 	return m
 }
 
+// onErrorBypassCodes are the codes shouldBypassOnError returns before any fallback runs: config and internal are system
+// failures, cancel means the run itself was stopped.
+var onErrorBypassCodes = map[string]bool{"config": true, "internal": true, "cancel": true}
+
+// hasHandlerScript reports whether the step's post block carries a handler script. applyScriptResult runs it against the same
+// declarations as the step's own return value, so the declaration-conflict rule covers it too.
+func hasHandlerScript(cfg map[string]any) bool {
+	h := objectOf(objectOf(cfg["post"])["handler"])
+	script, _ := h["script"].(string)
+	return strings.TrimSpace(script) != ""
+}
+
 // declaredNames is the key set of a config variable block (inputs / outputs / locals / loop_vars) as a lookup table.
 func declaredNames(block any) map[string]bool {
 	out := make(map[string]bool)
 	for name := range objectOf(block) {
 		out[name] = true
 	}
+	return out
+}
+
+// intersectNames returns the names present in both sets, sorted so a message does not change between two runs.
+func intersectNames(a, b map[string]bool) []string {
+	out := make([]string, 0)
+	for name := range a {
+		if b[name] {
+			out = append(out, name)
+		}
+	}
+	sort.Strings(out)
 	return out
 }
 
@@ -841,6 +1018,18 @@ func numberField(m map[string]any, key string) (float64, bool) {
 		return f, err == nil
 	}
 	return 0, false
+}
+
+// memoryWindowUnits are the units timeWindowDuration converts; mirrored in service/flow/executors/memory.go.
+var memoryWindowUnits = map[string]bool{"second": true, "minute": true, "hour": true, "day": true}
+
+// isNumber reports whether v is one of the numeric shapes a JSON decode or a Go literal leaves behind.
+func isNumber(v any) bool {
+	switch v.(type) {
+	case float64, int, int64, json.Number:
+		return true
+	}
+	return false
 }
 
 // knownSourceTypes are the source_type values ExecContext.getVariableNoLock can resolve; anything else fails the whole
@@ -1056,6 +1245,25 @@ type diagram struct {
 // raw accepts both shapes a diagram has in the database: a JSON object (tools write it) and a JSON string (the canvas
 // stringifies once).
 func Diagram(raw json.RawMessage, langs []string) ([]Finding, error) {
+	return DiagramWithDeclarations(raw, langs, Declarations{})
+}
+
+// Declarations are the flow-level variable declarations a diagram is checked against.
+//
+// A nil field means "unknown" (the caller only has a diagram, e.g. the editor's pre-save endpoint) and the rule that needs
+// it is skipped instead of guessed. An empty non-nil value means "nothing was declared", which is a fact the check can act
+// on: no name may be written or read then.
+type Declarations struct {
+	// FlowVars is flows.flow_vars, keyed by name.
+	FlowVars map[string]any
+	// EnvVars is the set of declared environment-variable names. Names only: the values may be secrets, and no check needs
+	// them.
+	EnvVars map[string]bool
+}
+
+// DiagramWithDeclarations is Diagram plus the flow's declarations: a targets row writing an undeclared flow variable, and an
+// input row reading an undeclared env var, are reported (both fail the run, the first with `var`, the second with `config`).
+func DiagramWithDeclarations(raw json.RawMessage, langs []string, decls Declarations) ([]Finding, error) {
 	doc, err := parse(raw)
 	if err != nil {
 		return nil, err
@@ -1098,6 +1306,8 @@ func Diagram(raw json.RawMessage, langs []string) ([]Finding, error) {
 		}
 	}
 
+	checkDeclarationTypes(doc, decls, add)
+
 	// Per-node config: unknown type + Step (shape / completeness / language).
 	for i := range doc.Nodes {
 		n := &doc.Nodes[i]
@@ -1113,6 +1323,14 @@ func Diagram(raw json.RawMessage, langs []string) ([]Finding, error) {
 		for _, f := range fs {
 			f.NodeID = n.ID
 			f.NodeType = n.Type
+			out = append(out, f)
+		}
+		for _, f := range FlowTargets(n.Type, n.Data.Config, decls.FlowVars) {
+			f.NodeID = n.ID
+			out = append(out, f)
+		}
+		for _, f := range EnvInputs(n.Type, n.Data.Config, decls.EnvVars) {
+			f.NodeID = n.ID
 			out = append(out, f)
 		}
 		// An input row is resolved before the step runs, and one unresolvable row fails the whole batch: at run time that
@@ -1389,6 +1607,18 @@ func Diagram(raw json.RawMessage, langs []string) ([]Finding, error) {
 					fmt.Sprintf("%s refers to function node %s from outside its body", path, src.ID),
 					"outside the body only a call node may name a function: use call.target and read the call node's outputs")
 			}
+			// Scope: the runner resolves a node reference by walking UP the process chain, never down, so a node inside a
+			// container body is invisible to anything outside it. The id is right, the run still fails ("node result not
+			// found"), and the fix is the documented one - the body writes the container's output, the reader reads that.
+			if !visibleFromNode(n, src, byID) {
+				msg := fmt.Sprintf("%s refers to node %s, which runs inside another scope: a container's inner nodes are not visible from outside it", path, src.ID)
+				if parent := byID[src.ParentNode]; parent != nil {
+					msg = fmt.Sprintf("%s refers to node %s, which runs inside %s node %s: a container's inner nodes are not visible from outside it",
+						path, src.ID, parent.Type, parent.ID)
+				}
+				add(SeverityError, CodeRefScope, n.ID, n.Type, path+".source_ref", msg,
+					"read the container's own output instead: have the inner node write it through targets (source_ref = the container id), then point source_ref here at the container")
+			}
 		}
 	}
 
@@ -1419,8 +1649,41 @@ func Diagram(raw json.RawMessage, langs []string) ([]Finding, error) {
 				if !known {
 					continue // a visual node has no outputs to compare against
 				}
-				if outs[topLevelName(key)] {
+				keyName := topLevelName(key)
+				// A row that claims one type and reads a variable declared as another is a warning, not an error: the read is
+				// handed over as it was written (no conversion on the read side), so the value may well be usable - but the
+				// author wrote two answers to the same question.
+				if srcType, ok := declaredVarType(src.Data.Config, keyName); ok && srcType != "" {
+					if rowType, _ := def["type"].(string); strings.TrimSpace(rowType) != "" && !sameVarType(rowType, srcType) {
+						add(SeverityWarning, CodeTypeMismatch, n.ID, n.Type, section+"."+name+".type",
+							fmt.Sprintf("%s %s declares %s but %s node %s declares %s for %q", section+"."+name, n.ID, rowType, src.Type, src.ID, srcType, keyName),
+							"align the two types, or convert inside the step: a read is handed over as it was written")
+					}
+				}
+				if outs[keyName] {
 					continue
+				}
+				// A container's locals are its own state: children write them back through targets and the container
+				// (its condition, its body) reads them, so the body is the whole readable scope. A local reached from
+				// outside is not a typo - it looks like reading an output and silently yields the container's internal
+				// value, which is why it gets its own code instead of a source_key hint.
+				if srcLocals := objectOf(src.Data.Config["locals"]); srcLocals != nil {
+					if _, isLocal := srcLocals[keyName]; isLocal {
+						if src.ID == n.ID {
+							continue // self_ref (count / each) and the while-condition exception already spoke
+						}
+						if src.Type == "function" && !insideContainer(n, src.ID, byID) {
+							continue // function_ref owns "a function seen from outside its body"
+						}
+						if insideContainer(n, src.ID, byID) {
+							continue // a descendant may read the container's own state
+						}
+						add(SeverityError, CodeLocalScope, n.ID, n.Type, section+"."+name+".source_key",
+							fmt.Sprintf("%s %s reads local %q of %s node %s from outside its body: a local is the container's own state",
+								section+"."+name, n.ID, keyName, src.Type, src.ID),
+							"read it from a node inside that body, or declare it in the container's outputs and read that instead")
+						continue
+					}
 				}
 				add(SeverityError, CodeSourceKey, n.ID, n.Type, section+"."+name+".source_key",
 					fmt.Sprintf("%s %s reads %q from %s node %s, which produces no such output", section+"."+name, n.ID, key, src.Type, src.ID),
@@ -1471,7 +1734,26 @@ func Diagram(raw json.RawMessage, langs []string) ([]Finding, error) {
 			if def == nil {
 				continue
 			}
-			if sourceType, _ := def["source_type"].(string); sourceType != "node" {
+			sourceType, _ := def["source_type"].(string)
+			if sourceType == "flow" {
+				// The flow_vars declaration is what the storage layer enforces; a row claiming another type cannot win, so the
+				// disagreement is a warning (the write is converted twice, the declaration deciding the stored value).
+				if decls.FlowVars != nil {
+					name, _ := def["source_key"].(string)
+					if strings.TrimSpace(name) == "" {
+						name = key
+					}
+					declDef := objectOf(objectOf(decls.FlowVars)[topLevelName(name)])
+					declType, _ := declDef["type"].(string)
+					if rowType, _ := def["type"].(string); declType != "" && strings.TrimSpace(rowType) != "" && !sameVarType(rowType, declType) {
+						add(SeverityWarning, CodeTypeMismatch, n.ID, n.Type, "targets."+key+".type",
+							fmt.Sprintf("targets.%s writes as %s, but flow_vars declares %q as %s: the declaration decides the stored value", key, rowType, topLevelName(name), declType),
+							"align the row with the declaration, or change the flow variable's type")
+					}
+				}
+				continue
+			}
+			if sourceType != "node" {
 				continue
 			}
 			ref, _ := def["source_ref"].(string)
@@ -1484,10 +1766,25 @@ func Diagram(raw json.RawMessage, langs []string) ([]Finding, error) {
 				name = key
 			}
 			name = topLevelName(name)
+			if declType, ok := declaredVarType(container.Data.Config, name); ok && declType != "" {
+				if rowType, _ := def["type"].(string); strings.TrimSpace(rowType) != "" && !sameVarType(rowType, declType) {
+					add(SeverityWarning, CodeTypeMismatch, n.ID, n.Type, "targets."+key+".type",
+						fmt.Sprintf("targets.%s writes as %s, but %s node %s declares %q as %s", key, rowType, container.Type, container.ID, name, declType),
+						"align the row with the declaration, or change the variable's type")
+				}
+			}
 			if _, ok := objectOf(container.Data.Config["outputs"])[name]; ok {
 				continue
 			}
 			if _, ok := objectOf(container.Data.Config["locals"])[name]; ok {
+				// Same scope as the read side: a body node writes its container's locals and a member writes its
+				// host's, but a node after the container must not reach into state the container still owns.
+				if container.ID != n.ID && container.Type != "function" && !insideContainer(n, container.ID, byID) {
+					add(SeverityError, CodeLocalScope, n.ID, n.Type, "targets."+key+".source_key",
+						fmt.Sprintf("targets.%s writes local %q of %s node %s from outside its body: a local is the container's own state",
+							key, name, container.Type, container.ID),
+						"write it from a node inside that body, or declare it in the container's outputs and write that instead")
+				}
 				continue
 			}
 			add(SeverityError, CodeTargetVar, n.ID, n.Type, "targets."+key+".source_key",
@@ -1617,6 +1914,18 @@ func loopReResolvesInputs(n *node) bool {
 	return false
 }
 
+// visibleFromNode reports whether a reference in reader can see src at run time. The runner resolves a node reference by
+// walking UP the process chain (FindNodeResultByProcessChain: current process, then its parent, then its parent's parent),
+// so three shapes resolve: a top-level node (every chain ends there), a node in the same body, and a node in an enclosing
+// container's body. A node inside a child container - or inside a sibling one - never does, and the run fails with
+// "node result not found" even though the id exists.
+func visibleFromNode(reader, src *node, byID map[string]*node) bool {
+	if src.ParentNode == "" || src.ParentNode == reader.ParentNode {
+		return true
+	}
+	return insideContainer(reader, src.ParentNode, byID)
+}
+
 // insideContainer reports whether reader sits somewhere below containerID (a direct child or deeper).
 func insideContainer(reader *node, containerID string, byID map[string]*node) bool {
 	for id := reader.ParentNode; id != ""; {
@@ -1633,20 +1942,210 @@ func insideContainer(reader *node, containerID string, byID map[string]*node) bo
 }
 
 // declaresAnyVariable reports whether a code step declares at least one writable variable. The script may return a key
-// only if it is declared in outputs, targets or locals, so a step carrying any of the three is complete.
+// only if it is declared in outputs or targets - locals do not count, because a code step keeps none - so a step carrying
+// either is complete.
 //
+// checkDeclarationTypes refuses a declaration the runtime cannot enforce. Since a write is converted by the declared type,
+// a declaration without a known type is a hole: the value is stored as-is and the zero the variable starts with is "",
+// whatever the author meant. flow_vars are checked too - they are the authority every targets row writes against, and a
+// number variable whose default is "abc" fails the same way on the first run.
+func checkDeclarationTypes(doc *diagram, decls Declarations, add func(severity, code, nodeID, nodeType, path, msg, hint string)) {
+	for i := range doc.Nodes {
+		n := &doc.Nodes[i]
+		sections := []string{"outputs"}
+		if !IgnoresLocals(n.Type) {
+			sections = append(sections, "locals")
+		}
+		if n.Type == "loop" {
+			sections = append(sections, "loop_vars")
+		}
+		for _, section := range sections {
+			for name, raw := range objectOf(n.Data.Config[section]) {
+				def := objectOf(raw)
+				if def == nil {
+					add(SeverityError, CodeDeclType, n.ID, n.Type, section+"."+name,
+						fmt.Sprintf("%s.%s is not an object, so it declares no type", section, name),
+						"declare it as {\"type\": \"string\"} (or number / boolean / object / array[...])")
+					continue
+				}
+				varType, _ := def["type"].(string)
+				if flowvars.IsKnownVarType(varType) {
+					continue
+				}
+				add(SeverityError, CodeDeclType, n.ID, n.Type, section+"."+name+".type",
+					fmt.Sprintf("%s.%s declares type %q, which the engine does not know: a write is not converted and the variable starts as an empty string", section, name, varType),
+					"use one of: "+varTypeList())
+			}
+		}
+	}
+	for name, raw := range decls.FlowVars {
+		def := objectOf(raw)
+		varType := ""
+		if def != nil {
+			varType, _ = def["type"].(string)
+		}
+		if !flowvars.IsKnownVarType(varType) {
+			add(SeverityError, CodeDeclType, "", "", "flow_vars."+name,
+				fmt.Sprintf("flow_vars.%s declares type %q, which the engine does not know", name, varType),
+				"use one of: "+varTypeList())
+			continue
+		}
+		if defaultText, ok := def["default"].(string); ok && strings.TrimSpace(defaultText) != "" && !flowvars.LiteralFits(defaultText, varType) {
+			add(SeverityError, CodeDeclType, "", "", "flow_vars."+name+".default",
+				fmt.Sprintf("flow_vars.%s is declared %s but its default %q does not fit: every run starts with that value", name, varType, defaultText),
+				"fix the default, or clear it so the type's zero value seeds the run")
+		}
+	}
+}
+
+// assignDeclaredType reads the type an assign target was declared with: the assignment's own destination (outputs or
+// targets rows). A targets row that omits it is left to the runtime, which reads the flow_vars declaration.
+func assignDeclaredType(cfg map[string]any, kind, target string) string {
+	section := "outputs"
+	if kind == "target" {
+		section = "targets"
+	}
+	def := objectOf(objectOf(cfg[section])[target])
+	if def == nil {
+		return ""
+	}
+	varType, _ := def["type"].(string)
+	return varType
+}
+
+// declaredVarType reads the type a node declares for an output or a local, and whether it exists at all.
+func declaredVarType(cfg map[string]any, name string) (string, bool) {
+	for _, section := range []string{"outputs", "locals"} {
+		def := objectOf(objectOf(cfg[section])[name])
+		if def == nil {
+			continue
+		}
+		varType, _ := def["type"].(string)
+		return varType, true
+	}
+	return "", false
+}
+
+// sameVarType compares two declarations after folding the aliases a hand-written config or an older canvas may carry.
+func sameVarType(a, b string) bool {
+	return normalizeVarType(a) == normalizeVarType(b)
+}
+
+func normalizeVarType(t string) string {
+	switch strings.TrimSpace(strings.ToLower(t)) {
+	case "bool":
+		return flowvars.TypeBoolean
+	case "int", "float", "double", "integer":
+		return flowvars.TypeNumber
+	case "text":
+		return flowvars.TypeString
+	case "list":
+		return flowvars.TypeArray
+	}
+	return strings.TrimSpace(strings.ToLower(t))
+}
+
+func varTypeList() string {
+	return strings.Join([]string{
+		flowvars.TypeString, flowvars.TypeNumber, flowvars.TypeBoolean, flowvars.TypeObject,
+		flowvars.TypeArray, flowvars.TypeArrayNumber, flowvars.TypeArrayBoolean, flowvars.TypeArrayString, flowvars.TypeArrayObject,
+	}, ", ")
+}
+
 // An explicit (even empty) config.outputs counts as declared: the author wrote the block, and the finding is about the
 // missing block, not about its content.
 func declaresAnyVariable(cfg map[string]any) bool {
 	if _, ok := cfg["outputs"].(map[string]any); ok {
 		return true
 	}
-	for _, key := range []string{"targets", "locals"} {
-		if len(objectOf(cfg[key])) > 0 {
-			return true
-		}
+	return len(objectOf(cfg["targets"])) > 0
+}
+
+// FlowTargets reports targets rows with source_type "flow" whose name the flow's flow_vars does not declare. The runner
+// refuses that write with a `var` error (a target never creates a flow variable), and a typo otherwise reads back as an
+// empty declared variable further down the chain. flowVars == nil means "the declaration is unknown" and reports nothing.
+func FlowTargets(typ string, cfg map[string]any, flowVars map[string]any) []Finding {
+	if flowVars == nil {
+		return nil
 	}
-	return false
+	targets := objectOf(cfg["targets"])
+	keys := make([]string, 0, len(targets))
+	for key := range targets {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	var out []Finding
+	for _, key := range keys {
+		def := objectOf(targets[key])
+		if def == nil {
+			continue
+		}
+		if sourceType, _ := def["source_type"].(string); sourceType != "flow" {
+			continue
+		}
+		name, _ := def["source_key"].(string)
+		if strings.TrimSpace(name) == "" {
+			name = key // the outer key is what the step returns, the same fallback the executors use
+		}
+		name = topLevelName(name)
+		if _, ok := flowVars[name]; ok {
+			continue
+		}
+		out = append(out, Finding{
+			Severity: SeverityError,
+			Code:     CodeTargetVar,
+			NodeType: typ,
+			Path:     "targets." + key + ".source_key",
+			Message: fmt.Sprintf(
+				"targets.%s writes flow variable %q, which flow_vars does not declare: the run fails with a var error (a targets row never creates a flow variable)",
+				key, name),
+			Hint: "declare it under flow_vars, or point source_type at the container whose output / local owns the value",
+		})
+	}
+	return out
+}
+
+// EnvInputs reports input rows reading an env var the flow does not declare. A name that was guessed but never declared
+// fails the run with `config` - which bypasses on_error and cannot be skipped, making it invisible until someone runs the
+// flow. envNames == nil means "unknown" and reports nothing.
+//
+// The name is compared verbatim: parseEnvVar looks a source_key up as one key, so "A.B" is a name with a dot, not a path.
+func EnvInputs(typ string, cfg map[string]any, envNames map[string]bool) []Finding {
+	if envNames == nil {
+		return nil
+	}
+	inputs := objectOf(cfg["inputs"])
+	names := make([]string, 0, len(inputs))
+	for name := range inputs {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var out []Finding
+	for _, name := range names {
+		row := objectOf(inputs[name])
+		if row == nil {
+			continue
+		}
+		if sourceType, _ := row["source_type"].(string); sourceType != "env" {
+			continue
+		}
+		key, _ := row["source_key"].(string)
+		key = strings.TrimSpace(key)
+		if key == "" || envNames[key] {
+			continue
+		}
+		out = append(out, Finding{
+			Severity: SeverityError,
+			Code:     CodeInputSource,
+			NodeType: typ,
+			Path:     "inputs." + name + ".source_key",
+			Message: fmt.Sprintf(
+				"input %q reads env var %q, which flows.env_vars does not declare: the run fails with a config error (that bypasses on_error)",
+				name, key),
+			Hint: "declare it with update_flow_env_vars (or in the canvas Variables panel), or use a flow variable instead",
+		})
+	}
+	return out
 }
 
 // topLevelName takes the top-level name of a variable path: "a.b" / "a[0]" -> "a" (the same rule the executors use).

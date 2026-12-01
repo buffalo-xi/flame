@@ -19,14 +19,19 @@ sections (required / usable / denied), and changes only take effect once you sav
 
 The tools screen answers "what do we have and can it be used", not "which agent may use it".
 
-## There are five reasons a tool is unavailable
+## There are six reasons a tool is unavailable
 
 Platform has not opened the capability, platform disabled it, the plugin is not enabled, the connection
-is not enabled, the endpoint is not exposed. The tool is still listed, greyed out; "Details" shows which
-one applies.
+is not enabled, the endpoint is not exposed, the tenant does not allow it. The tool is still listed,
+greyed out; "Details" shows which one applies.
 
 **Platform policy wins**: tenant-side grants, and even the "unrestricted tools" switch, cannot override a
 platform capability that was never opened or was disabled.
+
+"Tenant does not allow it" is a different layer: this tenant switched that class of write operations off
+under **Settings → Agent permissions** (for example "allow releasing versions"), so the tools cannot be
+granted and are not bound at run time either. Only a person can turn the switch back on; no tool changes
+it.
 
 ## The plugins tab
 

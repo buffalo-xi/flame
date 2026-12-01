@@ -2,8 +2,6 @@ package globalvars
 
 import (
 	"fmt"
-	"regexp"
-	"strconv"
 	"strings"
 
 	"flame/nexus/shared/auth"
@@ -32,13 +30,6 @@ import (
 // ============================================================================
 
 var store = globalvarsrepo.NewRepository()
-
-// nameRe is the character set for variable names: the same one as entity names
-// (letters, digits and underscores, not starting with a digit). The name ends
-// up in a node's source_key and in the ${global_vars.<name>} form used by
-// documents, so a dot, a space or a non-ASCII character would break template
-// parsing or document substitution.
-var nameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
 
 // secretMask is the masking placeholder: any value returns this string, so its
 // length cannot hint at the content.
@@ -114,7 +105,7 @@ func UpsertGlobalVar(c *gin.Context) {
 		return
 	}
 	name := strings.TrimSpace(req.Name)
-	if !nameRe.MatchString(name) {
+	if !varsvc.ValidName(name) {
 		xhttp.ErrCode(c, "globalvar.invalid_name", nil, "variable names may only contain letters, digits and underscores, and must not start with a digit (max 64)", "")
 		return
 	}
@@ -123,10 +114,7 @@ func UpsertGlobalVar(c *gin.Context) {
 	if kind == "" {
 		kind = globalvarsrepo.KindText
 	}
-	switch kind {
-	case globalvarsrepo.KindText, globalvarsrepo.KindSecret,
-		globalvarsrepo.KindNumber, globalvarsrepo.KindBool:
-	default:
+	if !varsvc.ValidKind(kind) {
 		xhttp.ErrCode(c, "globalvar.invalid_type", nil, "kind must be text / secret / number / bool", "")
 		return
 	}
@@ -147,7 +135,7 @@ func UpsertGlobalVar(c *gin.Context) {
 		value = prev.Value
 	}
 
-	if err := validateValue(name, kind, value); err != nil {
+	if err := varsvc.ValidateValue(name, kind, value); err != nil {
 		xhttp.ErrCode(c, "common.internal", nil, err.Error(), "")
 		return
 	}
@@ -196,7 +184,7 @@ func DeleteGlobalVar(c *gin.Context) {
 	// No hits does not mean no references: on error the delete is refused,
 	// "unknown" is never treated as "safe".
 	if c.Query("force") != "1" {
-		hits, uerr := ScanUsage(info.Schema, name)
+		hits, uerr := varsvc.ScanUsage(info.Schema, name)
 		if uerr != nil {
 			xhttp.ErrCode(c, "globalvar.in_use", nil, "cannot determine the reference surface, deletion refused (pass force=1 to delete anyway): "+uerr.Error(), "")
 			return
@@ -204,7 +192,7 @@ func DeleteGlobalVar(c *gin.Context) {
 		if len(hits) > 0 {
 			xhttp.ErrCode(c, "globalvar.referenced", gin.H{"name": name, "count": len(hits)},
 				fmt.Sprintf("%q is still referenced in %d place(s): %s. Those will fail at run time once it is deleted; pass force=1 to delete anyway",
-					name, len(hits), describeHits(hits)), "")
+					name, len(hits), varsvc.DescribeHits(hits)), "")
 			return
 		}
 	}
@@ -221,36 +209,6 @@ func DeleteGlobalVar(c *gin.Context) {
 
 	varsvc.Invalidate(info.Schema)
 	xhttp.OkJSON(c, "Success", gin.H{"deleted": name}, "")
-}
-
-// validateValue rejects a type mismatch before it is stored: discovering at run
-// time that a variable declared as number holds "abc" costs far more to debug
-// than one error at save time.
-func validateValue(name, kind, value string) error {
-	switch kind {
-	case globalvarsrepo.KindNumber:
-		if strings.TrimSpace(value) == "" {
-			return nil // empty means 0, matching how resolve reads it
-		}
-		if !isNumber(strings.TrimSpace(value)) {
-			return fmt.Errorf("variable %s is declared as number but %q is not a number", name, value)
-		}
-	case globalvarsrepo.KindBool:
-		switch strings.ToLower(strings.TrimSpace(value)) {
-		case "", "true", "false", "0", "1", "yes", "no", "on", "off":
-		default:
-			return fmt.Errorf("variable %s is declared as bool but %q is not a boolean (true/false/1/0/yes/no/on/off)", name, value)
-		}
-	}
-	return nil
-}
-
-func isNumber(s string) bool {
-	if _, err := strconv.ParseInt(s, 10, 64); err == nil {
-		return true
-	}
-	_, err := strconv.ParseFloat(s, 64)
-	return err == nil
 }
 
 // authInfo returns the signed-in tenant (injected by the admin middleware).

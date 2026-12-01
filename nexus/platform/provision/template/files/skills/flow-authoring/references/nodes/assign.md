@@ -47,6 +47,9 @@ An ordinary node: continues along **its first outgoing edge** when done.
 - `unknown assign kind` — `kind` written as something like `variable`. The list is all-or-nothing: one malformed entry
   fails before any assignment lands, and the pre-save check reports it before the run.
 - Writing into a `target` that is not declared in `targets` → `config` error.
-- Assigning `"abc"` to a number — the conversion fails and reports `var` (listing `var` in `on_error.codes` lets you skip or retry).
+- Assigning `"abc"` to a number fails with `var`: the rendered text is converted to the destination's declared type, and a
+  value that does not fit is refused instead of stored. Listing `var` in `on_error.codes` lets the step skip or retry.
+  `validate_flow` reports the same thing at save time as `value_type` when the value is a literal. (A malformed template is
+  a different case: it reports `script`.)
 
 Source: `service/flow/executors/assign.go`

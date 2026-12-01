@@ -246,10 +246,11 @@ const FlowNodes = inject('FlowNodes', ref([]))
 const scriptLanguages = inject('scriptLanguages', ref(['lua']))
 const defaultLang = computed(() => scriptLanguages.value[0] || 'lua')
 
-// Code 节点只用沙箱提供的语言（真源 = sandboxd 的 script_langs）。
-// template 不走 worker、且无超时/隔离，已从 Code 节点移除 —— 它更适合
-// Result/Progress 这类纯格式化节点（那两处仍保留）。
-// 显式 filter 一下，与 RpcNodeProps 的 handlerLanguages 保持同一种写法。
+// The picker lists only the sandbox's languages (source of truth: sandboxd's script_langs).
+// template is hidden on purpose: it renders in pure Go with no timeout and no isolation, so it does not belong in a
+// code node's authoring surface. The runtime still accepts it (the rendered text is decoded as the output object, see
+// executors/template.go), so a config written by a tool keeps working; hiding it here only means the canvas cannot
+// produce one. Explicit filter, same style as handlerLanguages in RpcNodeProps.
 const codeScriptLanguages = computed(() => scriptLanguages.value.filter(l => l !== 'template'))
 
 const handleShowVariableSelect = (name, event) => {

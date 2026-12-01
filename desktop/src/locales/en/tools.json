@@ -172,12 +172,18 @@
       "agent": { "name": "Built-in · agent", "desc": "Agent tools: inspect and call other agents" },
       "skill": { "name": "Built-in · skill", "desc": "Skill tools: list and view the skills injected for you (read bodies on demand with read_skill or use_skill; use_skill also activates their tool dependencies)" },
       "skill-own": { "name": "Built-in · skill-own", "desc": "Private skills: create, update or delete your own skills (this writes your own capability surface; not granted by default)" },
-      "agent-admin": { "name": "Built-in · agent-admin", "desc": "Agent admin (supervisor only): create, update or delete agents, bind skills to them, and manage their MCP / RPC endpoints (create / delete / expose / retract)" },
+      "agent-admin": { "name": "Built-in · agent-admin", "desc": "Agent admin (supervisor only): create, update or delete agents and bind skills to them. Building an agent exposes nothing - see agent-endpoint" },
+      "agent-endpoint": { "name": "Built-in · agent-endpoint", "desc": "Agent endpoints (supervisor only): add / delete an agent's MCP / RPC slots and expose / retract them (exposing opens a door to callers outside the tenant, which is why it is a separate grant from building the agent)" },
+      "agent-version": { "name": "Built-in · agent-version", "desc": "Agent versions (supervisor only): list, read, release, roll back, take offline, load and delete an agent's released versions (reading one version never touches the draft; a release freezes AGENT.md and its private skills)" },
       "skill-admin": { "name": "Built-in · skill-admin", "desc": "Skill admin (supervisor only): create, update or delete tenant-wide shared skills, and other agents' private skills" },
+      "skill-version": { "name": "Built-in · skill-version", "desc": "Skill versions (supervisor only): list, read, release, roll back, take offline, load and delete the released versions of a tenant-level skill (reading one version never touches the draft; a release freezes the body, the visibility declaration and the tool dependencies; a private skill is frozen with its owning agent)" },
       "tool-grant": { "name": "Built-in · tool-grant", "desc": "Grant admin (supervisor only): grant or revoke an agent's tools, and agent-to-agent call relations" },
       "custom-tool": { "name": "Built-in · custom-tool", "desc": "Custom tool admin (supervisor only): create, update, delete or list this tenant's custom tools" },
-      "flow-admin": { "name": "Built-in · flow-admin", "desc": "Workflow admin (supervisor only): create, list, read, delete and test-run workflows, view run records, and manage workflow endpoints (create / delete the MCP slot, expose / retract MCP and RPC)" },
-      "super": { "name": "Built-in · super", "desc": "Supervisor only (legacy aggregate group, equivalent to the union of the five admin groups)" }
+      "custom-tool-version": { "name": "Built-in · custom-tool-version", "desc": "Custom tool versions (supervisor only): list, read, release, roll back, take offline, load and delete a custom tool's released versions (reading one version never touches the draft; a release freezes the scripts and TOOL.json, never the runtime config values)" },
+      "flow-admin": { "name": "Built-in · flow-admin", "desc": "Workflow admin (supervisor only): create, list, read, validate, delete and test-run workflows, view run records, declare flow and global variables. Building a flow exposes nothing - see flow-endpoint" },
+      "flow-version": { "name": "Built-in · flow-version", "desc": "Workflow versions (supervisor only): list, read, release, roll back, take offline, load and delete a workflow's released versions (reading one version never touches the draft; a release also decides whether sub-flows read the draft or the released version)" },
+      "flow-endpoint": { "name": "Built-in · flow-endpoint", "desc": "Flow endpoints (supervisor only): add / delete a workflow's MCP slot and expose / retract its MCP / RPC endpoints (exposing needs a released version and opens a door to callers outside the tenant)" },
+      "super": { "name": "Built-in · super", "desc": "Supervisor only (legacy aggregate group, equivalent to the union of the eleven admin groups)" }
     },
     "preset": {
       "default": { "name": "Standard toolkit", "desc": "Tools a new agent gets by default: read and write its own workspace, inspect agents and skills, call other agents (no command execution)" }
@@ -213,7 +219,8 @@
     "policy_read_failed": "Failed to read the platform plugin policy; showing it as disabled for now, please retry later",
     "mcp_conn_disabled": "MCP connection {connection} is not enabled; enable it under Settings → MCP connections",
     "rpc_conn_disabled": "RPC connection {connection} is not enabled; enable it under Settings → RPC connections",
-    "endpoint_not_exposed": "Endpoint {endpoint} is not exposed; turn on \"exposed\" for it on the Endpoints page"
+    "endpoint_not_exposed": "Endpoint {endpoint} is not exposed; turn on \"exposed\" for it on the Endpoints page",
+    "tenant_policy_off": "This tenant has switched this class of write operations off; only a person can turn it back on under Settings → Agent permissions - no tool changes it"
   },
   "groupPanel": {
     "titleEdit": "Edit tool group · {name}",

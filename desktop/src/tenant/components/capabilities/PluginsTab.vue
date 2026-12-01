@@ -205,9 +205,8 @@ import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import adminApi from '../../config/admin.js'
-import { getToken } from '../../utils/auth.js'
+import { api } from '../../config/api.js'
 import { useEscClose } from '../../composables/useEscClose'
-import { formatError } from '../../../locales'
 
 const emit = defineEmits(['count'])
 
@@ -243,8 +242,6 @@ const testing = ref(false)
 const testResult = ref(null)
 const testError = ref('')
 
-const authHeaders = () => ({ Authorization: `Bearer ${getToken()}`, 'Content-Type': 'application/json' })
-
 const activeCount = computed(() => items.value.filter((p) => p.is_active).length)
 
 // 状态徽标：平台策略优先于本站开关（平台停用时本站改不动，先说清谁停的）
@@ -271,9 +268,7 @@ const load = async () => {
   loading.value = true
   loadError.value = ''
   try {
-    const res = await fetch(adminApi.plugins.list, { headers: authHeaders() })
-    const body = await res.json().catch(() => ({}))
-    if (body.code !== 200) throw new Error(formatError(body) || t('pluginsTab.loadFailed'))
+    const body = await api.request(adminApi.plugins.list)
     items.value = body.data?.plugins || []
     scanErrors.value = body.data?.errors || []
     refreshedAt.value = body.data?.refreshed_at || ''
@@ -298,9 +293,7 @@ const load = async () => {
 const rescan = async () => {
   rescanning.value = true
   try {
-    const res = await fetch(adminApi.plugins.refresh, { method: 'POST', headers: authHeaders() })
-    const body = await res.json().catch(() => ({}))
-    if (body.code !== 200) throw new Error(formatError(body) || t('pluginsTab.rescanFailed'))
+    const body = await api.request(adminApi.plugins.refresh, { method: 'POST' })
     ElMessage.success(t('pluginsTab.rescanned', { n: body.data?.tools ?? 0 }))
     await load()
   } catch (e) {
@@ -322,13 +315,10 @@ const toggle = async (p, isActive) => {
   }
   busy.value = p.name
   try {
-    const res = await fetch(adminApi.plugins.update(p.name), {
+    await api.request(adminApi.plugins.update(p.name), {
       method: 'PUT',
-      headers: authHeaders(),
-      body: JSON.stringify({ impl: p.impl || '', fallbacks: p.fallbacks || [], configs: {}, is_active: isActive })
+      body: { impl: p.impl || '', fallbacks: p.fallbacks || [], configs: {}, is_active: isActive }
     })
-    const body = await res.json().catch(() => ({}))
-    if (body.code !== 200) throw new Error(formatError(body) || t('pluginsTab.saveFailed'))
     ElMessage.success(t(isActive ? 'customTools.statusEnabled' : 'customTools.statusDisabled'))
     await load()
   } catch (e) {
@@ -438,17 +428,14 @@ const runTest = async () => {
   testResult.value = null
   testError.value = ''
   try {
-    const res = await fetch(adminApi.plugins.test(editing.value.name), {
+    const body = await api.request(adminApi.plugins.test(editing.value.name), {
       method: 'POST',
-      headers: authHeaders(),
-      body: JSON.stringify({
+      body: {
         impl: form.impl,
         query: testQuery.value,
         configs: form.configs[form.impl] || {}
-      })
+      }
     })
-    const body = await res.json().catch(() => ({}))
-    if (body.code !== 200) throw new Error(formatError(body) || t('pluginsTab.testFailed'))
     if (!body.data?.ok) {
       const msg = body.data?.error || t('pluginsTab.testFailed')
       throw new Error(body.data?.error_code
@@ -467,18 +454,15 @@ const save = async () => {
   if (!editing.value) return
   saving.value = true
   try {
-    const res = await fetch(adminApi.plugins.update(editing.value.name), {
+    await api.request(adminApi.plugins.update(editing.value.name), {
       method: 'PUT',
-      headers: authHeaders(),
-      body: JSON.stringify({
+      body: {
         impl: form.impl,
         fallbacks: form.fallbacks,
         configs: form.configs,
         is_active: form.is_active
-      })
+      }
     })
-    const body = await res.json().catch(() => ({}))
-    if (body.code !== 200) throw new Error(formatError(body) || t('pluginsTab.saveFailed'))
     ElMessage.success(t('customTools.saved'))
     // 保存后直接收起面板回到列表：插件的配置是一次性表单，不像技能设置那样边改边生效
     editing.value = null

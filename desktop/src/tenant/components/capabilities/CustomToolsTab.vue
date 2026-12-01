@@ -94,7 +94,7 @@
        - editorOpen=false：只是配置模式 —— 壳退成透明、不拦点击的定位层，背后还是卡片列表。
        **必须留在 .st-wrap 里**：父组件（Capabilities.vue）用 v-show 切 tab，
        Vue 对多根节点组件的 v-show 直接失效 —— 放到根节点外面会让这个 tab 一直可见。 -->
-  <div v-if="editing" class="ct-editor" :class="{ 'ct-editor--settings-only': !editorOpen }">
+  <div v-if="editing" ref="editorAreaRef" class="ct-editor" :class="{ 'ct-editor--settings-only': !editorOpen }">
     <div v-if="editorOpen" class="ct-editor-head">
       <!-- 与智能体 / 技能的全屏编辑同款：左上角一个「返回列表」，不用 × 关窗 -->
       <el-button size="small" class="ct-back" @click="closeEditor">
@@ -109,6 +109,7 @@
       </div>
       <!-- 版本：vN / 未发布 / 有改动 三态，与工作流编辑器同口径 -->
       <VersionEntry v-if="!isNew" kind="tool" class="ct-version" :target="editing.name"
+                    :anchor-el="editorAreaRef"
                     :current-version="toolVersion" :dirty="toolDirty"
                     :can-release="editing.status === 1" @applied="onVersionApplied"
                     @changed="refreshVersionState" />
@@ -138,6 +139,7 @@
           <span v-if="formDirty" class="dirty-tip">{{ t('customTools.unsaved') }}</span>
           <!-- 配置模式下没有目录编辑器头部，版本入口放这里（编辑器打开时由头部那个负责，避免重复） -->
           <VersionEntry v-if="!isNew && !editorOpen" kind="tool" :target="editing.name"
+                        :anchor-el="editorAreaRef"
                         :current-version="toolVersion" :dirty="toolDirty"
                         :can-release="editing.status === 1" @applied="onVersionApplied"
                         @changed="refreshVersionState" />
@@ -349,14 +351,13 @@ import { ref, reactive, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import adminApi from '../../config/admin.js'
-import { getToken } from '../../utils/auth.js'
+import { api } from '../../config/api.js'
 import { exportEntity } from '../../utils/assetTransfer.js'
 import { useEscClose } from '../../composables/useEscClose'
 import AssetImportDialog from '../AssetImportDialog.vue'
 // 目录编辑复用技能那套文件面板（同一形态：一个内容目录 + 多文件），不另写一份
 import SkillFileEditor from '../skills/SkillFileEditor.vue'
 import VersionEntry from '../versions/VersionEntry.vue'
-import { formatError } from '../../../locales'
 
 const emit = defineEmits(['count'])
 
@@ -468,6 +469,8 @@ const form = reactive({
 
 // 设置抽屉宽度（左缘可拖，320–760）
 const panelWidth = ref(520)
+// 编辑区容器（版本面板以其为定位基准：与设置抽屉同高、贴右边缘）
+const editorAreaRef = ref(null)
 
 // 脏检查：拿打开面板那一刻的快照做基线（默认值在基线之前补好，避免"刚打开就脏"）
 const baseline = ref('')
@@ -486,8 +489,6 @@ const formSnapshot = () => JSON.stringify({
   configs: form.configs
 })
 const formDirty = computed(() => !!editing.value && baseline.value !== formSnapshot())
-
-const authHeaders = () => ({ Authorization: `Bearer ${getToken()}`, 'Content-Type': 'application/json' })
 
 const activeCount = computed(() => items.value.filter((p) => p.status === 1).length)
 const STATUS_LABEL_KEYS = {
@@ -580,13 +581,7 @@ const runOnce = async () => {
   running.value = true
   runResult.value = null
   try {
-    const res = await fetch(adminApi.customTools.run(name), {
-      method: 'POST',
-      headers: authHeaders(),
-      body: JSON.stringify({ args })
-    })
-    const body = await res.json().catch(() => ({}))
-    if (body.code !== 200) throw new Error(formatError(body) || t('customTools.runFailed'))
+    const body = await api.request(adminApi.customTools.run(name), { method: 'POST', body: { args } })
     runResult.value = body.data || {}
   } catch (e) {
     runResult.value = { ok: false, error: e.message || t('customTools.runFailed') }
@@ -601,9 +596,7 @@ const load = async () => {
   loading.value = true
   loadError.value = ''
   try {
-    const res = await fetch(adminApi.customTools.list, { headers: authHeaders() })
-    const body = await res.json().catch(() => ({}))
-    if (body.code !== 200) throw new Error(formatError(body) || t('customTools.loadFailed'))
+    const body = await api.request(adminApi.customTools.list)
     items.value = body.data?.tools || []
     issues.value = body.data?.issues || []
     // 沙箱语言事实：老后端没有这个字段时保持默认（未知），不影响列表
@@ -664,9 +657,7 @@ const openTool = async (p, withEditor) => {
   settingsOpen.value = !withEditor
   try {
     // 列表里只有元数据，代码要单独取
-    const res = await fetch(adminApi.customTools.get(p.name), { headers: authHeaders() })
-    const body = await res.json().catch(() => ({}))
-    if (body.code !== 200) throw new Error(formatError(body) || t('customTools.loadFailed'))
+    const body = await api.request(adminApi.customTools.get(p.name))
     const t = body.data?.tool || {}
     editing.value = t
     // 版本状态与契约同一份响应：后端按「当前版本 vs 草稿」算好，前端不自己推
@@ -765,9 +756,7 @@ const refreshVersionState = async () => {
   const name = editing.value?.name
   if (!name) return
   try {
-    const res = await fetch(adminApi.customTools.get(name), { headers: authHeaders() })
-    const body = await res.json().catch(() => ({}))
-    if (body.code !== 200) return
+    const body = await api.request(adminApi.customTools.get(name))
     toolVersion.value = body.data?.current_version || 0
     toolDirty.value = !!body.data?.dirty
   } catch {
@@ -814,6 +803,8 @@ const onDocMouseDown = (e) => {
   // Element Plus 的下拉 / 提示 / 对话框都 teleport 到 body，不算「外面」
   if (t.closest('.el-popper') || t.closest('.el-select-dropdown') || t.closest('.el-overlay')) return
   if (t.closest('.settings-panel')) return
+  // The version window is another body-level float: pressing inside it must not drop the drawer underneath
+  if (t.closest('.version-panel')) return
   // 头部是编辑器级动作（返回列表 / 保存文件 / 保存配置 / 设置开关）：
   // 尤其「设置」是手动开关，若被 mousedown 先收起、click 再打开，点击会看起来没反应
   if (t.closest('.ct-editor-head')) return
@@ -914,13 +905,10 @@ const save = async () => {
   saving.value = true
   try {
     const url = isNew.value ? adminApi.customTools.create : adminApi.customTools.update(editing.value.name)
-    const res = await fetch(url, {
+    const body = await api.request(url, {
       method: isNew.value ? 'POST' : 'PUT',
-      headers: authHeaders(),
-      body: JSON.stringify(payload)
+      body: payload
     })
-    const body = await res.json().catch(() => ({}))
-    if (body.code !== 200) throw new Error(formatError(body) || t('customTools.saveFailed'))
     const created = isNew.value ? body.data?.tool : null
     // 目录是保存时才创建的：新建后必须重新按名字载入一次，文件面板才有目标
     if (created?.name) {
@@ -947,13 +935,10 @@ const toggle = async (p, on) => {
   busy.value = p.name
   try {
     // 只传 status：其余字段省略（后端按「没传 = 不改」处理）
-    const res = await fetch(adminApi.customTools.update(p.name), {
+    await api.request(adminApi.customTools.update(p.name), {
       method: 'PUT',
-      headers: authHeaders(),
-      body: JSON.stringify({ status: on ? 1 : 2 })
+      body: { status: on ? 1 : 2 }
     })
-    const body = await res.json().catch(() => ({}))
-    if (body.code !== 200) throw new Error(formatError(body) || t('customTools.saveFailed'))
     ElMessage.success(t(on ? 'customTools.statusEnabled' : 'customTools.statusDisabled'))
     await load()
   } catch (e) {
@@ -983,9 +968,7 @@ const removeTool = async (target) => {
   }
   deleting.value = name
   try {
-    const res = await fetch(adminApi.customTools.remove(name), { method: 'DELETE', headers: authHeaders() })
-    const body = await res.json().catch(() => ({}))
-    if (body.code !== 200) throw new Error(formatError(body) || t('customTools.deleteFailed'))
+    await api.request(adminApi.customTools.remove(name), { method: 'DELETE' })
     ElMessage.success(t('customTools.deleted'))
     // Only close the open panel when it belongs to the deleted tool: deleting another card must not throw
     // away the unsaved config / files of the one being edited.

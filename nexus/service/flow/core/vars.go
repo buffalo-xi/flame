@@ -3,6 +3,7 @@ package flow
 import (
 	"encoding/json"
 	"errors"
+	"flame/nexus/shared/flowvars"
 	"flame/nexus/shared/globalvars"
 	"flame/tools/xjson"
 	"fmt"
@@ -459,101 +460,40 @@ func InitFlowVars(defVars map[string]interface{}) map[string]interface{} {
 }
 
 func InitLocalVars(defVars map[string]interface{}) map[string]interface{} {
-	if defVars == nil {
-		return make(map[string]interface{})
-	}
-
-	result := make(map[string]interface{})
-	for key, val := range defVars {
-		switch v := val.(type) {
-		case map[string]interface{}:
-			varType := getStringValue(v, "type")
-
-			var value interface{}
-			switch varType {
-			case "number":
-				value = json.Number("0")
-			case "boolean":
-				value = false
-			case "object":
-				value = make(map[string]interface{})
-			case "array[number]":
-				value = []interface{}{}
-			case "array[boolean]":
-				value = []bool{}
-			case "array[string]":
-				value = []string{}
-			case "array[object]":
-				value = []map[string]interface{}{}
-			default:
-				value = ""
-			}
-			result[key] = value
-		}
-	}
-	return result
+	return seedDeclaredVars(defVars)
 }
 
 func InitLoopVars(defVars map[string]interface{}) map[string]interface{} {
+	return seedDeclaredVars(defVars)
+}
+
+func InitOutputVars(defVars map[string]interface{}) map[string]interface{} {
+	return seedDeclaredVars(defVars)
+}
+
+// seedDeclaredVars turns a declarations block into its starting values: a declared variable always starts out with a value
+// of its declared type, so a reader never meets a nil for a name that exists. The three initialisers above used to carry
+// three hand-written copies of this switch and only one of them had a default branch, so a declaration whose type was
+// missing or misspelled seeded nil for outputs while locals seeded "".
+func seedDeclaredVars(defVars map[string]interface{}) map[string]interface{} {
 	if defVars == nil {
 		return make(map[string]interface{})
 	}
-
 	result := make(map[string]interface{})
 	for key, val := range defVars {
-		switch v := val.(type) {
-		case map[string]interface{}:
-			varType := getStringValue(v, "type")
-
-			var value interface{}
-			switch varType {
-			case "number":
-				value = json.Number("0")
-			case "boolean":
-				value = false
-			case "object":
-				value = make(map[string]interface{})
-			default:
-				value = ""
-			}
-			result[key] = value
+		def, ok := val.(map[string]interface{})
+		if !ok {
+			continue
 		}
+		result[key] = ZeroValue(getStringValue(def, "type"))
 	}
 	return result
 }
 
-func InitOutputVars(defVars map[string]interface{}) map[string]interface{} {
-	if defVars == nil {
-		return make(map[string]interface{})
-	}
-	result := make(map[string]interface{})
-	for key, val := range defVars {
-		switch v := val.(type) {
-		case map[string]interface{}:
-			varType := getStringValue(v, "type")
-			var value interface{}
-			switch varType {
-			case "string":
-				value = ""
-			case "number":
-				value = json.Number("0")
-			case "boolean":
-				value = false
-			case "object":
-				value = make(map[string]interface{})
-			case "array[number]":
-				value = []interface{}{}
-			case "array[boolean]":
-				value = []bool{}
-			case "array[string]":
-				value = []string{}
-			case "array[object]":
-				value = []map[string]interface{}{}
-			}
-			result[key] = value
-		}
-	}
-	return result
+// ZeroValue is the value a declared variable starts with: "" / 0 / false / {} / an empty array. The rule lives in
+// shared/flowvars so the save-time checker and the runtime agree on the type set.
+func ZeroValue(varType string) interface{} {
+	return flowvars.ZeroValue(varType)
 }
 
 func InitArguments(args interface{}) map[string]interface{} {

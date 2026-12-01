@@ -12,8 +12,8 @@ export, delete. **A delete needs nothing released**: with v3 live it is refused 
 version panel; a deprecated skill (and a private one, whose version follows its agent) can be deleted directly.
 
 When the list shows no skill of your own — only the system built-ins, or nothing at all with the system toggle off —
-a guide appears below: what a skill is, how to have the main agent write one in chat, and how to create one by hand.
-It stays out of the way while you are searching.
+a guide appears below: what a skill is, one line of chips for what it is good at, how to have the main agent write
+one in chat, and how to create one by hand. It stays out of the way while you are searching.
 
 ## The content directory and the editor
 
@@ -65,3 +65,7 @@ the capability opened by the platform and the tool granted to it.
 Same scheme as agents: unreleased / vN / vN · changed, and the drawer offers "Release current draft",
 "Switch production" and "Load into draft". While a skill is deprecated everything is blocked, including all
 four version actions.
+
+"View" on a row is read-only: it opens the skill directory that version froze (`SKILL.md` plus `references/`
+and `scripts/`), leaving the draft and the live version alone. A private skill has no version of its own — its
+content is inside the owning agent's version.

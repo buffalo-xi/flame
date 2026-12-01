@@ -132,8 +132,8 @@ import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Delete } from '@element-plus/icons-vue'
 import adminApi from '../../config/admin.js'
+import { api } from '../../config/api.js'
 import { getToken } from '../../utils/auth.js'
-import { formatError } from '../../../locales'
 import { useEscClose } from '../../composables/useEscClose'
 
 const props = defineProps({
@@ -231,25 +231,16 @@ const fetchEndpoints = async () => {
   if (!targetId) return
   loading.value = true
   try {
-    const token = getToken()
-    if (!token) return
-    const response = await fetch(adminApi.svcEndpoints.base, {
+    if (!getToken()) return
+    const data = await api.request(adminApi.svcEndpoints.base, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`
-      },
-      body: JSON.stringify({
+      body: {
         target_id: targetId,
         target_type: 'agent'
-      })
+      }
     })
-    if (!response.ok) return
-    const data = await response.json()
-    if (data.code === 200) {
-      endpoints.value = data.data.items || []
-      notifyChanged()
-    }
+    endpoints.value = data.data.items || []
+    notifyChanged()
   } catch (error) {
     console.error('failed to load endpoints:', error)
   } finally {
@@ -282,8 +273,7 @@ const submitForm = async () => {
   } catch {
     return // 校验失败由表单项自己标红，不再叠一条全局错误
   }
-  const token = getToken()
-  if (!token) {
+  if (!getToken()) {
     ElMessage.error({ message: t('common.loginRequired'), duration: 5000, offset: 20, showClose: true })
     return
   }
@@ -291,34 +281,23 @@ const submitForm = async () => {
   submitting.value = true
   try {
     // 不再提交 config：端点运行时从不读这一列，入参走 input_schema
-    const response = await fetch(adminApi.svcEndpoints.create, {
+    await api.request(adminApi.svcEndpoints.create, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`
-      },
-      body: JSON.stringify({
+      body: {
         name: formData.value.name,
         description: formData.value.description,
         target_id: props.agent?.id,
         target_type: 'agent',
         protocol: formData.value.protocol
-      })
+      }
     })
 
-    if (!response.ok) throw new Error(t('endpoint.createFailed'))
-    const data = await response.json()
-    if (data.code === 200) {
-      ElMessage.success({ message: t('endpoint.createOk'), duration: 700 })
-      resetForm()
-      await fetchEndpoints()
-      showForm.value = false
-    } else {
-      ElMessage.error({ message: t('endpoint.createFailedDetail', { msg: formatError(data) }), duration: 5000, offset: 20, showClose: true })
-    }
+    ElMessage.success({ message: t('endpoint.createOk'), duration: 700 })
+    resetForm()
+    await fetchEndpoints()
+    showForm.value = false
   } catch (error) {
-    console.error('failed to create the endpoint:', error)
-    ElMessage.error({ message: t('endpoint.createFailedRetry'), duration: 5000, offset: 20, showClose: true })
+    ElMessage.error({ message: t('endpoint.createFailedDetail', { msg: error.message || t('endpoint.createFailed') }), duration: 5000, offset: 20, showClose: true })
   } finally {
     submitting.value = false
   }
@@ -327,34 +306,22 @@ const submitForm = async () => {
 // 切换单个端点对外开放 / 收回
 const toggleEndpoint = async (ep, exposed) => {
   try {
-    const token = getToken()
-    if (!token) {
+    if (!getToken()) {
       ElMessage.error({ message: t('common.loginRequired'), duration: 5000, offset: 20, showClose: true })
       return
     }
-    const response = await fetch(`${adminApi.svcEndpoints.base}/${ep.id}`, {
+    await api.request(`${adminApi.svcEndpoints.base}/${ep.id}`, {
       method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`
-      },
-      body: JSON.stringify({ exposed })
+      body: { exposed }
     })
-    if (!response.ok) throw new Error(t('endpoint.updateFailed'))
-    const data = await response.json()
-    if (data.code === 200) {
-      ep.exposed = exposed
-      ElMessage.success({
-        message: exposed ? t('endpoint.exposedOk') : t('endpoint.retractedOk'),
-        duration: 1200
-      })
-      notifyChanged(exposed)
-    } else {
-      ElMessage.error({ message: t('endpoint.updateFailedDetail', { msg: formatError(data) }), duration: 5000, offset: 20, showClose: true })
-    }
+    ep.exposed = exposed
+    ElMessage.success({
+      message: exposed ? t('endpoint.exposedOk') : t('endpoint.retractedOk'),
+      duration: 1200
+    })
+    notifyChanged(exposed)
   } catch (error) {
-    console.error('failed to toggle the endpoint:', error)
-    ElMessage.error({ message: t('endpoint.updateFailedRetry'), duration: 5000, offset: 20, showClose: true })
+    ElMessage.error({ message: t('endpoint.updateFailedDetail', { msg: error.message || t('endpoint.updateFailed') }), duration: 5000, offset: 20, showClose: true })
   }
 }
 
@@ -370,29 +337,15 @@ const deleteEndpoint = (ep) => {
     }
   ).then(async () => {
     try {
-      const token = getToken()
-      if (!token) {
+      if (!getToken()) {
         ElMessage.error({ message: t('common.loginRequired'), duration: 5000, offset: 20, showClose: true })
         return
       }
-      const response = await fetch(`${adminApi.svcEndpoints.delete}${ep.id}`, {
-        method: 'DELETE',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
-        }
-      })
-      if (!response.ok) throw new Error(t('endpoint.deleteFailed'))
-      const data = await response.json()
-      if (data.code === 200) {
-        ElMessage.success({ message: t('endpoint.deleteOk'), duration: 700 })
-        await fetchEndpoints()
-      } else {
-        ElMessage.error({ message: t('endpoint.deleteFailedDetail', { msg: formatError(data) }), duration: 5000, offset: 20, showClose: true })
-      }
+      await api.request(`${adminApi.svcEndpoints.delete}${ep.id}`, { method: 'DELETE' })
+      ElMessage.success({ message: t('endpoint.deleteOk'), duration: 700 })
+      await fetchEndpoints()
     } catch (error) {
-      console.error('failed to delete the endpoint:', error)
-      ElMessage.error({ message: t('endpoint.deleteFailedRetry'), duration: 5000, offset: 20, showClose: true })
+      ElMessage.error({ message: t('endpoint.deleteFailedDetail', { msg: error.message || t('endpoint.deleteFailed') }), duration: 5000, offset: 20, showClose: true })
     }
   }).catch(() => {})
 }
@@ -405,63 +358,40 @@ const exposeAll = async () => {
     return
   }
   try {
-    const token = getToken()
-    if (!token) {
+    if (!getToken()) {
       ElMessage.error({ message: t('common.loginRequired'), duration: 5000, offset: 20, showClose: true })
       return
     }
     for (const ep of retracted) {
-      const response = await fetch(`${adminApi.svcEndpoints.base}/${ep.id}`, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
-        },
-        body: JSON.stringify({ exposed: true })
-      })
-      if (!response.ok) throw new Error(t('endpoint.exposeFailed'))
-      const data = await response.json()
-      if (data.code !== 200) throw new Error(formatError(data) || t('endpoint.exposeFailed'))
+      // request() owns the session header and turns a business failure into a translated error.
+      await api.request(`${adminApi.svcEndpoints.base}/${ep.id}`, { method: 'PUT', body: { exposed: true } })
     }
     ElMessage.success({ message: t('endpoint.exposeOk'), duration: 1200 })
     await fetchEndpoints()
     notifyChanged(true)
   } catch (error) {
-    console.error('failed to expose all endpoints:', error)
-    ElMessage.error({ message: t('endpoint.exposeFailedRetry'), duration: 5000, offset: 20, showClose: true })
+    ElMessage.error({ message: t('endpoint.exposeFailedDetail', { msg: error.message || t('endpoint.exposeFailed') }), duration: 5000, offset: 20, showClose: true })
   }
 }
 
 // 全部收回
 const retractAll = async () => {
   try {
-    const token = getToken()
-    if (!token) {
+    if (!getToken()) {
       ElMessage.error({ message: t('common.loginRequired'), duration: 5000, offset: 20, showClose: true })
       return
     }
-    const response = await fetch(adminApi.svcEndpoints.retract, {
+    await api.request(adminApi.svcEndpoints.retract, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`
-      },
-      body: JSON.stringify({
+      body: {
         target_type: 'agent',
         target_id: props.agent?.id
-      })
+      }
     })
-    if (!response.ok) throw new Error(t('endpoint.retractFailed'))
-    const data = await response.json()
-    if (data.code === 200) {
-      ElMessage.success({ message: t('endpoint.retractOk'), duration: 700 })
-      await fetchEndpoints()
-    } else {
-      ElMessage.error({ message: t('endpoint.retractFailedDetail', { msg: formatError(data) }), duration: 5000, offset: 20, showClose: true })
-    }
+    ElMessage.success({ message: t('endpoint.retractOk'), duration: 700 })
+    await fetchEndpoints()
   } catch (error) {
-    console.error('failed to retract all endpoints:', error)
-    ElMessage.error({ message: t('endpoint.retractFailedRetry'), duration: 5000, offset: 20, showClose: true })
+    ElMessage.error({ message: t('endpoint.retractFailedDetail', { msg: error.message || t('endpoint.retractFailed') }), duration: 5000, offset: 20, showClose: true })
   }
 }
 

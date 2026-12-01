@@ -55,8 +55,9 @@ and only looks at the UI once it runs.
 
 ### L2 backend copy as error codes (2–3 days) — prerequisite for a bilingual UI
 
-Today `code` has only three values, `200 / 400 / 507`, which cannot carry semantics. Translating only the frontend leaves
-users looking at an "English UI with Chinese errors".
+Before the error-code work, the envelope's `code` had only three values (`200 / 400 / 507`) and could not carry semantics —
+it has since been dropped for the same reason. Translating only the frontend leaves users looking at an "English UI with
+Chinese errors".
 
 The plan is in `nexus/docs/error-codes.md`. Key points:
 
@@ -304,6 +305,10 @@ once (`-SkipCopyCheck` drops the step). The gate always scans all four modules, 
 - Chinese outside comments in a Go file that is not a `_test.go` (fixtures are data, see AGENTS.md);
 - Chinese copy in the desktop sources that never reached a bundle;
 - `ErrJSON` (removed in 2026-11, it must not come back), and a `msg` containing Chinese on an `ErrCode` line;
+- the error-code ↔ bundle contract (section 5b): an emitted code with no entry in either locale, a key carried by one
+  bundle and not the other, a `{placeholder}` the emitting call site never fills, and a domain `error-codes.md` documents
+  that `error.json` has no section for. The first of those was printed but not gated until 2026-11; codes built at run time
+  are invisible to the extraction, and `error-codes.md` lists which ones and why;
 - a finding code from `shared/flowcheck` with no `flow.check.code.*` wording in either desktop bundle, or a wording left
   behind by a rule that no longer exists (section 8 — the canvas would otherwise fall back to its generic line).
 

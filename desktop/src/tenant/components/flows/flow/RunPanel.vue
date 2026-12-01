@@ -380,14 +380,13 @@
 import { ref, computed, watch, inject, reactive, nextTick, onMounted, onUnmounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { VideoPlay, VideoPause, Close, Search, Delete } from '@element-plus/icons-vue'
-import { getAuthHeader } from '@/tenant/utils/auth.js'
+import { api } from '@/tenant/config/api.js'
 import { apiBase } from '@/tenant/config/base.js'
 import { fillRunInfo, setNodeResult, clearNodeResults } from '@/tenant/composables/runData.js'
 import ResultView from './ResultView.vue'
 import VarList from './VarList.vue'
 import { useEscClose } from '../../../composables/useEscClose'
 import { useI18n } from 'vue-i18n'
-import { formatError } from '../../../../locales'
 import { formatDateTime } from '@/utils/datetime.js'
 
 const { t } = useI18n()
@@ -545,9 +544,8 @@ async function loadHistoryRuns(reset = false) {
     if (historyFilter.status) params.set('status', historyFilter.status)
     if (historyFilter.startFrom) params.set('start_from', new Date(historyFilter.startFrom).toISOString())
     if (historyFilter.startTo) params.set('start_to', new Date(historyFilter.startTo).toISOString())
-    const resp = await fetch(`${apiBase}/admin/flows/${props.flowId}/runs?${params.toString()}`, { headers: { ...getAuthHeader() } })
-    const data = await resp.json()
-    if (data.code === 200) {
+    const data = await api.request(`${apiBase}/admin/flows/${props.flowId}/runs?${params.toString()}`).catch(() => null)
+    if (data) {
       const items = data.data?.items || []
       const total = data.data?.total || 0
       if (reset) {
@@ -585,9 +583,8 @@ function onHistoryScroll(e) {
 async function loadRunDetail(runId) {
   if (!props.flowId || !runId) return
   selectedRunId.value = runId
-  const resp = await fetch(`${apiBase}/admin/flows/${props.flowId}/runs/${runId}`, { headers: { ...getAuthHeader() } })
-  const data = await resp.json()
-  if (data.code === 200) {
+  const data = await api.request(`${apiBase}/admin/flows/${props.flowId}/runs/${runId}`).catch(() => null)
+  if (data) {
     runDetail.value = data.data?.run || null
     // 跟调试一致：回填运行数据存储（点击任何历史记录都先清空节点数据，避免残留）
     fillRunInfo(runDetail.value)
@@ -610,12 +607,7 @@ async function deleteRun(runId) {
   } catch { return }
 
   try {
-    const resp = await fetch(`${apiBase}/admin/flows/${props.flowId}/runs/${runId}`, {
-      method: 'DELETE',
-      headers: { ...getAuthHeader() }
-    })
-    const data = await resp.json()
-    if (data.code !== 200) throw new Error(formatError(data) || t('flow.message.deleteFailed'))
+    await api.request(`${apiBase}/admin/flows/${props.flowId}/runs/${runId}`, { method: 'DELETE' })
 
     // 删的正好是详情里那条：先清选中，否则「列表里没了、右边还挂着」
     if (String(selectedRunId.value) === String(runId)) clearRunSelection()
@@ -643,12 +635,7 @@ async function clearAllRuns() {
   } catch { return }
 
   try {
-    const resp = await fetch(`${apiBase}/admin/flows/${props.flowId}/runs`, {
-      method: 'DELETE',
-      headers: { ...getAuthHeader() }
-    })
-    const data = await resp.json()
-    if (data.code !== 200) throw new Error(formatError(data) || t('flow.message.clearFailed'))
+    await api.request(`${apiBase}/admin/flows/${props.flowId}/runs`, { method: 'DELETE' })
 
     clearRunSelection()
     historyRuns.value = []

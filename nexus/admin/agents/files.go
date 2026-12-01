@@ -17,6 +17,7 @@ import (
 	"flame/nexus/service/agent/tools"
 	"flame/nexus/shared/auth"
 	"flame/nexus/shared/config"
+	"flame/nexus/shared/db"
 	"flame/nexus/shared/globalvars"
 	"flame/nexus/shared/models"
 	"flame/nexus/shared/paths"
@@ -95,6 +96,69 @@ func agentWorkspace(c *gin.Context) (storage.Storage, string, bool) {
 		return nil, "", false
 	}
 	return st, tools.AgentsKey(info.Schema, inst.Name), true
+}
+
+// agentReadRoot is agentWorkspace for the two file **read** endpoints, plus the console's version preview: with
+// ?version=N the root becomes that frozen version directory instead of the draft.
+//
+// Read-only by construction: the write endpoints keep calling agentWorkspace, so they cannot address a version even when
+// the parameter is passed. A version with no row is refused instead of served as an empty tree - "v9 does not exist" is
+// an answer, an empty listing is a lie.
+func agentReadRoot(c *gin.Context) (storage.Storage, string, int, bool) {
+	authInfo, exists := c.Get("authInfo")
+	if !exists {
+		xhttp.ErrCode(c, "common.internal", nil, "Authentication info not found", "")
+		return nil, "", 0, false
+	}
+	info := authInfo.(*auth.AuthInfo)
+
+	inst, err := repo.GetAgent(info, c.Param("id"))
+	if err != nil {
+		xhttp.ErrCode(c, "common.internal", nil, "failed to get the agent: "+err.Error(), "")
+		return nil, "", 0, false
+	}
+	if inst == nil {
+		xhttp.ErrCode(c, "agent.not_found", nil, "Agent not found", "")
+		return nil, "", 0, false
+	}
+	st, serr := getStorage()
+	if serr != nil {
+		xhttp.ErrCode(c, "agent.storage_unavailable", nil, "storage not ready: "+serr.Error(), "")
+		return nil, "", 0, false
+	}
+
+	version, ok := versionQuery(c)
+	if !ok {
+		xhttp.ErrCode(c, "common.invalid_params", nil, "invalid version", "")
+		return nil, "", 0, false
+	}
+	if version == 0 {
+		return st, tools.AgentsKey(info.Schema, inst.Name), 0, true
+	}
+	var found bool
+	if err := db.DB.QueryRow(`SELECT EXISTS(SELECT 1 FROM `+info.Schema+`.agent_versions
+			WHERE agent_id = $1 AND version = $2)`, inst.ID, version).Scan(&found); err != nil {
+		xhttp.ErrCode(c, "common.internal", nil, "failed to read the version: "+err.Error(), "")
+		return nil, "", 0, false
+	}
+	if !found {
+		xhttp.ErrCode(c, "version.not_found", nil, "version not found", "")
+		return nil, "", 0, false
+	}
+	return st, paths.VersionKey(info.Schema, paths.VersionAgents, inst.Name, version), version, true
+}
+
+// versionQuery reads the optional ?version=N of a read endpoint; ok=false means it was not a positive integer.
+func versionQuery(c *gin.Context) (int, bool) {
+	raw := strings.TrimSpace(c.Query("version"))
+	if raw == "" {
+		return 0, true
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil || v <= 0 {
+		return 0, false
+	}
+	return v, true
 }
 
 // agentMutable checks that the agent may be changed: an exposed endpoint (exposed=true) forbids every change.
@@ -205,8 +269,10 @@ func entryExists(ctx context.Context, st storage.Storage, abs string) bool {
 }
 
 // ListAgentFiles lists the entries of a workspace directory (an empty path = the workspace root).
+//
+// GET /agents/:id/files?path=&version=  (version = the read-only preview of one frozen version)
 func ListAgentFiles(c *gin.Context) {
-	st, wsKey, ok := agentWorkspace(c)
+	st, wsKey, version, ok := agentReadRoot(c)
 	if !ok {
 		return
 	}
@@ -219,7 +285,7 @@ func ListAgentFiles(c *gin.Context) {
 	entries, lerr := st.List(context.Background(), abs)
 	if lerr != nil {
 		// A missing directory counts as an empty list (an empty directory does not exist on S3)
-		xhttp.OkJSON(c, "Success", gin.H{"path": clean, "entries": []any{}}, "")
+		xhttp.OkJSON(c, "Success", gin.H{"path": clean, "entries": []any{}, "version": version}, "")
 		return
 	}
 
@@ -230,19 +296,22 @@ func ListAgentFiles(c *gin.Context) {
 		}
 		p := path.Join(clean, e.Name)
 		items = append(items, gin.H{
-			"name":     e.Name,
-			"path":     p,
-			"is_dir":   e.IsDir,
-			"readonly": isReadonlyRel(p),
+			"name":   e.Name,
+			"path":   p,
+			"is_dir": e.IsDir,
+			// A frozen version is read-only whole, not just under skills/
+			"readonly": version > 0 || isReadonlyRel(p),
 			"size":     e.Size,
 		})
 	}
-	xhttp.OkJSON(c, "Success", gin.H{"path": clean, "entries": items}, "")
+	xhttp.OkJSON(c, "Success", gin.H{"path": clean, "entries": items, "version": version}, "")
 }
 
 // ReadAgentFile reads a file inside the workspace (skills/ is readable).
+//
+// GET /agents/:id/file?path=&version=
 func ReadAgentFile(c *gin.Context) {
-	st, wsKey, ok := agentWorkspace(c)
+	st, wsKey, version, ok := agentReadRoot(c)
 	if !ok {
 		return
 	}
@@ -268,7 +337,8 @@ func ReadAgentFile(c *gin.Context) {
 		"path":     clean,
 		"content":  string(data),
 		"size":     len(data),
-		"readonly": isReadonlyRel(clean),
+		"version":  version,
+		"readonly": version > 0 || isReadonlyRel(clean),
 	}, "")
 }
 

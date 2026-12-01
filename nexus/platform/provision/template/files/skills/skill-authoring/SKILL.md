@@ -355,6 +355,41 @@ are up to you.
 When `stderr` still does not explain it, use `exec` to drop the script into the workspace as a `.py` file, run it standalone,
 redirect to a log and read that with `read_file`.
 
+## Editing the draft is not going live
+
+Everything `create_*_skill` / `update_*_skill` writes lands in the skill's **draft**. Agents that read the released definition
+(`use_skill` / `read_skill` in a production run, and the tool dependencies a bound skill brings) read the **current version**,
+so a change takes effect only after the skill is released again. That applies to **tenant-level skills only**: a private skill
+is frozen with its owning agent, so its "version number" is the agent's — use the agent-version tools (see the
+agent-authoring skill) for those.
+
+- `list_skill_versions` — the history, which version production runs (`current`), and whether the draft differs from it
+  (`draft_changed`). Read this before naming a version; never guess a number;
+- `read_skill_version` — one version's content, whole, **without touching the draft**: the header, the frozen description /
+  metadata / user-command declaration / visibility declaration / `tool_deps`, the file manifest, and a body (`SKILL.md` by
+  default, any path from `files` with the optional `file` argument). This is how you compare "what production reads" against
+  what you are editing; use `apply_skill_version` only when you really want the old content in the draft;
+- **release** (`release_skill_version`) freezes the draft into a new version (body, description, visibility declaration and the
+  `tool_deps` declaration) and points production at it — a go-live, not a record;
+- **apply** (`apply_skill_version`) writes an older version back into the draft and leaves production untouched — that is how you
+  continue from an old version. Bindings and grants do not roll back; if the restored visibility is "allow-list" while the
+  allow-list is empty, it is healed to "visible to everyone" and named in the warnings;
+- **rollback** (`rollback_skill_version`) points production at an older version and leaves the draft untouched;
+- **unrelease** (`unrelease_skill_version`) takes production offline without deleting anything (required before deleting the
+  skill, or its only version);
+- **delete** (`delete_skill_version`) prunes one historical version; the current one and the last remaining one are refused.
+
+A version number is never reused: the next release takes the entity's high-water mark + 1, so deleting a version does not
+free its number. `vN` names exactly one release — quote it in a release ticket or an audit note and it keeps meaning that
+release.
+
+The three that move production need the tenant switch "allow releasing versions"; apply / delete need "allow editing version
+drafts". When a call is refused, tell the user which switch to turn on (Settings → Agent permissions) instead of trying another
+tool.
+
+So never say "the agents already use it" right after an edit: say what changed and that it takes effect at the next release. A
+tenant-level skill that was never released has no body to inject for agents that read the released definition.
+
 ## Cautions
 
 - **Do not write `SKILL.md` into a directory by hand** — there is no row in the database then, `list_skills` cannot see it, and it

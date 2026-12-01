@@ -12,6 +12,7 @@ Read this skill when these intents appear:
 - "build me a poem / joke / chat bot"
 - "set me up an assistant for Y"
 - "rename / re-describe some agent", "delete an agent", "which agents are there now?"
+- "publish / release the agent we just built", "go back to the previous version of an agent"
 
 **Do not create an agent for something done once, or when the user did not ask for a reusable agent.**
 
@@ -133,16 +134,35 @@ Arguments: `name` and `agent_md` are required; `description` optional (recommend
 
 ### 6. Editing the draft is not going live
 
-Everything you can change about an agent — `AGENT.md`, the description, the two switches, the default reply language — lives in
-its **draft**. Production entry points (MCP / RPC / endpoints / a flow outside a debug run) read the **released current
-version**, so a change takes effect only after the agent is released again from its version panel in the console (the super
-agent has no release tool of its own):
+Everything you can change about an agent — `AGENT.md`, the description, the two switches, the default reply language, its
+private skills — lives in its **draft**. Production entry points (MCP / RPC / endpoints / a flow outside a debug run) read
+the **released current version**, so a change takes effect only after the agent is released again. The super agent has the
+version tools itself, so the console is no longer the only way:
 
-- **release** freezes the whole definition into a new version (`AGENT.md`, description, `tools_unrestricted`,
-  `skill_discovery`, `default_language`) and points production at it;
-- **apply** (load) writes an older version back into the draft and leaves production untouched — that is how you continue from
-  an old version;
-- **rollback** points production at an older version and leaves the draft untouched.
+- `list_agent_versions` — the history, which version production runs (`current`), and whether the draft differs from it
+  (`draft_changed`). Read this before naming a version; never guess a number;
+- `read_agent_version` — one version's content, whole, **without touching the draft**: the header, the frozen description /
+  switches / default language / private skill metadata, the file manifest, and a body (`AGENT.md` by default, any path from
+  `files` with the optional `file` argument). This is how you compare "what production runs" against what you are editing;
+  use `apply_agent_version` only when you really want the old content in the draft;
+- **release** (`release_agent_version`) freezes the whole definition into a new version (`AGENT.md`, description,
+  `tools_unrestricted`, `skill_discovery`, `default_language`, and every private skill's body + metadata) and points
+  production at it — a go-live, not a record;
+- **apply** (`apply_agent_version`) writes an older version back into the draft and leaves production untouched — that is
+  how you continue from an old version. Private skills created after that release are kept, and the result says which;
+- **rollback** (`rollback_agent_version`) points production at an older version and leaves the draft untouched;
+- **unrelease** (`unrelease_agent_version`) takes production offline without deleting anything (required before deleting
+  the agent, or its only version);
+- **delete** (`delete_agent_version`) prunes one historical version; the current one and the last remaining one are refused.
+
+A version number is never reused: the next release takes the entity's high-water mark + 1, so deleting a version does not
+free its number. `vN` names exactly one release — quote it in a release ticket or an audit note and it keeps meaning that
+release.
+
+The three that move production need the tenant switch "allow releasing versions"; apply / delete need "allow editing version
+drafts". When a call is refused, tell the user which switch to turn on (Settings → Agent permissions) instead of trying
+another tool. Releasing **yourself** is allowed and only affects the next run: this run keeps the definition it started
+with.
 
 So never say "it is already live" right after an edit: say what changed and that it takes effect at the next release. An agent
 that was never released cannot be called through a production entry point at all.
@@ -161,7 +181,7 @@ that was never released cannot be called through a production entry point at all
 - **`update_agent` forbids exactly one thing on "yourself while running": renaming** (`agent` = yourself + `new_name` is rejected — renaming would break the remaining file operations of this turn, a purely technical reason). **Description / `discovery` / `unrestricted` / `default_language` / `is_supervisor` all apply to yourself too**, no need to go through the console; to change your own AGENT.md body use `write_file("/agents/<yourself>/AGENT.md", full text)`.
 - **`main` (the built-in super agent) and three built-in skills are protected**: `delete_agent("main")` and renaming `main` are rejected (the error contains `protected agent`); `skill-authoring` / `agent-authoring` / `custom-tool-authoring` likewise cannot be deleted or renamed (body and description remain editable). This is a separate gate **orthogonal** to the "normal status" gate — when you see `protected`, do not retry with other arguments or try to change the status first.
 - **As the super agent you can write files across agents / skills**: a file path starting with `/` is resolved from the **tenant root** — `/agents/<name>/AGENT.md`, `/skills/<name>/SKILL.md`, `/agents/<name>/skills/<name>/SKILL.md`. Read the original with `read_file` first. The write gate has two criteria, do not confuse them: **the agent's own definition** (`AGENT.md`, description, etc.) requires that agent to be in **normal status** (deprecated is rejected); **files inside an agent's private skill directory** likewise require the **owning agent** to be in normal status (deprecated is frozen), plus the skill itself being normal. **Being the super agent does not relax this.** Note that the `/` prefix is **not yours alone**: an ordinary agent can also use it to reach **its own** private skill directory (`/agents/<itself>/skills/<skill>/...`, including attachments and subdirectories, through the same two gates); all other cross-domain paths remain yours only. An ordinary agent cannot even read or write **its own `AGENT.md`** (it is outside its reach); only you or the console can change it.
-- **Endpoints of an agent** are managed with `create_agent_endpoint` / `delete_agent_endpoint` (mcp / rpc; the endpoint name always equals the agent name) and switched with `expose_agent_endpoint` / `retract_agent_endpoint`. Exposing needs a released version — the supervisor's own endpoints are exempt, because its entry points read the draft. An exposed endpoint is refused a delete until it is retracted. Asking for `exposed=true` before any release does not fail: the slot is created unexposed and the answer carries `release_required`.
+- **Endpoints of an agent** are read with `list_agent_endpoints` (always available, no tenant switch), managed with `create_agent_endpoint` / `delete_agent_endpoint` (mcp / rpc; the endpoint name always equals the agent name) and switched with `expose_agent_endpoint` / `retract_agent_endpoint`. These five are their own group (`agent-endpoint`, activated together with this skill), separate from `agent-admin`: building an agent exposes nothing, and exposing is the act that opens a door to callers outside the tenant. Read before you write: `create_agent_endpoint` is idempotent but still a write, and with the endpoint switches off it is refused, so the state has to come from the list tool. Exposing needs a released version — the supervisor's own endpoints are exempt, because its entry points read the draft. An exposed endpoint is refused a delete until it is retracted. Asking for `exposed=true` before any release does not fail: the slot is created unexposed and the answer carries `release_required`.
 - **An endpoint name is the agent name, and `svc_endpoints` is unique on `(name, protocol)` across the tenant**: when a workflow of the same name already holds that protocol slot (a flow's RPC slot is inserted together with the flow itself), the agent's slot fails with a duplicate-key error. That error is deterministic — do not retry it; rename the agent instead, and check `list_agents` / `list_flows` before naming a new one.
 - **Deprecating an agent retracts all its endpoints in the backend** (the records and their configuration stay; it happens as part of the status change, not as a tool call), and switching it back to normal does **not** re-expose them — call `expose_agent_endpoint` again if it should serve outside callers.
 - **Entities still go through meta tools**: create / delete / rename an agent with `create_agent` / `delete_agent` / `update_agent`; for skills there are three sets — `*_own_skill` for **your own private** skills, `*_shared_skill` for **tenant-level shared** skills, `*_agent_skill` for **a given agent's private** skills (the tool name is the ownership; the wrong one is rejected, and `skill_id` pinpoints the target). Do not use file tools to create or delete entity root directories.

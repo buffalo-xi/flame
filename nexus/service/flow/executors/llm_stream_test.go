@@ -2,6 +2,7 @@ package executors
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -39,6 +40,14 @@ func TestExecuteCompleteWritesFixedOutputs(t *testing.T) {
 	}
 	if calls := toSlice(nr.OutputVars["tool_calls"]); len(calls) != 1 {
 		t.Errorf("tool_calls = %v, want one call", nr.OutputVars["tool_calls"])
+	}
+	// The shape is the gateway's external one: snake_case keys, args always present.
+	raw, err := json.Marshal(nr.OutputVars["tool_calls"])
+	if err != nil {
+		t.Fatalf("marshal tool_calls: %v", err)
+	}
+	if want := `[{"args":{},"id":"call-1","name":"search"}]`; string(raw) != want {
+		t.Errorf("tool_calls = %s, want %s", raw, want)
 	}
 }
 
@@ -216,6 +225,47 @@ func TestExecuteStreamUndeclaredFixedOutput(t *testing.T) {
 	}
 	if !strings.Contains(nr.ErrMsg, "failed to append content") {
 		t.Errorf("ErrMsg = %q, want it to name the variable", nr.ErrMsg)
+	}
+}
+
+// The two response modes must agree on what "no tool calls" serializes to. The declared type is array[object], and the
+// complete mode used to write the null a nil slice encodes while sse_stream kept the seeded [] - two shapes for one fact,
+// which a downstream template renders differently (and a Lua script sees as nil vs an empty table).
+func TestToolCallsEmptyShapeMatchesAcrossModes(t *testing.T) {
+	shape := func(t *testing.T, nr *flow.NodeResult) string {
+		t.Helper()
+		raw, err := json.Marshal(nr.OutputVars["tool_calls"])
+		if err != nil {
+			t.Fatalf("marshal tool_calls: %v", err)
+		}
+		return string(raw)
+	}
+
+	useFakeGateway(t, &fakeGateway{
+		generate: func(context.Context, gateway.ModelInput, []gateway.Message, []gateway.ToolDef) (gateway.GenerateResponse, error) {
+			return gateway.GenerateResponse{Content: "hi"}, nil
+		},
+	})
+	completeNR, ctx := newLLMResult(t, llmOutputs())
+	if err := (&LLMExecutor{}).executeComplete(ctx, completeNR, &gateway.ModelInput{}, nil, "", "", 30, false); err != nil {
+		t.Fatalf("executeComplete = %v", err)
+	}
+
+	useFakeGateway(t, &fakeGateway{
+		stream: func(context.Context, gateway.ModelInput, []gateway.Message, []gateway.ToolDef) (<-chan gateway.StreamChunk, error) {
+			return chunkChan(gateway.StreamChunk{Content: "hi"}, gateway.StreamChunk{Done: true}), nil
+		},
+	})
+	streamNR, streamCtx := newLLMResult(t, llmOutputs())
+	if err := (&LLMExecutor{}).executeStream(streamCtx, streamNR, &gateway.ModelInput{}, nil, "", "", 30, false); err != nil {
+		t.Fatalf("executeStream = %v", err)
+	}
+
+	if got := shape(t, completeNR); got != "[]" {
+		t.Errorf("complete tool_calls = %s, want []", got)
+	}
+	if got := shape(t, streamNR); got != "[]" {
+		t.Errorf("sse_stream tool_calls = %s, want []", got)
 	}
 }
 

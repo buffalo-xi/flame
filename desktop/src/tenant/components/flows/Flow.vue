@@ -1,6 +1,7 @@
 <template>
-  <div ref="flowRootRef" class="flow" @click="handleFlowClick">
-    <div class="flow-toolbar">
+  <div ref="flowRootRef" class="flow" :class="{ 'flow--readonly': readonly }" @click="handleFlowClick">
+    <!-- Editor chrome only: a frozen version is rendered, not edited -->
+    <div v-if="!readonly" class="flow-toolbar">
       <el-tooltip :content="t('flow.canvas.addNode')" placement="right">
         <el-icon class="toolbar-icon" @click.stop="toggleNodePanel"><Plus /></el-icon>
       </el-tooltip>
@@ -25,6 +26,7 @@
     </div>
 
     <NodePanel
+      v-if="!readonly"
       :visible="showNodePanel"
       :left="nodePanelLeft"
       :flow-id="props.instanceProps?.id"
@@ -34,6 +36,8 @@
 
     <!-- Vue Flow 流程图 -->
     <div class="flow-container">
+      <!-- Read-only: the graph renders and the pointer can pan / zoom it; nothing moves, connects, gets deleted or selected.
+           The handlers are wrapped (see readonlyGuard) as well, because a node component owns its own click targets. -->
       <VueFlow
         ref="vueflowRef"
         v-model:nodes="nodes"
@@ -46,14 +50,19 @@
 
   :animate="false"
   :drag-behavior="{ attachEdges: false }"
+  :nodes-draggable="!readonly"
+  :nodes-connectable="!readonly"
+  :edges-updatable="!readonly"
+  :elements-selectable="!readonly"
+  :delete-key-code="readonly ? null : 'Delete'"
   
-        @connect="onConnect"
-        @edge-click="onEdgeClick"
+        @connect="guarded.connect"
+        @edge-click="guarded.edgeClick"
         @click="handleCanvasClick"
         @node-click="handleNodeClick"
       >
         <Background />
-        <Controls />
+        <Controls :show-interactive="!readonly" />
         <MiniMap />
       </VueFlow>
     </div>
@@ -88,6 +97,7 @@
     <PropsPanel 
       v-if="showPropsPanel" 
       :selected-node="selectedNode"
+      :readonly="readonly"
       :flow-id="props.instanceProps?.id"
       :run-panel-visible="showRunPanel"
       :run-panel-width="runPanelWidth"
@@ -99,10 +109,10 @@
       :flow-flow-variables="flowVariables"
       :flow-environment-variables="environmentVariables"
       @close="showPropsPanel = false"
-      @update-node="handleUpdateNode"
-      @update-node-data="handleUpdateNodeData"
-      @update-arguments="handleUpdateArguments"
-      @update-limits="handleUpdateLimits"
+      @update-node="guarded.updateNode"
+      @update-node-data="guarded.updateNodeData"
+      @update-arguments="guarded.updateArguments"
+      @update-limits="guarded.updateLimits"
     />
 
   </div>
@@ -126,7 +136,7 @@ import '@vue-flow/core/dist/style.css'
 import random from '@/tenant/utils/random'
 import { uniqueLabel } from '@/tenant/utils/labels.js'
 import { apiBase } from '@/tenant/config/base.js'
-import { getAuthHeader } from '@/tenant/utils/auth.js'
+import { api } from '@/tenant/config/api.js'
 import { useFlowDebugHighlight } from '@/tenant/composables/useFlowDebugHighlight.js'
 
 const props = defineProps({
@@ -139,10 +149,22 @@ const props = defineProps({
   findings: {
     type: Array,
     default: () => []
+  },
+  // Read-only rendering of a frozen graph (the version preview). Every write path closes: no update:diagram / dirty-change
+  // / graph-change, no autosave, no node drag / connect / delete, no node or properties panel, no debug wiring. Pan, zoom
+  // and fitView stay - looking at a past version must not touch the draft.
+  readonly: {
+    type: Boolean,
+    default: false
   }
 })
 
-const emit = defineEmits(['update:diagram', 'dirty-change', 'graph-change'])
+const emit = defineEmits(['update:diagram', 'dirty-change', 'graph-change', 'node-inspect'])
+
+// One switch in front of every writer: in read-only mode the callbacks handed to the node components and to the VueFlow
+// event bindings become no-ops. A frozen graph then renders without any path back into the draft - and the guard lives at
+// the place those callbacks are handed out, not inside 26 node components.
+const readonlyGuard = (fn) => (...args) => (props.readonly ? undefined : fn(...args))
 
 const { t } = useI18n()
 
@@ -172,7 +194,7 @@ const environmentVariables = ref(props.instanceProps?.env_vars || {})
 
 provide('selectedNode', selectedNode)
 
-const { setNodes, setEdges, updateNodeInternals, setViewport, setCenter, updateNode } = useVueFlow()
+const { setNodes, setEdges, updateNodeInternals, setViewport, setCenter, updateNode, fitView } = useVueFlow()
 
 // 提前声明 nodes/edges（useVueFlow 的 ref），使下方调试相关的 watch（含 immediate）
 // 在 setup 同步执行阶段即可安全访问，避免 const 暂时性死区（TDZ）导致的
@@ -299,12 +321,17 @@ const edges = ref(getDefaultEdges())
 
 // ---- 调试通道（WS 对接后端 /debug/flow/:flowId） ----
 import { useFlowDebug } from '@/tenant/composables/useFlowDebug.js'
-import { formatError } from '../../../locales'
+
 const flowDebug = useFlowDebug()
-flowDebug.setFlowId(props.instanceProps?.id)
-flowDebug.loadBreakpoints(props.instanceProps?.id)
-// 打开流程时清空残留运行数据（runInfo/nodeResults 为模块级单例，跨流程共享）
-flowDebug.resetRunData()
+// A frozen version has no session. `resetRunData()` clears module-level state that belongs to the editor's live run, so a
+// preview skips all three: `setFlowId` / `loadBreakpoints` are no-ops without an id today, and they are skipped anyway so a
+// later change cannot quietly turn this into a write path.
+if (!props.readonly) {
+  flowDebug.setFlowId(props.instanceProps?.id)
+  flowDebug.loadBreakpoints(props.instanceProps?.id)
+  // 打开流程时清空残留运行数据（runInfo/nodeResults 为模块级单例，跨流程共享）
+  flowDebug.resetRunData()
+}
 provide('flowDebug', flowDebug)
 function openFlowVarsResult() {
   showVariablesPanel.value = true
@@ -314,7 +341,10 @@ function openFlowVarsResult() {
 provide('flowSubTab', flowSubTab)
 provide('openFlowVarsResult', openFlowVarsResult)
 // 工作流 id 变化时（如新建→保存后获得 id），同步 flowId 并重新加载断点
+// Read-only previews skip it: subscribing the frozen graph to the live debug channel would paint this run's breakpoints
+// and status onto a past version.
 watch(() => props.instanceProps?.id, (id) => {
+  if (props.readonly) return
   flowDebug.setFlowId(id)
   flowDebug.loadBreakpoints(id)
   flowDebug.resetRunData()
@@ -489,6 +519,11 @@ watch(() => props.instanceProps?.diagram, (newDiagram) => {
   // 无参调用 = 更新全部节点（Vue Flow 内部按 [] 处理）。
   nextTick(() => {
     updateNodeInternals()
+    // A preview opens on "show me the whole graph"; the editor opens on the top-left corner with zoom 1.
+    if (props.readonly) {
+      fitView({ padding: 0.15 })
+      return
+    }
     if (vueflowRef.value) {
       setViewport({ x: 0, y: 0, zoom: 1 }, { duration: 0 })
     }
@@ -868,11 +903,8 @@ const handleClickOutside = (event) => {
 onMounted(() => {
   document.addEventListener('click', handleClickOutside)
 
-  // 获取支持的脚本语言
-  fetch(`${apiBase}/admin/flow/script-languages`, {
-    headers: getAuthHeader()
-  })
-    .then(res => res.ok ? res.json() : {})
+  // 获取支持的脚本语言（辅助信息：拉不到就沿用默认值）
+  api.request(`${apiBase}/admin/flow/script-languages`)
     .then(res => {
       const data = res && res.data
       if (Array.isArray(data) && data.length > 0) {
@@ -881,11 +913,8 @@ onMounted(() => {
     })
     .catch(() => {})
 
-  // 获取系统级工作流运行参数
-  fetch(`${apiBase}/admin/flow/limits`, {
-    headers: getAuthHeader()
-  })
-    .then(res => res.ok ? res.json() : null)
+  // 获取系统级工作流运行参数（同上）
+  api.request(`${apiBase}/admin/flow/limits`)
     .then(res => {
       const data = res && res.data
       if (data && typeof data === 'object') {
@@ -916,7 +945,9 @@ onMounted(() => {
 onUnmounted(() => {
   cleanupResizeObservers()
   document.removeEventListener('click', handleClickOutside)
-  flowDebug.disconnect()
+  // A preview never connected, so it must not disconnect on the editor's behalf: `disconnect()` sends `stop` over the
+  // shared socket and marks the run that is still in flight as cancelled.
+  if (!props.readonly) flowDebug.disconnect()
 })
 
 
@@ -946,7 +977,21 @@ const openNodeProps = (node) => {
 
 // 处理画布点击事件
 const handleCanvasClick = (event) => {
-  
+  // Read-only: the pane is the way back out of the panel - there is nothing to add or place here. Clearing `selectedNode`
+  // as well is what drops the outline; closing the panel alone would leave the last inspected node framed.
+  //
+  // This handler is a DOM listener on the VueFlow root, not the `paneClick` emit (VueFlow has no `click` event, so the
+  // binding falls through to the root element), which means it also sees clicks that landed on a node - after the node's
+  // own handler has just opened the panel. Those must pass through, or the panel closes in the same click.
+  if (props.readonly) {
+    // Nodes switched the host to the node tab, the zoom / minimap panels are navigation - neither is "click somewhere
+    // else" here. This instance never opens its own panel in read-only mode; the host owns where it is shown.
+    if (event.target?.closest?.('.vue-flow__node, .vue-flow__panel')) return
+    selectedNode.value = null
+    emit('node-inspect', null)
+    return
+  }
+
   if (isAddingNode.value && currentNodeType.value) {
     // 如果是从工具栏点击添加节点，在点击位置创建新节点
     // 获取VueFlow的视口信息
@@ -1242,7 +1287,19 @@ const handleFlowClick = () => {
 }
 
 const handleNodeClick = (event) => {
-  // console.log('handleNodeClick', event.node)
+  // A read-only click is an inspect, not a selection: it hands the frozen node to the host and writes nothing back into
+  // the graph. `selectedNode` alone is enough for the highlight - every node component derives its `.selected` class from
+  // the injected ref, so no node.selected round-trip through Vue Flow is needed.
+  if (props.readonly) {
+    if (event.node.type === 'layout' || event.node.type === 'comment') return
+    const targetId = event.node.type === 'entry' ? event.node.parentNode : event.node.id
+    const target = (targetId && getNodeById(targetId)) || event.node
+    selectedNode.value = target
+    // The panel is owned by whoever hosts the preview (it docks into a tab there); `selectedNode` still drives the canvas
+    // outline on its own.
+    emit('node-inspect', target)
+    return
+  }
   if (event.node.type === 'entry' || (event.node.type === 'layout' && event.node.parentNode)) {
     const parentNodeId = event.node.parentNode
     const parentNode = getNodeById(parentNodeId)
@@ -1367,8 +1424,8 @@ provide('flowFindings', nodeFindings)
 provide('focusNode', focusNode)
 
 // The parent re-runs the static check when the diagram is worth re-checking; it debounces before posting, because a drag
-// produces a change per pointer event.
-onMounted(() => emit('graph-change'))
+// produces a change per pointer event. A read-only preview has nothing to re-check.
+onMounted(() => { if (!props.readonly) emit('graph-change') })
 
 // 属性面板改名走这里（PropsPanel → emit('updateNode')）。
 // 节点 label 全图唯一：撞名自动加 3 位后缀并提示，与拖入节点同一套规则。
@@ -1541,15 +1598,16 @@ const baselineDiagram = ref('')
 const isDirty = computed(() => {
   return buildSavedState() !== baselineDiagram.value
 })
-// 上报「未保存修改」状态给父组件（用于 header 顶部提示）
+// 上报「未保存修改」状态给父组件（用于 header 顶部提示）。只读预览没有「草稿」，不上报。
 watch(isDirty, (val) => {
+  if (props.readonly) return
   emit('dirty-change', val)
 })
 
 // The parent's static check depends on the diagram only, and selecting a node or panning the canvas is not an edit - so
 // the signal is "the diagram as it would be saved", not "something in the graph changed".
 const checkedDiagram = computed(() => JSON.stringify(getDiagramData()))
-watch(checkedDiagram, () => emit('graph-change'))
+watch(checkedDiagram, () => { if (!props.readonly) emit('graph-change') })
 // 记录「当前这份内容」为已保存基线（不只是画布，见 buildSavedState）
 function snapshotDiagram() {
   baselineDiagram.value = buildSavedState()
@@ -1563,6 +1621,8 @@ const getFlowArguments = () => {
 // 保证后端读到最新 diagram，且不会因全量覆盖清空 name/arguments 等字段。
 // 供 RunPanel 在点「运行」时先调用，避免跑的是旧图。
 const saveDiagram = async () => {
+  // A read-only preview never writes: there is nothing to save, and the PUT would carry the frozen graph into the draft.
+  if (props.readonly) return true
   const flowId = props.instanceProps?.id
   if (!flowId) return true // 无 id（尚未创建）时跳过，由上层 handleSave 处理
   try {
@@ -1571,13 +1631,9 @@ const saveDiagram = async () => {
     const flowLimits = getFlowLimits()
     const flowVariables = getFlowVariables()
     const environmentVariables = getEnvironmentVariables()
-    const resp = await fetch(`${apiBase}/admin/flows/${flowId}`, {
+    await api.request(`${apiBase}/admin/flows/${flowId}`, {
       method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        ...getAuthHeader()
-      },
-      body: JSON.stringify({
+      body: {
         name: props.instanceProps?.name || '',
         diagram: JSON.stringify(diagramData),
         description: props.instanceProps?.description || '',
@@ -1589,15 +1645,8 @@ const saveDiagram = async () => {
         max_exec_count: flowLimits.max_exec_count ?? -1,
         store_runs: flowLimits.store_runs !== false,
         session_memory: flowLimits.session_memory !== false
-      })
+      }
     })
-    // 注意：后端业务错误的响应也是 HTTP 200——成败看 body.code，具体编码看 body.error。
-    // 因此不能只看 resp.ok，必须解析 body 检查 code === 200。
-    const data = await resp.json()
-    if (data.code !== 200) {
-      ElMessage.error(t('flow.canvas.saveBeforeRunFailed', { msg: formatError(data) || t('flow.canvas.unknownError') }))
-      return false
-    }
     snapshotDiagram()
     return true
   } catch (e) {
@@ -1670,8 +1719,36 @@ defineExpose({
   snapshotDiagram,
   focusNode
 })
+// Guarded once, in script. `@connect="readonlyGuard(onConnect)"` compiles to `$event => (readonlyGuard(onConnect))`: the
+// guard runs, the handler it returns is thrown away, and the event does nothing - in the editor as well, because the
+// expression is a call, not a reference. Binding the result keeps the guard at the place the callback is handed out and
+// keeps the binding a real handler.
+//
+// The pane click and the node click are deliberately absent: a preview wants the node click (to inspect) and the pane click
+// (to close the panel), so each carries a read-only branch of its own instead of a guard in front of it.
+const guarded = {
+  connect: readonlyGuard(onConnect),
+  edgeClick: readonlyGuard(onEdgeClick),
+  // The panel's writes die at the same boundary as the canvas's. The CSS lock in PropsPanel is a courtesy to the eye, not
+  // the rule: a widget added later must not be able to reach the graph.
+  updateNode: readonlyGuard(handleUpdateNode),
+  updateNodeData: readonlyGuard(handleUpdateNodeData),
+  updateArguments: readonlyGuard(handleUpdateArguments),
+  updateLimits: readonlyGuard(handleUpdateLimits)
+}
+
 // 节点类型映射：26 个节点组件只在映射里用到，实现见 flow/nodeTypes.js
-const nodeTypes = createNodeTypes({ deleteNode, getNodeById, handleNodeHandleClick, handleUpdateNodeData, onBranchDeleteChild, updateEdges, updateNodeLabel })
+const nodeTypes = createNodeTypes({
+  deleteNode: readonlyGuard(deleteNode),
+  getNodeById,
+  handleNodeHandleClick: readonlyGuard(handleNodeHandleClick),
+  handleUpdateNodeData: readonlyGuard(handleUpdateNodeData),
+  onBranchDeleteChild: readonlyGuard(onBranchDeleteChild),
+  updateEdges: readonlyGuard(updateEdges),
+  updateNodeLabel: readonlyGuard(updateNodeLabel),
+  // The comment node owns the only real input on the canvas; only it is handed the flag, the other 24 entries ignore it.
+  isReadonly: () => props.readonly
+})
 
 </script>
 
@@ -1820,6 +1897,24 @@ const nodeTypes = createNodeTypes({ deleteNode, getNodeById, handleNodeHandleCli
 <style>
 .vue-flow__edges {
   z-index: 1000000000 !important;
+}
+
+/* Read-only preview: pan and zoom stay, every edit affordance goes - the hover "more" menu, the resize grips, and the two
+   nodes (layout / comment) that hang their menu on the icon itself. Handles keep their box and only lose visibility: Vue
+   Flow measures handle rects to anchor edges, so display:none would move every edge to the node's top-left corner. The node
+   keeps `cursor: pointer`, because a click now opens the read-only properties panel. */
+.flow--readonly .more-icon-wrapper,
+.flow--readonly .resize-handle,
+.flow--readonly .resize-indicator {
+  display: none !important;
+}
+
+.flow--readonly .icon-wrapper {
+  pointer-events: none;
+}
+
+.flow--readonly .custom-handle {
+  visibility: hidden !important;
 }
 
 /* 调试：已运行过节点（绿色边框，最低优先级） */

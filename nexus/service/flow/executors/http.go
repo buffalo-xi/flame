@@ -506,29 +506,28 @@ func parseKeyValuePairs(cfg map[string]interface{}, field string, tmplCtx map[st
 	return result
 }
 
-// httpTransport bounds the two phases that used to be limited only by the node deadline: name resolution and the dial.
-// A host that does not resolve therefore fails in a few seconds with a message naming it, instead of consuming the whole
-// node timeout and reporting a generic "connection" error that reads as "the network is slow".
+// httpTransport bounds the dial (name resolution included) so a host that never resolves fails in a few seconds naming
+// itself, instead of eating the whole node timeout and reporting a generic "connection" error.
 func httpTransport() *http.Transport {
 	base, ok := http.DefaultTransport.(*http.Transport)
 	if !ok {
 		base = &http.Transport{}
 	}
 	t := base.Clone()
-	dialer := &net.Dialer{
-		Timeout:   5 * time.Second,
-		KeepAlive: 30 * time.Second,
-		// One resolver connection per attempt, short: the system resolver's own retry sequence is what made a dead
-		// nameserver eat the entire node timeout.
-		Resolver: &net.Resolver{
-			PreferGo: true,
-			Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
-				return (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, network, address)
-			},
-		},
-	}
-	t.DialContext = dialer.DialContext
+	t.DialContext = httpDialer().DialContext
 	return t
+}
+
+// httpDialer is the only dialer the http node uses, and it deliberately leaves name resolution to the platform.
+//
+// It used to install net.Resolver{PreferGo: true} with a 3s dial per lookup, to stop "a dead nameserver eats the whole node
+// timeout". That made the opposite happen: the private resolver keeps its own nameserver list and tries them one by one,
+// while Dialer.Timeout (which covers resolution) cut the whole attempt at 5s - so on a host whose first nameserver is
+// unreachable an 8ms OS lookup became a guaranteed "dial tcp: lookup <host>: i/o timeout", even though curl and every
+// other process on the same machine reached the network. The platform resolver already falls back (it resolved the same
+// name in 8ms), and Dialer.Timeout still bounds resolution, which is the property the old comment was after.
+func httpDialer() *net.Dialer {
+	return &net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}
 }
 
 // httpClient is shared by every run: a client per request drops the connection pool, and a retried node resolves the host
@@ -545,19 +544,21 @@ func doHTTPRequest(ctx context.Context, req *http.Request) (*http.Response, erro
 // All three outcomes used to be "connection": a node-level timeout, a name that does not resolve, and a real network
 // failure. The timeout case is the one that matters for on_error - retry.codes: ["timeout"] could never match.
 func httpRequestError(nr *flow.NodeResult, err error, timeoutSeconds int) error {
-	// net/http wraps this in *url.Error, and errors.Is sees through the wrapper.
-	if errors.Is(err, context.DeadlineExceeded) {
-		if timeoutSeconds > 0 {
-			return failf(nr, flow.ErrCodeTimeout, fmt.Sprintf("request timed out after %ds", timeoutSeconds))
-		}
-		return failf(nr, flow.ErrCodeTimeout, "request timed out")
-	}
+	// Name resolution first: a dial that died while resolving also satisfies DeadlineExceeded on some Go versions, and
+	// "request timed out after 30s" is the wrong sentence for a lookup that failed in 5s without ever naming the host.
+	// net/http wraps both in *url.Error, and errors.As / errors.Is see through the wrappers.
 	var dnsErr *net.DNSError
 	if errors.As(err, &dnsErr) {
 		if dnsErr.IsTimeout {
 			return failf(nr, flow.ErrCodeTimeout, fmt.Sprintf("name resolution timed out for %s", dnsErr.Name))
 		}
 		return failf(nr, flow.ErrCodeConnection, fmt.Sprintf("host not found: %s", dnsErr.Name))
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		if timeoutSeconds > 0 {
+			return failf(nr, flow.ErrCodeTimeout, fmt.Sprintf("request timed out after %ds", timeoutSeconds))
+		}
+		return failf(nr, flow.ErrCodeTimeout, "request timed out")
 	}
 	return failf(nr, flow.ErrCodeConnection, err.Error())
 }

@@ -24,7 +24,8 @@ import (
 // The read/write asymmetry is intentional: reading your own definition is "introspection" (self-description, diagnosis,
 // comparing this run's behaviour with the previous one) and changes nothing; writing your own AGENT.md is an identity change
 // and must be made by a human or a supervisor - otherwise "who produced this draft" cannot be answered, and the premise of
-// "no self-release" in the version model is gone.
+// "a non-supervisor cannot release itself" in the version model is gone (the supervisor's version tools are the deliberate
+// exception: it can already write any agent's AGENT.md, so refusing it the release step would only add a console trip).
 //
 // Why a non-super agent gets this slot: under the old "private skill = a single-file knowledge document" rule, "editing your
 // own skill" could only change the SKILL.md body (update_own_skill), while the super agent and the admin side have long been

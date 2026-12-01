@@ -235,8 +235,8 @@
 import { ref, computed, nextTick, watch, onMounted, onUnmounted, provide } from 'vue'
 import { ElIcon, ElMessage } from 'element-plus'
 import { Document, Cpu, ChatRound, Setting, SwitchButton, Share, Collection, Tools, Promotion, Lock, Grid, Shop, Odometer } from '@element-plus/icons-vue'
-import apiConfig from '../config/api.js'
-import { getToken, getUser } from '../utils/auth.js'
+import apiConfig, { api } from '../config/api.js'
+import { getUser } from '../utils/auth.js'
 import LocaleMenu from '../../LocaleMenu.vue'
 import HelpIndex from '../../help/HelpIndex.vue'
 import { currentLocale, currentLocaleShort, setLocale } from '../../locales'
@@ -381,13 +381,10 @@ const submitChangePwd = async () => {
 
   pwdSaving.value = true
   try {
-    const resp = await fetch(apiConfig.admin.me.password, {
+    await api.request(apiConfig.admin.me.password, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${getToken()}` },
-      body: JSON.stringify({ old_password: f.old_password, new_password: f.new_password })
+      body: { old_password: f.old_password, new_password: f.new_password }
     })
-    const data = await resp.json().catch(() => ({}))
-    if (data.code !== 200) throw new Error(formatError(data) || t('password.failed'))
     ElMessage.success({ message: t('password.changed'), duration: 1200 })
     pwdDialogVisible.value = false
   } catch (e) {
@@ -819,34 +816,28 @@ const noDefaultModel = ref(false)
 // probeDefaultLLM 只回答一个问题：有没有可用的缺省模型。
 // true / false，网络或网关异常返回 null（＝不知道）—— 不知道就不要下结论，否则会把网络故障说成未配置模型。
 const probeDefaultLLM = async () => {
-  let body
   try {
-    const res = await fetch(apiConfig.admin.llmModels.getDefault, {
-      headers: { Authorization: `Bearer ${getToken()}` }
-    })
-    body = await res.json()
-  } catch (e) {
-    // 网络/网关异常不打扰：那不是"没配模型"，提示了反而误导
-    console.info(t('llmCheck.requestFailed'), e)
-    return null
-  }
-
-  // 后端有缺省模型 → code=200 直接返回；
-  // 没有时是业务错误 llm.model_not_found（老后端只有 msg），只认这一种情况
-  if (body?.code === 200) {
+    // 后端有缺省模型 → 直接返回成功；没有时是业务错误 llm.model_not_found（老后端只有 msg）
+    const body = await api.request(apiConfig.admin.llmModels.getDefault)
     console.info(t('llmCheck.hasDefault'), body?.data?.name)
     return true
+  } catch (e) {
+    // 连不上服务（status 0）与"没配模型"是两件事：说了反而误导，这里只记日志
+    if (!e?.status) {
+      console.info(t('llmCheck.requestFailed'), e)
+      return null
+    }
+    // Recognise the code (llm.model_not_found); an older backend without an `error` field falls back to the message text.
+    const noDefault = e.error
+      ? e.error === 'llm.model_not_found'
+      : /not found|不存在/i.test(e.message || '')
+    if (!noDefault) {
+      console.info(t('llmCheck.skipNotice'), e.status, e.message)
+      return null
+    }
+    console.info(t('llmCheck.noDefault'))
+    return false
   }
-  // Recognise the code (llm.model_not_found); an older backend without an `error` field falls back to the message text.
-  const noDefault = body?.error
-    ? body.error === 'llm.model_not_found'
-    : /not found|不存在/i.test(body?.msg || '')
-  if (!noDefault) {
-    console.info(t('llmCheck.skipNotice'), body?.code, body?.msg)
-    return null
-  }
-  console.info(t('llmCheck.noDefault'))
-  return false
 }
 
 const checkDefaultLLM = async () => {

@@ -82,27 +82,100 @@ func TestMemoryExecutorMissingConfig(t *testing.T) {
 	}
 }
 
-// The window only narrows the query when it is enabled with a positive value and a known unit; everything else
-// means "no lower bound".
+// A real call reads only real calls; a debugger or trial run reads every type, otherwise the memory node could not be
+// debugged - the rows it just wrote would be filtered out.
+func TestMemoryRunTypes(t *testing.T) {
+	ec := newExecContext()
+	if got := memoryRunTypes(ec); len(got) != 1 || got[0] != "call" {
+		t.Errorf("memoryRunTypes(call) = %v, want [call]", got)
+	}
+
+	ec.DebugScope = flow.NewDebugScope(true)
+	if got := memoryRunTypes(ec); got != nil {
+		t.Errorf("memoryRunTypes(preview) = %v, want nil (every type)", got)
+	}
+
+	ec.Debug = &flow.DebugControl{Enabled: true}
+	if got := memoryRunTypes(ec); got != nil {
+		t.Errorf("memoryRunTypes(debug) = %v, want nil (every type)", got)
+	}
+}
+
+// The window only narrows the query when it is enabled with a positive value and a known unit; a non-positive value
+// means "no lower bound", while an unknown unit is an error rather than a silently dropped window.
 func TestTimeWindowDuration(t *testing.T) {
 	cases := []struct {
-		unit  string
-		value int
-		want  time.Duration
+		unit    string
+		value   int
+		want    time.Duration
+		wantErr bool
 	}{
-		{"second", 5, 5 * time.Second},
-		{"minute", 2, 2 * time.Minute},
-		{"hour", 1, time.Hour},
-		{"day", 1, 24 * time.Hour},
-		{"minute", 0, 0},
-		{"minute", -1, 0},
-		{"week", 1, 0},
-		{"", 1, 0},
+		{"second", 5, 5 * time.Second, false},
+		{"minute", 2, 2 * time.Minute, false},
+		{"hour", 1, time.Hour, false},
+		{"day", 1, 24 * time.Hour, false},
+		{"minute", 0, 0, false},
+		{"minute", -1, 0, false},
+		{"week", 1, 0, true},
+		{"", 1, 0, true},
 	}
 	for _, tc := range cases {
-		if got := timeWindowDuration(tc.unit, tc.value); got != tc.want {
+		got, err := timeWindowDuration(tc.unit, tc.value)
+		if (err != nil) != tc.wantErr {
+			t.Errorf("timeWindowDuration(%q, %d) err = %v, want error = %v", tc.unit, tc.value, err, tc.wantErr)
+		}
+		if got != tc.want {
 			t.Errorf("timeWindowDuration(%q, %d) = %v, want %v", tc.unit, tc.value, got, tc.want)
 		}
+	}
+}
+
+// The documented default object carries unit:"hour": an enabled window with no unit keeps that default instead of
+// silently dropping the bound.
+func TestMemoryWindowDefaultsUnitToHour(t *testing.T) {
+	since, err := memoryWindow(map[string]any{"window": map[string]any{"enabled": true, "value": 1}})
+	if err != nil {
+		t.Fatalf("memoryWindow = %v", err)
+	}
+	if since == nil {
+		t.Fatal("memoryWindow = nil, want a lower bound")
+	}
+	if d := time.Since(*since); d < 59*time.Minute || d > 61*time.Minute {
+		t.Errorf("lower bound = %v ago, want about one hour", d)
+	}
+}
+
+// A wrong limit / window shape used to be treated as "unset", so the node quietly read the tenant default (or dropped
+// the window) and returned MORE history than the author asked for, with no signal. Both are config errors now.
+func TestMemoryExecutorConfigErrors(t *testing.T) {
+	cases := []struct {
+		name string
+		cfg  map[string]any
+		want string
+	}{
+		{"limit is not a number", map[string]any{"limit": "abc"}, "limit must be a number"},
+		{"window is not an object", map[string]any{"window": "hour"}, "window must be an object"},
+		{"window.enabled is not a boolean", map[string]any{"window": map[string]any{"enabled": "yes"}}, "window.enabled must be a boolean"},
+		{"window.value is not a number", map[string]any{"window": map[string]any{"enabled": true, "value": "abc"}}, "window.value must be a number"},
+		{"window.unit is unknown", map[string]any{"window": map[string]any{"enabled": true, "unit": "week", "value": 1}}, "window.unit must be"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			node := newExecNode("2", "memory", tc.cfg)
+			ctx := newExecContext()
+			ctx.SessionID = "s1"
+			ctx.Flow = &flow.Flow{Instance: &models.Flow{SessionMemory: true}}
+			nr := newExecResult(node, ctx)
+			if err := (&MemoryExecutor{}).Execute(node, ctx, "1", nr); err == nil {
+				t.Fatalf("Execute must fail, got status %v", nr.Status)
+			}
+			if nr.ErrCode != flow.ErrCodeConfig {
+				t.Errorf("ErrCode = %q, want config", nr.ErrCode)
+			}
+			if !strings.Contains(nr.ErrMsg, tc.want) {
+				t.Errorf("ErrMsg = %q, want it to contain %q", nr.ErrMsg, tc.want)
+			}
+		})
 	}
 }
 

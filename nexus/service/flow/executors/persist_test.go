@@ -47,6 +47,24 @@ func TestBuildRunRecordStatus(t *testing.T) {
 	}
 }
 
+// flow_version names the release a production call executed. A trial run (and the debugger) works on the draft: the
+// instance it was built from still carries the online version number, so copying it would claim the run executed
+// something it never touched.
+func TestBuildRunRecordFlowVersion(t *testing.T) {
+	production := newPersistContext()
+	production.Flow.Instance.CurrentVersion = 4
+	if got := BuildRunRecord(production, nil).FlowVersion; got != 4 {
+		t.Errorf("production run flow_version = %d, want 4", got)
+	}
+
+	trial := newPersistContext()
+	trial.Flow.Instance.CurrentVersion = 4
+	trial.DebugScope = flow.NewDebugScope(true)
+	if got := BuildRunRecord(trial, nil).FlowVersion; got != 0 {
+		t.Errorf("trial run flow_version = %d, want 0 (it ran the draft)", got)
+	}
+}
+
 // node_count is deduplicated by process + node (a retry or a loop body counts once), while the duration spans the
 // earliest start to the latest end.
 func TestBuildRunRecordCountsNodesAndDuration(t *testing.T) {

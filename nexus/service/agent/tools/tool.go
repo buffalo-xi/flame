@@ -155,15 +155,22 @@ func KillInteractiveRun(runID string) { KillInteractive("", runID) }
 // so changing a category is a serious act - moving a non-super-agent tool into an *-admin group revokes its grantability, and the reverse is an
 // escalation.
 //
-// The thirteen groups (who may receive them is decided by toolgrant.Catalog's isSupervisor view):
+// The nineteen groups (who may receive them is decided by toolgrant.Catalog's isSupervisor view):
 //
 //	file / exec / shell / browser / agent / skill      ordinary capabilities, grantable to any agent
 //	skill-own                                          the private-skill trio, grantable to any agent but not granted by default
 //	agent-admin / skill-admin / tool-grant / custom-tool / flow-admin
-//	                                                   super agent only (the management surface)
+//	                                                   super agent only: authoring one domain
+//	agent-version / skill-version / custom-tool-version / flow-version
+//	                                                   super agent only: moving what production runs
+//	agent-endpoint / flow-endpoint                     super agent only: opening a door to callers outside the tenant
 //
-// These 19 management tools used to share one CategorySuper; splitting them into five groups lets "grant on demand" be precise down to one
-// class of capability (see models.SupervisorCoreGrants and docs/workspace-layout-and-supervisor-power.md §2.4).
+// One class of act = one group, per domain: authoring touches a draft, a version moves the production pointer, an endpoint decides
+// whether the outside world can reach the tenant at all. A group mixing two of them cannot be granted without the other, so "may
+// build it" and "may publish it" would collapse into the same permission.
+//
+// These management tools used to share one CategorySuper; splitting them into groups lets "grant on demand" be precise down to one class
+// of capability (see models.SupervisorCoreGrants and docs/workspace-layout-and-supervisor-power.md §2.4).
 const (
 	CategoryFile    = "file"
 	CategoryExec    = "exec"
@@ -183,11 +190,46 @@ const (
 	CategorySkillAdmin = "skill-admin" // create / update / delete shared skills + other agents' private skills
 	CategoryToolGrant  = "tool-grant"  // tool grants + call grants
 	CategoryCustomTool = "custom-tool" // create / update / delete / list custom tools
-	// CategoryFlowAdmin is create / update / delete / list workflows + trial runs / run records + exposing endpoints.
-	// Same tier as agent-admin: creating a workflow changes the tenant's outward-facing capability surface.
-	// Read-only belongs here too - workflows have no "discover the collaborator" scenario like agents do,
-	// and an ordinary agent holding list / read would only gain a grant with no visible purpose, so the group is closed as a whole.
+	// CategoryFlowAdmin is create / update / delete / list workflows + trial runs / run records + global variables (they belong
+	// to flows). Neither versioning nor endpoints are here: they are CategoryFlowVersion / CategoryFlowEndpoint, and no group
+	// mixes authoring with the production pointer or with the outward-facing switch (agent / skill / custom-tool do the same).
+	// Same tier as agent-admin, read-only included: an ordinary agent holding list / read would only gain a grant with no
+	// visible purpose, so the group is closed as a whole.
 	CategoryFlowAdmin = "flow-admin"
+
+	// CategoryAgentVersion is the agent version surface (list / read / release / rollback / unrelease / apply / delete).
+	// Separate from agent-admin on purpose: agent-admin is resident in the supervisor's core, groups are atomic, and
+	// putting versioning there would carry six low-frequency schemas in every supervisor prompt. This group follows
+	// the agent-authoring skill instead (see supervisor_on_demand_groups.sql).
+	CategoryAgentVersion = "agent-version"
+
+	// CategorySkillVersion is the tenant-level skill version surface (list / read / release / rollback / unrelease / apply / delete).
+	// Separate from skill-admin for the same reason as agent-version: skill-admin is "author a skill", this is "move what
+	// production runs", and a group is atomic - keeping them apart lets the supervisor see the pointer without the authoring
+	// schemas. A **private** skill is deliberately not covered here: its version is the owning agent's (see
+	// docs/terminology.md), so those calls go to the agent-version group instead.
+	CategorySkillVersion = "skill-version"
+
+	// CategoryCustomToolVersion is the custom tool version surface (list / read / release / rollback / unrelease / apply / delete).
+	// Separate from custom-tool for the same reason as agent-version / skill-version: authoring a tool and moving what
+	// production runs are different acts, and a group is atomic.
+	CategoryCustomToolVersion = "custom-tool-version"
+
+	// CategoryFlowVersion is the flow version surface (list / read / release / rollback / unrelease / apply / delete). It used
+	// to sit inside flow-admin; the four domains now all split authoring from the production pointer, so "versions own a group"
+	// is a rule rather than a coincidence (the tool catalog shows the same shape for agent / skill / custom tool / flow).
+	// The read is here rather than in flow-admin because it only makes sense next to the numbers it takes as input.
+	CategoryFlowVersion = "flow-version"
+
+	// CategoryAgentEndpoint / CategoryFlowEndpoint are the outward-facing switch of one domain: create / delete an endpoint slot
+	// and expose / retract it. They used to live inside agent-admin / flow-admin, which made one permission out of two: "may
+	// build it" and "may open it to callers outside the tenant". The tenant switches were already domain-neutral
+	// (agents_write_endpoints / agents_expose_endpoints), so only the grouping lagged behind.
+	//
+	// Split per domain rather than one `endpoint` group because the four domains each keep their own authoring/version pair;
+	// an admin granting "expose flows" should not thereby grant "expose agents".
+	CategoryAgentEndpoint = "agent-endpoint"
+	CategoryFlowEndpoint  = "flow-endpoint"
 
 	// CategorySuper is a **transitional alias**: the only "super agent exclusive" category before the four-way split.
 	// No tool belongs to it any more; it exists only for legacy grant rows (builtin:super) -
@@ -203,10 +245,16 @@ const (
 // (the execution layer has a hard gate as well, but exposing it in the catalog already promises the permission to administrators).
 var supervisorOnlyCategoryList = []string{
 	CategoryAgentAdmin,
+	CategoryAgentEndpoint,
+	CategoryAgentVersion,
+	CategorySkillVersion,
 	CategorySkillAdmin,
 	CategoryToolGrant,
 	CategoryCustomTool,
+	CategoryCustomToolVersion,
 	CategoryFlowAdmin,
+	CategoryFlowEndpoint,
+	CategoryFlowVersion,
 }
 
 // supervisorOnlyCategories is the set of "super agent only" categories - the **single criterion** of the permission boundary.
@@ -687,13 +735,23 @@ type Context struct {
 	// Flows is workflow management (for create_flow / list_flows / read_flow / delete_flow; may be nil).
 	// The same convention as Agents / Skills: the tenant schema and the current identity live inside the implementation, so
 	// the tool layer cannot pass them in.
-	Flows     FlowsManager
+	Flows FlowsManager
+	// AgentVersions is agent version management (for list_agent_versions and the five write tools; may be nil).
+	// Same convention as Flows: schema / user / storage are pinned inside the implementation.
+	AgentVersions AgentVersionsManager
+	// SkillVersions is tenant-level skill version management (for list_skill_versions and the five write tools; may be nil).
+	// Private skills are out of scope: their version is the owning agent's, so they go through AgentVersions.
+	SkillVersions SkillVersionsManager
+	// GlobalVars is the write surface of {schema}.global_vars (for update_global_var; may be nil). Reads go through the
+	// repository directly (list_global_vars / read_global_var), only writes need the tenant policy, the secret-keep rule and
+	// the reference scan together.
+	GlobalVars GlobalVarsManager
 	// EndpointAdmin is endpoint administration for agents and flows (for create/delete/expose/retract_*_endpoint;
 	// may be nil). Same convention as Flows: the schema and the current user live inside the implementation.
 	EndpointAdmin EndpointsAdmin
 	Relations     AgentRelationsManager // agent call grant read/write (for allow/revoke_agent_call; may be nil)
-	Caller    AgentCaller           // calls other agents (for call_agent; nil = calling is unsupported)
-	Plugins   PluginRunner          // on-disk plugin runner (nil = use the process-level one; if neither exists, plugin tools are unavailable)
+	Caller        AgentCaller           // calls other agents (for call_agent; nil = calling is unsupported)
+	Plugins       PluginRunner          // on-disk plugin runner (nil = use the process-level one; if neither exists, plugin tools are unavailable)
 	// Externals runs external connection tools (mcp__<connection>__<tool> / rpc__<connection>__<tool>).
 	// nil = use the process-level one; if neither exists, external tools are unavailable (the name falls through to ErrToolNotFound).
 	Externals ExternalRunner
@@ -705,6 +763,8 @@ type Context struct {
 	// CustomToolsAdmin creates / updates / deletes custom tools (for the meta tools; nil = that capability is unavailable).
 	// It is separate from CustomTools: that one is the read-only view on the execution hot path, this one is admin-only semantics.
 	CustomToolsAdmin CustomToolAdmin
+	// CustomToolVersions is custom tool version management (for list_custom_tool_versions and the five write tools; may be nil).
+	CustomToolVersions CustomToolVersionsManager
 	// ToolsRoot is the host absolute path of the tenant's custom tool directory ({root}/tenants/{schema}/tools),
 	// mounted read-only at /tool while a script runs.
 	ToolsRoot string

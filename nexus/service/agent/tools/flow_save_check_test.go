@@ -78,6 +78,48 @@ func TestSaveDiagramAllowsWhileAccumulator(t *testing.T) {
 	}
 }
 
+// A reference from outside a container to a node inside its body can never resolve: FindNodeResultByProcessChain walks up
+// the process chain only, so the run dies with "node result not found" although the id is right. Refuse the write and say
+// where the value has to come from instead.
+func TestSaveDiagramRefusesCrossContainerReference(t *testing.T) {
+	const diagram = `{
+  "nodes": [
+    {"id": "1", "type": "start", "data": {"label": "开始"}},
+    {"id": "2", "type": "process", "data": {"label": "取数", "config": {
+      "outputs": {"inner": {"type": "string"}}
+    }}},
+    {"id": "3", "type": "entry", "parent_node": "2"},
+    {"id": "10", "type": "code", "parent_node": "2", "data": {"label": "算", "config": {
+      "code": {"script": "return { inner = 'x' }"},
+      "outputs": {"inner": {"type": "string"}}
+    }}},
+    {"id": "4", "type": "code", "data": {"label": "读", "config": {
+      "code": {"script": "return {}"},
+      "inputs": {"x": {"type": "string", "source_type": "node", "source_ref": "算", "source_key": "inner"}}
+    }}}
+  ],
+  "edges": [
+    {"id": "e1", "source": "1", "target": "2", "source_handle": "source1right", "target_handle": "target2left"},
+    {"id": "e2", "source": "3", "target": "10", "source_handle": "source3right", "target_handle": "target10left"}
+  ]
+}`
+	c, fk := edgeTestCtx(diagram)
+	doc, err := parseFlowDoc(json.RawMessage(diagram))
+	if err != nil {
+		t.Fatalf("parseFlowDoc = %v", err)
+	}
+	_, err = saveDiagram(context.Background(), c, fk.detail, doc)
+	if err == nil {
+		t.Fatal("a reference into a container body must be refused")
+	}
+	if !strings.Contains(err.Error(), "inside process node 2") || !strings.Contains(err.Error(), "container's own output") {
+		t.Errorf("err = %q, want it to name the container and point at its own output", err)
+	}
+	if len(fk.updatedDiagram) != 0 {
+		t.Error("a refused diagram must not be written")
+	}
+}
+
 // The normal state between two tool calls is an unfinished graph: unconnected nodes, a missing entry child, a config still
 // being filled in. Those findings must not block a write, or the step-by-step creation tools could never build anything.
 func TestSaveDiagramAllowsAnUnfinishedDiagram(t *testing.T) {

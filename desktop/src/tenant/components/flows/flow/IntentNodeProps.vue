@@ -236,7 +236,7 @@ import NodeLastRun from './NodeLastRun.vue'
 import OnErrorConfig from './OnErrorConfig.vue'
 import { ElSelect, ElOption, ElInputNumber, ElSwitch, ElMessage } from 'element-plus'
 import { Plus, Delete, ChromeFilled, Notification, User, Timer, Help, Link, MagicStick, Lightning, Promotion, RefreshRight, CircleClose, ChatLineSquare, Collection, Operation, Coin, Minus, Upload, CircleCheck, ScaleToOriginal, Monitor, Mouse, RefreshLeft, Tools, Clock, Aim } from '@element-plus/icons-vue'
-import { getToken } from '@/tenant/utils/auth'
+import { api } from '@/tenant/config/api'
 import adminApi from '@/tenant/config/admin'
 import { resolveSourceIcon } from './nodeSourceIcons.js'
 import { getDataTypeIcon, getDataTypeIconClass } from './dataTypeBadge.js'
@@ -290,14 +290,7 @@ const branches = ref([])
 const selectableModels = ref([])
 const loadSelectableModels = async () => {
   try {
-    const resp = await fetch(adminApi.llmModels.base + '/selectable', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer ' + getToken()
-      }
-    })
-    const data = await resp.json()
+    const data = await api.request(adminApi.llmModels.base + '/selectable', { method: 'POST' })
     if (data && data.data && Array.isArray(data.data.items)) {
       selectableModels.value = data.data.items.map(m => ({ gateway_model: m.gateway_model }))
     }

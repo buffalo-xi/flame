@@ -529,16 +529,17 @@ import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Shop, Upload, Download, Refresh, Plus, Search, Connection, ArrowRight } from '@element-plus/icons-vue'
 import adminApi from '../config/admin.js'
-import { getToken } from '../utils/auth.js'
 import { publishAssetVersion, ASSET_KIND_SUFFIX } from '../utils/assetTransfer.js'
 import AssetDepCheck from './AssetDepCheck.vue'
 import AssetInstallResult from './AssetInstallResult.vue'
 import HelpButton from '../../help/HelpButton.vue'
 import { formatError } from '../../locales'
+import { api } from '../config/api.js'
+import { readJson } from '../../net/client.js'
 
 const { t } = useI18n()
 
-const authHeaders = () => ({ Authorization: `Bearer ${getToken()}`, 'Content-Type': 'application/json' })
+
 
 const tab = ref('market')
 const loading = ref(false)
@@ -629,12 +630,9 @@ const loadMarket = async (append = false) => {
   }
   try {
     const offset = append ? market.value.length : 0
-    const res = await fetch(
-      adminApi.share.assets(kind.value, keyword.value.trim(), origin.value, PAGE_SIZE, offset),
-      { headers: authHeaders() }
+    const body = await api.request(
+      adminApi.share.assets(kind.value, keyword.value.trim(), origin.value, PAGE_SIZE, offset)
     )
-    const body = await res.json().catch(() => ({}))
-    if (body.code !== 200) throw new Error(formatError(body) || t('assetMarket.loadListFailed'))
     const items = body.data?.items || []
     market.value = append ? market.value.concat(items) : items
     marketTotal.value = body.data?.total ?? items.length
@@ -696,11 +694,7 @@ const loadRemote = async () => {
   remoteError.value = ''
   try {
     const peer = remotePeer.value || ''
-    const res = await fetch(adminApi.share.remoteAssets(peer, kind.value, remoteKeyword.value.trim()), {
-      headers: authHeaders()
-    })
-    const body = await res.json().catch(() => ({}))
-    if (body.code !== 200) throw new Error(formatError(body) || t('assetMarket.loadRemoteFailed'))
+    const body = await api.request(adminApi.share.remoteAssets(peer, kind.value, remoteKeyword.value.trim()))
     // 单站不可达不影响其它站：error 是每个 peer 自己的字段，原样展示
     remotePeers.value = (body.data?.peers || []).filter((p) => p.items?.length || p.error)
     // 站点选项只从「全部」那次取：切到单站后返回的只有一站，拿它更新会把其它选项弄丢。
@@ -752,32 +746,28 @@ const pullAndInstall = async (p, a, forceRetry = false) => {
     const payload = { peer: p.peer, asset_id: a.id }
     // 远端有新版 / 用户已确认覆盖：让后端跳过快路径，真正重新下载并覆盖
     if (forceRetry || a.stale) payload.force = true
-    const res = await fetch(adminApi.share.pullAsset, {
-      method: 'POST',
-      headers: authHeaders(),
-      body: JSON.stringify(payload)
-    })
-    const body = await res.json().catch(() => ({}))
-    if (body.code !== 200) {
+    // 冲突详情在失败信封的 data 里：请求层抛出的错误带着它，下面按情况确认或报错
+    const body = await api.request(adminApi.share.pullAsset, { method: 'POST', body: payload }).catch((e) => {
+      const cf = e.data?.conflict
       // 同名但来源 id 变了（对方撤回后重新上架过）：确认一次再带 force 重试
-      const cf = body.data?.conflict
-      if (cf && !forceRetry) {
-        try {
-          await ElMessageBox.confirm(
-            t('assetMarket.conflictBody', { name: cf.name, build: cf.build, status: statusLabel(cf.status) }),
-            t('assetMarket.conflictTitle'),
-            {
-              type: 'warning',
-              confirmButtonText: t('assetMarket.conflictConfirm'),
-              cancelButtonText: t('common.cancel')
-            }
-          )
-        } catch {
-          return
-        }
-        return pullAndInstall(p, a, true)
+      if (cf && !forceRetry) return { __conflict: cf }
+      throw e
+    })
+    if (body.__conflict) {
+      try {
+        await ElMessageBox.confirm(
+          t('assetMarket.conflictBody', { name: body.__conflict.name, build: body.__conflict.build, status: statusLabel(body.__conflict.status) }),
+          t('assetMarket.conflictTitle'),
+          {
+            type: 'warning',
+            confirmButtonText: t('assetMarket.conflictConfirm'),
+            cancelButtonText: t('common.cancel')
+          }
+        )
+      } catch {
+        return
       }
-      throw new Error(formatError(body) || t('assetMarket.pullFailed'))
+      return pullAndInstall(p, a, true)
     }
     const data = body.data || {}
     await loadRemote()
@@ -810,16 +800,12 @@ const mine = ref([])
 const installs = ref([])
 
 const loadMine = async () => {
-  const res = await fetch(adminApi.share.mine, { headers: authHeaders() })
-  const body = await res.json().catch(() => ({}))
-  if (body.code !== 200) throw new Error(formatError(body) || t('assetMarket.loadMineFailed'))
+  const body = await api.request(adminApi.share.mine)
   mine.value = body.data?.items || []
 }
 
 const loadInstalls = async () => {
-  const res = await fetch(adminApi.share.installs, { headers: authHeaders() })
-  const body = await res.json().catch(() => ({}))
-  if (body.code !== 200) throw new Error(formatError(body) || t('assetMarket.loadInstallsFailed'))
+  const body = await api.request(adminApi.share.installs)
   installs.value = body.data?.items || []
 }
 
@@ -839,12 +825,7 @@ const clearInstalls = async () => {
     return
   }
   try {
-    const res = await fetch(adminApi.share.clearInstalls, {
-      method: 'DELETE',
-      headers: authHeaders()
-    })
-    const body = await res.json().catch(() => ({}))
-    if (body.code !== 200) throw new Error(formatError(body) || t('assetMarket.clearFailed'))
+    const body = await api.request(adminApi.share.clearInstalls, { method: 'DELETE' })
     ElMessage.success(t('assetMarket.clearedInstalls', { n: body.data?.deleted ?? 0 }))
     await Promise.all([loadInstalls(), loadMarket()])
   } catch (e) {
@@ -868,12 +849,7 @@ const removeInstall = async (row) => {
     return
   }
   try {
-    const res = await fetch(adminApi.share.deleteInstall(row.asset_id, row.installed_id), {
-      method: 'DELETE',
-      headers: authHeaders()
-    })
-    const body = await res.json().catch(() => ({}))
-    if (body.code !== 200) throw new Error(formatError(body) || t('assetMarket.deleteFailed'))
+    await api.request(adminApi.share.deleteInstall(row.asset_id, row.installed_id), { method: 'DELETE' })
     ElMessage.success(t('assetMarket.removedInstall'))
     // 「已安装」标记来自这张表，市场列表要一起刷
     await Promise.all([loadInstalls(), loadMarket()])
@@ -911,9 +887,7 @@ const openDetail = async (a) => {
   detail.value = a
   detailVisible.value = true
   try {
-    const res = await fetch(adminApi.share.asset(a.id), { headers: authHeaders() })
-    const body = await res.json().catch(() => ({}))
-    if (body.code !== 200) throw new Error(formatError(body) || t('assetMarket.detailLoadFailed'))
+    const body = await api.request(adminApi.share.asset(a.id))
     detail.value = body.data?.asset || a
   } catch (e) {
     ElMessage.warning(e.message || t('assetMarket.detailLoadSoft'))
@@ -949,16 +923,14 @@ const runInspect = async () => {
   const seq = ++inspectSeq
   installInspectLoading.value = true
   try {
-    const res = await fetch(adminApi.share.inspectInstall, {
+    const body = await api.request(adminApi.share.inspectInstall, {
       method: 'POST',
-      headers: authHeaders(),
-      body: JSON.stringify({ asset_id: a.id, name: installForm.value.name.trim() })
+      body: { asset_id: a.id, name: installForm.value.name.trim() }
     })
-    const body = await res.json().catch(() => ({}))
     if (seq !== inspectSeq) return // 旧回包，丢掉
-    installInspect.value = body.code === 200 ? body.data || null : { error: formatError(body) || t('assetMarket.inspectFailed') }
+    installInspect.value = body.data || null
   } catch (e) {
-    if (seq === inspectSeq) installInspect.value = { error: e.message || t('assetMarket.inspectDepFailed') }
+    if (seq === inspectSeq) installInspect.value = { error: e.message || t('assetMarket.inspectFailed') }
   } finally {
     if (seq === inspectSeq) installInspectLoading.value = false
   }
@@ -995,12 +967,10 @@ const installFromDetail = () => {
 }
 
 const postInstall = async (payload) => {
-  const res = await fetch(adminApi.share.install, {
-    method: 'POST',
-    headers: authHeaders(),
-    body: JSON.stringify(payload)
-  })
-  return res.json().catch(() => ({}))
+  // 安装要读「失败信封」里的 data（can_overwrite / suggested_name），所以这一处自己取 body；
+  // 会话头与「连不上服务」的失败仍由请求层负责（它抛错，调用方按异常处理）。
+  const res = await api.request(adminApi.share.install, { method: 'POST', body: payload, raw: true })
+  return (await readJson(res)) ?? {}
 }
 
 const submitInstall = async () => {
@@ -1019,7 +989,7 @@ const submitInstall = async () => {
 
     // 同名不是失败，而是「要你确认」：与上传导入同一套话术（assetImport.overwrite* 共用）
     const suffix = ASSET_KIND_SUFFIX[a.kind]
-    if (body.code !== 200 && body.data?.can_overwrite && suffix) {
+    if (body.error && body.data?.can_overwrite && suffix) {
       try {
         await ElMessageBox.confirm(
           `${formatError(body)}。${t(`assetImport.overwriteDetail${suffix}`)}`,
@@ -1036,7 +1006,7 @@ const submitInstall = async () => {
       body = await postInstall({ ...payload, overwrite: true })
     }
 
-    if (body.code !== 200) {
+    if (body.error) {
       const suggested = body.data?.suggested_name
       if (suggested) {
         // 冲突不静默：把建议名填进去，由用户确认后再点一次安装
@@ -1105,14 +1075,8 @@ const loadEntities = async (k) => {
   entityLoading.value = true
   try {
     if (k === 'skill') {
-      const res = await fetch(adminApi.skills.base, {
-        method: 'POST',
-        headers: authHeaders(),
-        // 接口把 Limit<=0 归一成 20（仓储层的 -1=全部只有内部能传），这里给一个大值
-        body: JSON.stringify({ page: 1, limit: 500 })
-      })
-      const body = await res.json().catch(() => ({}))
-      if (body.code !== 200) throw new Error(formatError(body) || t('assetMarket.readSkillsFailed'))
+      // 接口把 Limit<=0 归一成 20（仓储层的 -1=全部只有内部能传），这里给一个大值
+      const body = await api.request(adminApi.skills.base, { method: 'POST', body: { page: 1, limit: 500 } })
       entityOptions.value = (body.data?.items || [])
         // 私有技能不能单独上架（后端会拒绝）：正文住在所属智能体的目录里，只能随智能体走，
         // 否则装到别的租户只剩一个丢了归属的租户级副本
@@ -1124,9 +1088,7 @@ const loadEntities = async (k) => {
             : Number(s.status) === 3 ? t('assetMarket.noteDeprecated') : ''
         }))
     } else if (k === 'custom_tool') {
-      const res = await fetch(adminApi.customTools.list, { headers: authHeaders() })
-      const body = await res.json().catch(() => ({}))
-      if (body.code !== 200) throw new Error(formatError(body) || t('assetMarket.readToolsFailed'))
+      const body = await api.request(adminApi.customTools.list)
       entityOptions.value = (body.data?.tools || []).map((tool) => ({
         ref: tool.name,
         label: tool.name,
@@ -1134,26 +1096,14 @@ const loadEntities = async (k) => {
       }))
     } else if (k === 'workflow') {
       // 工作流没有目录，只有 {schema}.flows 里的一行；上架时后端把它序列化成 FLOW.json
-      const res = await fetch(adminApi.flows.base, {
-        method: 'POST',
-        headers: authHeaders(),
-        body: JSON.stringify({ page: 1, limit: 500 })
-      })
-      const body = await res.json().catch(() => ({}))
-      if (body.code !== 200) throw new Error(formatError(body) || t('assetMarket.readFlowsFailed'))
+      const body = await api.request(adminApi.flows.base, { method: 'POST', body: { page: 1, limit: 500 } })
       entityOptions.value = (body.data?.items || []).map((f) => ({
         ref: f.id,
         label: f.name,
         note: Number(f.status) === 3 ? t('assetMarket.noteDeprecated') : ''
       }))
     } else {
-      const res = await fetch(adminApi.agents.base, {
-        method: 'POST',
-        headers: authHeaders(),
-        body: JSON.stringify({ page: 1, limit: 500 })
-      })
-      const body = await res.json().catch(() => ({}))
-      if (body.code !== 200) throw new Error(formatError(body) || t('assetMarket.readAgentsFailed'))
+      const body = await api.request(adminApi.agents.base, { method: 'POST', body: { page: 1, limit: 500 } })
       entityOptions.value = (body.data?.items || []).map((a) => ({
         ref: a.id,
         label: a.name,
@@ -1175,13 +1125,10 @@ const submitListing = async () => {
   submitting.value = true
   listingWarnings.value = []
   try {
-    const res = await fetch(adminApi.share.listings, {
+    const body = await api.request(adminApi.share.listings, {
       method: 'POST',
-      headers: authHeaders(),
-      body: JSON.stringify(listingForm.value)
+      body: listingForm.value
     })
-    const body = await res.json().catch(() => ({}))
-    if (body.code !== 200) throw new Error(formatError(body) || t('assetMarket.listFailed'))
     const warnings = body.data?.warnings || []
     listingWarnings.value = warnings
     // need_review=false 表示该租户免审、这条已经直接上架（缺省即如此），文案要跟着变
@@ -1217,12 +1164,7 @@ const removeMine = async (row) => {
     return
   }
   try {
-    const res = await fetch(adminApi.share.deleteMine(row.id), {
-      method: 'DELETE',
-      headers: authHeaders()
-    })
-    const body = await res.json().catch(() => ({}))
-    if (body.code !== 200) throw new Error(formatError(body) || t('assetMarket.deleteFailed'))
+    await api.request(adminApi.share.deleteMine(row.id), { method: 'DELETE' })
     ElMessage.success(t('assetMarket.deleted'))
     await Promise.all([loadMine(), loadMarket()])
   } catch (e) {
@@ -1246,12 +1188,7 @@ const clearMine = async () => {
     return
   }
   try {
-    const res = await fetch(adminApi.share.clearMine, {
-      method: 'DELETE',
-      headers: authHeaders()
-    })
-    const body = await res.json().catch(() => ({}))
-    if (body.code !== 200) throw new Error(formatError(body) || t('assetMarket.clearFailed'))
+    const body = await api.request(adminApi.share.clearMine, { method: 'DELETE' })
     ElMessage.success(t('assetMarket.clearedAssets', { n: body.data?.deleted ?? 0 }))
     await Promise.all([loadMine(), loadMarket()])
   } catch (e) {
@@ -1278,9 +1215,7 @@ const withdraw = async (row) => {
     return
   }
   try {
-    const res = await fetch(adminApi.share.withdraw(row.id), { method: 'POST', headers: authHeaders() })
-    const body = await res.json().catch(() => ({}))
-    if (body.code !== 200) throw new Error(formatError(body) || t('assetMarket.opFailed'))
+    await api.request(adminApi.share.withdraw(row.id), { method: 'POST' })
     ElMessage.success({ message: isDraft ? t('assetMarket.deleted') : t('assetMarket.withdrawn'), duration: 1500 })
     await Promise.all([loadMine(), loadMarket()])
   } catch (e) {

@@ -204,36 +204,80 @@ func TestAssignExecutorTargetWithoutFlowFails(t *testing.T) {
 	}
 }
 
-// convertByType follows the declaration, not the rendered text: a number declaration that does not parse
-// still becomes a json.Number (the write is what decides), and an unparsable boolean stays the raw string so
-// the author sees it rather than a silent false.
-func TestConvertByType(t *testing.T) {
+// The rendered text is held to the declaration: "abc" into a number is a `var` failure the author can catch with
+// on_error.codes, not a value that only looks numeric. The write never lands, so the output keeps its zero value.
+func TestAssignExecutorRefusesTextInNumberOutput(t *testing.T) {
 	node := newExecNode("2", "assign", map[string]any{
-		"outputs": map[string]any{
-			"num":  map[string]any{"type": "number"},
-			"flag": map[string]any{"type": "boolean"},
-			"text": map[string]any{"type": "string"},
+		"outputs": map[string]any{"sum": map[string]any{"type": "number"}},
+		"assignments": []any{
+			map[string]any{"kind": "output", "target": "sum", "value": "abc"},
 		},
 	})
-	cases := []struct {
-		target   string
-		rendered string
-		want     any
-	}{
-		{"num", "42", json.Number("42")},
-		{"num", "not-a-number", json.Number("not-a-number")},
-		{"flag", "TRUE", true},
-		{"flag", "1", true},
-		{"flag", "0", false},
-		{"flag", "", false},
-		{"flag", "maybe", "maybe"},
-		{"text", "plain", "plain"},
+	ctx := newExecContext()
+	nr := newExecResult(node, ctx)
+	err := (&AssignExecutor{}).Execute(node, ctx, "1", nr)
+	if err == nil {
+		t.Fatal("text written into a number output must fail")
 	}
-	for _, tc := range cases {
-		got := convertByType(tc.rendered, Assignment{Kind: "output", Target: tc.target}, node)
-		if got != tc.want {
-			t.Errorf("convertByType(%q, %s) = %#v, want %#v", tc.rendered, tc.target, got, tc.want)
-		}
+	if nr.ErrCode != flow.ErrCodeVar {
+		t.Errorf("ErrCode = %q, want %q", nr.ErrCode, flow.ErrCodeVar)
+	}
+	if got, _ := nr.OutputVars["sum"].(json.Number); string(got) != "0" {
+		t.Errorf("sum = %#v, want the declared zero value", nr.OutputVars["sum"])
+	}
+}
+
+// A target converts exactly like an output: "7" written into a flow variable declared as a number is the number 7, not
+// the string "7" (the downstream script must not have to tonumber() a value the declaration already calls a number).
+// The targets row here carries no type on purpose - the flow_vars declaration is the authority.
+func TestAssignExecutorConvertsFlowTargetByDeclaration(t *testing.T) {
+	node := newExecNode("2", "assign", map[string]any{
+		"targets": map[string]any{
+			"counter": map[string]any{"source_type": "flow", "source_key": "counter"},
+		},
+		"assignments": []any{
+			map[string]any{"kind": "target", "target": "counter", "value": "7"},
+		},
+	})
+	ctx := newExecContext()
+	ctx.RunFlowVars = map[string]any{"counter": json.Number("0")}
+	ctx.Flow = &flow.Flow{
+		NodeMap:     map[string]*flow.Node{"2": node},
+		DefFlowVars: map[string]any{"counter": map[string]any{"type": "number"}},
+	}
+	nr := newExecResult(node, ctx)
+	if err := (&AssignExecutor{}).Execute(node, ctx, "1", nr); err != nil {
+		t.Fatalf("Execute = %v (code %q)", err, nr.ErrCode)
+	}
+	got, ok := ctx.RunFlowVars["counter"].(json.Number)
+	if !ok || string(got) != "7" {
+		t.Errorf("counter = %#v, want json.Number 7", ctx.RunFlowVars["counter"])
+	}
+}
+
+// The flow_vars declaration is what the storage layer enforces, so a targets row that claims a different type cannot win:
+// the value is stored as the declared string, and the contradiction is what the type_mismatch warning is about.
+func TestAssignExecutorKeepsTheFlowVarDeclarationOverTheRowType(t *testing.T) {
+	node := newExecNode("2", "assign", map[string]any{
+		"targets": map[string]any{
+			"flagged": map[string]any{"type": "boolean", "source_type": "flow", "source_key": "flagged"},
+		},
+		"assignments": []any{
+			map[string]any{"kind": "target", "target": "flagged", "value": "true"},
+		},
+	})
+	ctx := newExecContext()
+	ctx.RunFlowVars = map[string]any{"flagged": ""}
+	ctx.Flow = &flow.Flow{
+		NodeMap:     map[string]*flow.Node{"2": node},
+		DefFlowVars: map[string]any{"flagged": map[string]any{"type": "string"}},
+	}
+	nr := newExecResult(node, ctx)
+	if err := (&AssignExecutor{}).Execute(node, ctx, "1", nr); err != nil {
+		t.Fatalf("Execute = %v (code %q)", err, nr.ErrCode)
+	}
+	if got, ok := ctx.RunFlowVars["flagged"].(string); !ok || got != "true" {
+		t.Errorf("flagged = %#v, want the declared string \"true\"", ctx.RunFlowVars["flagged"])
 	}
 }
 

@@ -572,10 +572,9 @@ func buildNodeForTool(doc *flowDoc, typ, label, parentID string, userCfg map[str
 	if typ == "loop" {
 		applyLoopVars(cfg)
 	}
-	// The types that read no inputs (process, function, call, …) get the block dropped instead of stored.
-	if w := applyInputsPolicy(cfg, typ, "new node"); w != "" {
-		warnings = append(warnings, w)
-	}
+	// The blocks this type has no reader for (inputs on process / function / call …, locals on every leaf) get dropped
+	// instead of stored.
+	warnings = append(warnings, applyIgnoredConfig(cfg, typ, "new node")...)
 	// branch / intent children may be supplied by the caller; when they are, every entry must end up with an id.
 	normalizeBranchChildren(doc, typ, cfg)
 	// References written as a label become node ids before the config is stored (the same rule create_flow applies).
@@ -1338,9 +1337,7 @@ func (t *updateNodeTool) Execute(ctx context.Context, c *Context, args map[strin
 		}
 		if hasReplace {
 			doc.resolveRefsInConfig(replaceCfg)
-			if w := applyInputsPolicy(replaceCfg, cur.Type, "node "+nodeID); w != "" {
-				inputsWarnings = append(inputsWarnings, w)
-			}
+			inputsWarnings = append(inputsWarnings, applyIgnoredConfig(replaceCfg, cur.Type, "node "+nodeID)...)
 			b, err := json.Marshal(replaceCfg)
 			if err != nil {
 				return err
@@ -1357,9 +1354,7 @@ func (t *updateNodeTool) Execute(ctx context.Context, c *Context, args map[strin
 				merged[k] = v
 			}
 			doc.resolveRefsInConfig(merged)
-			if w := applyInputsPolicy(merged, cur.Type, "node "+nodeID); w != "" {
-				inputsWarnings = append(inputsWarnings, w)
-			}
+			inputsWarnings = append(inputsWarnings, applyIgnoredConfig(merged, cur.Type, "node "+nodeID)...)
 			b, err := json.Marshal(merged)
 			if err != nil {
 				return err

@@ -22,6 +22,7 @@ import (
 	"flame/nexus/admin/skills"
 	"flame/nexus/admin/svcauthbindings"
 	"flame/nexus/admin/svcendpoints"
+	"flame/nexus/admin/tenantsettings"
 	"flame/nexus/admin/toolgrants"
 	"flame/nexus/admin/users"
 	"flame/nexus/shared/auth"
@@ -355,6 +356,8 @@ func SetupRoutes(router *gin.RouterGroup) {
 		// Versions: a production run reads is_current (see repository.GetCurrentFlowVersion),
 		// while the draft applies only to editor debugging and run_flow trial runs
 		flowsGroup.GET("/:id/versions", flows.ListFlowVersions)
+		// One version read whole, for the console's read-only preview: no writes, so the canvas and the pointer stay put
+		flowsGroup.GET("/:id/versions/:version", flows.GetFlowVersion)
 		flowsGroup.POST("/:id/versions", flows.ReleaseFlowVersion)
 		// Rollback = switch production to that version (the canvas is untouched); apply = load that version into the canvas (production is untouched)
 		flowsGroup.POST("/:id/versions/:version/rollback", flows.RollbackFlowVersion)
@@ -472,6 +475,16 @@ func SetupRoutes(router *gin.RouterGroup) {
 		globalVarsGroup.GET("/:name/usage", globalvars.GlobalVarUsage)
 		// References block deletion by default (only force=1 really deletes)
 		globalVarsGroup.DELETE("/:name", globalvars.DeleteGlobalVar)
+	}
+
+	// Tenant policy switches (platform.tenant_settings)
+	//
+	// Settings the tenant itself owns. Today: whether the super agent may write global variables through
+	// update_global_var (default on). The behaviour switch is read on the tool call itself, so a change applies immediately.
+	tenantSettingsGroup := router.Group("/tenantsettings")
+	{
+		tenantSettingsGroup.GET("/", tenantsettings.GetTenantSettings)
+		tenantSettingsGroup.PUT("/", tenantsettings.UpdateTenantSettings)
 	}
 
 	// Workflow metadata API (node capabilities, script languages, system limits)

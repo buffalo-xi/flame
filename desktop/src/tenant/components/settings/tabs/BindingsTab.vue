@@ -244,14 +244,12 @@ import { ref, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { Plus, Delete, View, Hide, CopyDocument, Refresh, Check } from '@element-plus/icons-vue'
-import apiConfig from '../../../config/api.js'
-import { getToken } from '../../../utils/auth.js'
+import apiConfig, { api } from '../../../config/api.js'
 import SidePanel from '../SidePanel.vue'
 import { useSidePanelContext } from '../useSidePanel.js'
 import { useUsers } from '../useUsers.js'
 import { useBindings } from '../useBindings.js'
 import { maskSecret, copyText } from '../format.js'
-import { formatError } from '../../../../locales'
 
 const props = defineProps({
   // 当前 tab 是否激活：用它做惰性加载，避免进设置页就把绑定全拉一遍
@@ -280,29 +278,18 @@ watch(() => props.active, (active) => {
 const addApiKeyBinding = async () => {
   if (!newApiKeyUserId.value) return
   try {
-    const token = getToken()
-    const resp = await fetch(apiConfig.admin.svcAuthBindings.create, {
+    await api.request(apiConfig.admin.svcAuthBindings.create, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`
-      },
-      body: JSON.stringify({ auth_type: 'apikey', user_id: newApiKeyUserId.value })
+      body: { auth_type: 'apikey', user_id: newApiKeyUserId.value }
     })
-    if (!resp.ok) throw new Error(t('settings.bindings.addFailed'))
-    const data = await resp.json()
-    if (data.code === 200) {
-      // 新建即受限（白名单为空 = 全禁），不提示的话会以为是 key 有问题
-      ElMessage.success({
-        message: t('settings.bindings.addedApiKey'),
-        offset: 20,
-        duration: 6000
-      })
-      newApiKeyUserId.value = ''
-      await loadBindings()
-    } else {
-      ElMessage.error({ message: formatError(data) || t('settings.bindings.addFailed'), offset: 20 })
-    }
+    // 新建即受限（白名单为空 = 全禁），不提示的话会以为是 key 有问题
+    ElMessage.success({
+      message: t('settings.bindings.addedApiKey'),
+      offset: 20,
+      duration: 6000
+    })
+    newApiKeyUserId.value = ''
+    await loadBindings()
   } catch (e) {
     ElMessage.error({ message: t('settings.bindings.addFailedDetail', { msg: e.message }), offset: 20 })
   }
@@ -312,33 +299,22 @@ const addOauthBinding = async () => {
   const f = newOauthForm.value
   if (!f.user_id || !f.external_subject) return
   try {
-    const token = getToken()
-    const resp = await fetch(apiConfig.admin.svcAuthBindings.create, {
+    await api.request(apiConfig.admin.svcAuthBindings.create, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`
-      },
-      body: JSON.stringify({
+      body: {
         auth_type: 'oauth',
         user_id: f.user_id,
         external_issuer: f.external_issuer,
         external_subject: f.external_subject
-      })
+      }
     })
-    if (!resp.ok) throw new Error(t('settings.bindings.addFailed'))
-    const data = await resp.json()
-    if (data.code === 200) {
-      ElMessage.success({
-        message: t('settings.bindings.addedOauth'),
-        offset: 20,
-        duration: 6000
-      })
-      newOauthForm.value = { user_id: '', external_issuer: '', external_subject: '' }
-      await loadBindings()
-    } else {
-      ElMessage.error({ message: formatError(data) || t('settings.bindings.addFailed'), offset: 20 })
-    }
+    ElMessage.success({
+      message: t('settings.bindings.addedOauth'),
+      offset: 20,
+      duration: 6000
+    })
+    newOauthForm.value = { user_id: '', external_issuer: '', external_subject: '' }
+    await loadBindings()
   } catch (e) {
     ElMessage.error({ message: t('settings.bindings.addFailedDetail', { msg: e.message }), offset: 20 })
   }
@@ -346,17 +322,9 @@ const addOauthBinding = async () => {
 
 const removeBinding = async (b) => {
   try {
-    const token = getToken()
-    const resp = await fetch(apiConfig.admin.svcAuthBindings.delete(b.id), {
-      method: 'DELETE',
-      headers: { 'Authorization': `Bearer ${token}` }
-    })
-    if (!resp.ok) throw new Error(t('settings.bindings.deleteFailed'))
-    const data = await resp.json()
-    if (data.code === 200) {
-      ElMessage.success({ message: t('settings.bindings.deleted'), offset: 20 })
-      await loadBindings()
-    }
+    await api.request(apiConfig.admin.svcAuthBindings.delete(b.id), { method: 'DELETE' })
+    ElMessage.success({ message: t('settings.bindings.deleted'), offset: 20 })
+    await loadBindings()
   } catch (e) {
     ElMessage.error({ message: t('settings.bindings.deleteFailedDetail', { msg: e.message }), offset: 20 })
   }
@@ -364,26 +332,15 @@ const removeBinding = async (b) => {
 
 const toggleBinding = async (b, val) => {
   try {
-    const token = getToken()
-    const resp = await fetch(apiConfig.admin.svcAuthBindings.update(b.id), {
+    await api.request(apiConfig.admin.svcAuthBindings.update(b.id), {
       method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`
-      },
-      body: JSON.stringify({ user_id: b.user_id, is_active: val })
+      body: { user_id: b.user_id, is_active: val }
     })
-    if (!resp.ok) throw new Error(t('settings.bindings.updateFailed'))
-    const data = await resp.json()
-    if (data.code === 200) {
-      b.is_active = val
-      ElMessage.success({
-        message: val ? t('settings.bindings.enabled') : t('settings.bindings.disabled'),
-        offset: 20
-      })
-    } else {
-      ElMessage.error({ message: formatError(data) || t('settings.bindings.updateFailed'), offset: 20 })
-    }
+    b.is_active = val
+    ElMessage.success({
+      message: val ? t('settings.bindings.enabled') : t('settings.bindings.disabled'),
+      offset: 20
+    })
   } catch (e) {
     ElMessage.error({ message: t('settings.bindings.updateFailedDetail', { msg: e.message }), offset: 20 })
   }
@@ -513,24 +470,21 @@ const openScopeDialog = async (b) => {
   scopeDialogVisible.value = true
   scopeDialogLoading.value = true
   try {
-    const token = getToken()
-    const headers = { Authorization: `Bearer ${token}` }
-    const [candResp, curResp] = await Promise.all([
-      fetch(apiConfig.admin.svcAuthBindings.targetCandidates, { headers }),
-      fetch(apiConfig.admin.svcAuthBindings.targets(b.id), { headers })
+    // 两项都要，但一个失败不该让另一个白拉：各自结算，失败的那一项照实说
+    const [cand, cur] = await Promise.allSettled([
+      api.request(apiConfig.admin.svcAuthBindings.targetCandidates),
+      api.request(apiConfig.admin.svcAuthBindings.targets(b.id))
     ])
-    const cand = await candResp.json().catch(() => ({}))
-    const cur = await curResp.json().catch(() => ({}))
-    if (cand.code === 200) {
-      scopeCandidates.value = cand.data.items || []
+    if (cand.status === 'fulfilled') {
+      scopeCandidates.value = cand.value.data.items || []
     } else {
-      ElMessage.error(formatError(cand) || t('settings.bindings.loadCandidatesFailed'))
+      ElMessage.error(cand.reason?.message || t('settings.bindings.loadCandidatesFailed'))
     }
-    if (cur.code === 200) {
+    if (cur.status === 'fulfilled') {
       // 以服务端为准（列表里的 target_count 只是摘要）
-      scopeRestrict.value = !!cur.data.restrict
-      scopeExcludeSupervisor.value = !cur.data.restrict && !!cur.data.exclude_supervisor
-      scopeSelectedKeys.value = (cur.data.targets || []).map(scopeKey)
+      scopeRestrict.value = !!cur.value.data.restrict
+      scopeExcludeSupervisor.value = !cur.value.data.restrict && !!cur.value.data.exclude_supervisor
+      scopeSelectedKeys.value = (cur.value.data.targets || []).map(scopeKey)
     }
   } catch (e) {
     ElMessage.error(t('settings.bindings.loadScopeFailed', { msg: e.message }))
@@ -543,22 +497,18 @@ const saveScope = async () => {
   if (!scopeBindingId.value) return
   scopeDialogSaving.value = true
   try {
-    const token = getToken()
     const targets = scopeSelectedKeys.value.map((k) => {
       const idx = k.indexOf(':')
       return { target_type: k.slice(0, idx), target_id: k.slice(idx + 1) }
     })
-    const resp = await fetch(apiConfig.admin.svcAuthBindings.targets(scopeBindingId.value), {
+    await api.request(apiConfig.admin.svcAuthBindings.targets(scopeBindingId.value), {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({
+      body: {
         restrict: scopeRestrict.value,
         exclude_supervisor: scopeExcludeSupervisor.value,
         targets
-      })
+      }
     })
-    const data = await resp.json().catch(() => ({}))
-    if (data.code !== 200) throw new Error(formatError(data) || t('settings.bindings.saveFailed'))
     // 三档各有各的结果，提示不能合并：尤其「限制 + 空列表」是全禁，不能显示成不限制
     if (scopeRestrict.value) {
       if (targets.length === 0) {

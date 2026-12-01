@@ -1,6 +1,6 @@
 import { ref } from 'vue'
 import apiConfig from '../../config/api.js'
-import { getToken } from '../../utils/auth.js'
+import { api } from '../../config/api.js'
 
 /**
  * 服务凭证列表（svc_auth_bindings，API Key 与 OAuth 共用接口）。
@@ -16,20 +16,13 @@ const bindingLoading = ref(false)
 export const loadBindings = async () => {
   bindingLoading.value = true
   try {
-    const token = getToken()
-    const headers = { Authorization: `Bearer ${token}` }
-    const [akResp, oaResp] = await Promise.all([
-      fetch(apiConfig.admin.svcAuthBindings.list('apikey'), { headers }),
-      fetch(apiConfig.admin.svcAuthBindings.list('oauth'), { headers })
+    // 两组各自容错：一组读不到不影响另一组（列表是辅助信息，失败只记日志）
+    const [ak, oa] = await Promise.all([
+      api.request(apiConfig.admin.svcAuthBindings.list('apikey')).catch(() => null),
+      api.request(apiConfig.admin.svcAuthBindings.list('oauth')).catch(() => null)
     ])
-    if (akResp.ok) {
-      const d = await akResp.json()
-      if (d.code === 200) apikeyBindings.value = (d.data.items || []).map((b) => ({ ...b, showSecret: false }))
-    }
-    if (oaResp.ok) {
-      const d = await oaResp.json()
-      if (d.code === 200) oauthBindings.value = d.data.items || []
-    }
+    if (ak?.data) apikeyBindings.value = (ak.data.items || []).map((b) => ({ ...b, showSecret: false }))
+    if (oa?.data) oauthBindings.value = oa.data.items || []
   } catch (e) {
     console.error('failed to load bindings:', e)
   } finally {

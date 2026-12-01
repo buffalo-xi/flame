@@ -47,7 +47,7 @@
           <span v-else-if="hasExposed" class="readonly-badge exposed-badge"
                 :title="$t('agent.exposedBadgeTip')">{{ $t('agent.exposedBadge') }}</span>
           <!-- 版本：vN / 未发布 / 有改动 三态，与工作流编辑器同口径 -->
-          <VersionEntry v-if="editingId" kind="agent" :target="editingId"
+          <VersionEntry v-if="editingId" kind="agent" :target="editingId" :anchor-el="editorAreaRef"
                         :current-version="agentVersion" :dirty="agentDirty"
                         :can-release="!exposedLocked" @applied="onVersionApplied"
                         @changed="refreshVersionState" />
@@ -144,7 +144,7 @@ import adminApi from '../config/admin.js'
 import { getToken } from '../utils/auth.js'
 import { exportEntity } from '../utils/assetTransfer.js'
 import { useHeaderCompact } from '../utils/useHeaderCompact.js'
-import { formatError } from '../../locales'
+import { api } from '../config/api.js'
 
 // 脚本侧文案（状态名、只读提示、toast、确认框）走 t()，切语言后重渲染即可生效
 const { t } = useI18n()
@@ -209,31 +209,10 @@ const onExposeChanged = ({ agentId, endpoints, reloadStatus }) => {
 const fetchAgents = async () => {
   isLoading.value = true
   try {
-    const token = getToken()
-    if (!token) return
+    if (!getToken()) return
 
-    const response = await fetch(adminApi.agents.base, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`
-      },
-      body: JSON.stringify({ 
-        page: 1, 
-        limit: -1
-      })
-    })
-
-    if (!response.ok) return
-
-    try {
-      const data = await response.json()
-      if (data.code === 200) {
-        agentList.value = data.data.items || []
-      }
-    } catch (jsonError) {
-      console.error('failed to parse the response JSON:', jsonError)
-    }
+    const data = await api.request(adminApi.agents.base, { method: 'POST', body: { page: 1, limit: -1 } })
+    agentList.value = data.data.items || []
   } catch (error) {
     console.error('failed to load agent instances:', error)
   } finally {
@@ -317,11 +296,6 @@ const NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9-]*$/
 
 // 多 tab 编辑器
 
-const authHeaders = () => ({
-  'Content-Type': 'application/json',
-  'Authorization': `Bearer ${getToken()}`
-})
-
 const resetEditForm = () => {
   editForm.value = {
     name: '', description: '',
@@ -357,12 +331,9 @@ const openCreateEditor = () => {
 // lockName / lockDesc 挡住、保存按钮禁用），后端也会拦。头部有警示 tag 说明
 // 「需先切回正常状态才能修改」，所以这里不再提前 return。
 const openEditEditor = async (instance) => {
-  const token = getToken()
-  if (!token) return
+  if (!getToken()) return
   try {
-    const res = await fetch(adminApi.agents.get + instance.id, { headers: authHeaders() })
-    if (!res.ok) throw new Error(t('agent.loadFailed'))
-    const data = await res.json()
+    const data = await api.request(adminApi.agents.get + instance.id)
     const d = data.data || {}
     editingId.value = d.id
     editingProtected.value = !!d.protected
@@ -450,9 +421,9 @@ const onVersionApplied = async () => {
 const refreshVersionState = async () => {
   if (!editingId.value) return
   try {
-    const res = await fetch(adminApi.agents.get + editingId.value, { headers: authHeaders() })
-    const body = await res.json().catch(() => ({}))
-    if (body.code !== 200 || !body.data) return
+    // Best-effort: a missing version badge must not break editing, so the failure becomes null.
+    const body = await api.request(adminApi.agents.get + editingId.value).catch(() => null)
+    if (!body?.data) return
     agentVersion.value = body.data.current_version || 0
     agentDirty.value = !!body.data.dirty
   } catch {
@@ -477,9 +448,7 @@ const refreshEditor = async () => {
   if (!editingId.value || refreshing.value) return
   refreshing.value = true
   try {
-    const res = await fetch(adminApi.agents.get + editingId.value, { headers: authHeaders() })
-    const body = await res.json().catch(() => ({}))
-    if (body.code !== 200) throw new Error(formatError(body) || t('agent.refreshFailed'))
+    const body = await api.request(adminApi.agents.get + editingId.value)
     const d = body.data || {}
     // 元数据以服务端为准；can_call_ids / called_by_ids 由 loadRelations 回填
     editForm.value = {
@@ -542,13 +511,10 @@ const saveEditName = async () => {
 
   renaming.value = true
   try {
-    const res = await fetch(adminApi.agents.update + editingId.value, {
+    await api.request(adminApi.agents.update + editingId.value, {
       method: 'PUT',
-      headers: authHeaders(),
-      body: JSON.stringify({ ...editForm.value, name: next })
+      body: { ...editForm.value, name: next }
     })
-    const body = await res.json().catch(() => ({}))
-    if (body.code !== 200) throw new Error(formatError(body) || t('agent.renameFailed'))
     editForm.value.name = next
     ElMessage.success(t('agent.renamed'))
     // 局部更新卡片名称（不整表刷新）
@@ -575,13 +541,10 @@ const saveEditDesc = async () => {
 
   renaming.value = true
   try {
-    const res = await fetch(adminApi.agents.update + editingId.value, {
+    await api.request(adminApi.agents.update + editingId.value, {
       method: 'PUT',
-      headers: authHeaders(),
-      body: JSON.stringify({ ...editForm.value, description: next })
+      body: { ...editForm.value, description: next }
     })
-    const body = await res.json().catch(() => ({}))
-    if (body.code !== 200) throw new Error(formatError(body) || t('agent.descSaveFailed'))
     editForm.value.description = next
     descDialogVisible.value = false
   } catch (e) {
@@ -604,22 +567,13 @@ const handleSaveSettings = async () => {
   try {
     let id = editingId.value
     if (id) {
-      const res = await fetch(adminApi.agents.update + id, {
-        method: 'PUT',
-        headers: authHeaders(),
-        body: JSON.stringify(f)
-      })
-      const body = await res.json().catch(() => ({}))
-      if (body.code !== 200) throw new Error(formatError(body) || t('agent.saveFailed'))
+      await api.request(adminApi.agents.update + id, { method: 'PUT', body: f })
     } else {
-      const res = await fetch(adminApi.agents.create, {
+      // lang 只影响新建时 AGENT.md 骨架的语言，不落库；不传则由后端回落英文
+      const body = await api.request(adminApi.agents.create, {
         method: 'POST',
-        headers: authHeaders(),
-        // lang 只影响新建时 AGENT.md 骨架的语言，不落库；不传则由后端回落英文
-        body: JSON.stringify({ ...f, lang: currentLocale() })
+        body: { ...f, lang: currentLocale() }
       })
-      const body = await res.json().catch(() => ({}))
-      if (body.code !== 200) throw new Error(formatError(body) || t('agent.createFailed'))
       id = body?.data?.id
       editingId.value = id // 留在编辑页，后续修改走 PUT
       // 新建时未填这两个隐藏字段（后端已落默认值），补成合法 JSON，
@@ -628,12 +582,10 @@ const handleSaveSettings = async () => {
       editForm.value.endpoints = toJSONField(editForm.value.endpoints, '[]')
     }
     if (id) {
-      const rr = await fetch(adminApi.agents.relations(id), {
+      await api.request(adminApi.agents.relations(id), {
         method: 'PUT',
-        headers: authHeaders(),
-        body: JSON.stringify({ can_call_ids: f.can_call_ids, called_by_ids: f.called_by_ids })
+        body: { can_call_ids: f.can_call_ids, called_by_ids: f.called_by_ids }
       })
-      if (!rr.ok) throw new Error(t('agent.relationSaveFailed'))
     }
     ElMessage.success(editingId.value ? t('agent.saved') : t('agent.created'))
     settingsVisible.value = false
@@ -690,9 +642,8 @@ const confirmIfExposed = async (action) => {
 const refreshExposedLock = async () => {
   if (!editingId.value || !fullScreenMode.value) return
   try {
-    const res = await fetch(adminApi.agents.get + editingId.value, { headers: authHeaders() })
-    const body = await res.json().catch(() => ({}))
-    if (body.code === 200) exposedLocked.value = isReadonly(body.data)
+    const body = await api.request(adminApi.agents.get + editingId.value)
+    exposedLocked.value = isReadonly(body.data)
   } catch { /* 忽略：取不到时保持当前只读状态 */ }
 }
 
@@ -713,9 +664,8 @@ const refreshCardStatus = async (agentId) => {
   const id = agentId
   if (!id) return
   try {
-    const res = await fetch(adminApi.agents.get + id, { headers: authHeaders() })
-    const body = await res.json().catch(() => ({}))
-    if (body.code !== 200 || !body.data) return
+    const body = await api.request(adminApi.agents.get + id).catch(() => null)
+    if (!body?.data) return
     const target = agentList.value.find(item => String(item.id) === String(id))
     if (target) {
       target.status = body.data.status
@@ -747,8 +697,7 @@ const handleDeleteAgent = (instance) => {
     }
   ).then(async () => {
     try {
-      const token = getToken()
-      if (!token) {
+      if (!getToken()) {
         ElMessage.error({
         message: t('common.loginRequired'),
         duration: 5000,
@@ -758,38 +707,16 @@ const handleDeleteAgent = (instance) => {
         return
       }
 
-      const response = await fetch(`${adminApi.agents.base}/${instance.id}`, {
-        method: 'DELETE',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
-        }
+      await api.request(`${adminApi.agents.base}/${instance.id}`, { method: 'DELETE' })
+      ElMessage.success({
+        message: t('agent.deleteOk'),
+        duration: 700
       })
-
-      if (!response.ok) {
-        throw new Error(t('agent.deleteFailed'))
-      }
-
-      const data = await response.json()
-      if (data.code === 200) {
-        ElMessage.success({
-          message: t('agent.deleteOk'),
-          duration: 700
-        })
-        // 刷新智能体列表
-        fetchAgents()
-      } else {
-        ElMessage.error({
-          message: t('agent.deleteFailedDetail', { msg: formatError(data) }),
-          duration: 5000,
-          offset: 20,
-          showClose: true
-        })
-      }
+      // 刷新智能体列表
+      fetchAgents()
     } catch (error) {
-      console.error('failed to delete the agent:', error)
       ElMessage.error({
-        message: t('agent.deleteFailedRetry'),
+        message: t('agent.deleteFailedDetail', { msg: error.message || t('agent.deleteFailed') }),
         duration: 5000,
         offset: 20,
         showClose: true
@@ -819,31 +746,16 @@ const handleSetAgentStatus = async (instance, status) => {
     }
   }
   try {
-    const token = getToken()
-    if (!token) {
+    if (!getToken()) {
       ElMessage.error({ message: t('common.loginRequired'), duration: 5000, offset: 20, showClose: true })
       return
     }
-    const response = await fetch(adminApi.agents.status(instance.id), {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`
-      },
-      body: JSON.stringify({ status })
-    })
-    if (!response.ok) throw new Error(t('agent.updateFailed'))
-    const data = await response.json()
-    if (data.code === 200) {
-      instance.status = status
-      ElMessage.success({ message: t('agent.statusChanged', { status: meta.text }), duration: 700 })
-      await fetchAgents()
-    } else {
-      ElMessage.error({ message: t('agent.updateFailedDetail', { msg: formatError(data) }), duration: 5000, offset: 20, showClose: true })
-    }
+    await api.request(adminApi.agents.status(instance.id), { method: 'PUT', body: { status } })
+    instance.status = status
+    ElMessage.success({ message: t('agent.statusChanged', { status: meta.text }), duration: 700 })
+    await fetchAgents()
   } catch (error) {
-    console.error('failed to toggle the agent status:', error)
-    ElMessage.error({ message: t('agent.updateFailedRetry'), duration: 5000, offset: 20, showClose: true })
+    ElMessage.error({ message: t('agent.updateFailedDetail', { msg: error.message || t('agent.updateFailed') }), duration: 5000, offset: 20, showClose: true })
   }
 }
 

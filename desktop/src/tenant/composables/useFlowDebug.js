@@ -2,8 +2,9 @@ import { ref, reactive } from 'vue'
 import i18n from '@/locales'
 
 const t = (key, params) => i18n.global.t(key, params)
-import { getToken, getAuthHeader } from '@/tenant/utils/auth.js'
+import { getToken } from '@/tenant/utils/auth.js'
 import { apiBase } from '@/tenant/config/base.js'
+import { api } from '@/tenant/config/api.js'
 import { runInfo, nodeResults, fillRunInfo, setNodeResult, clearNodeResults } from './runData.js'
 
 /**
@@ -462,11 +463,8 @@ export function useFlowDebug() {
   async function loadBreakpoints(id) {
     if (!id) return
     try {
-      const resp = await fetch(`${apiBase}/admin/flows/${id}/breakpoints`, {
-        headers: { ...getAuthHeader() }
-      })
-      const data = await resp.json()
-      if (data.code === 200 && Array.isArray(data.data?.breakpoints)) {
+      const data = await api.request(`${apiBase}/admin/flows/${id}/breakpoints`)
+      if (Array.isArray(data?.data?.breakpoints)) {
         breakpoints.clear()
         data.data.breakpoints.forEach((nid) => nid && breakpoints.add(nid))
       }
@@ -481,13 +479,10 @@ export function useFlowDebug() {
   // 单条断点即时落库（仅已保存工作流；未保存无 flowId 跳过）
   async function persistBreakpoint(nodeId, on) {
     try {
-      const resp = await fetch(`${apiBase}/admin/flows/${flowId}/breakpoints`, {
+      await api.request(`${apiBase}/admin/flows/${flowId}/breakpoints`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
-        body: JSON.stringify({ node_id: nodeId, on })
+        body: { node_id: nodeId, on }
       })
-      const data = await resp.json()
-      if (data.code !== 200) console.warn(t('flow.debugLog.breakpointSaveFailed'), data.msg)
     } catch (e) {
       console.warn(t('flow.debugLog.breakpointSaveFailed'), e?.message || e)
     }

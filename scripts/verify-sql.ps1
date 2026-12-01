@@ -57,6 +57,7 @@ $steps = @(
     @{ File = 'quota_storage.sql';           Note = 'session-quota columns on quota_configs' }
     @{ File = 'flow_configs.sql';            Note = 'flow run limits (system + tenant rows)' }
     @{ File = 'agent_configs.sql';           Note = 'agent run limits (system + tenant rows)' }
+    @{ File = 'tenant_settings.sql';         Note = 'per-tenant policy switches (platform table)' }
     @{ File = 'llm_provider_presets.sql';    Note = 'shared LLM provider presets' }
     @{ File = 'llm_presets_seed.sql';        Note = 'default presets (idempotent, needs llm_provider_presets)' }
     @{ File = 'tenant_capabilities.sql';     Note = 'per-tenant capability grants' }
@@ -74,6 +75,8 @@ $steps = @(
     @{ File = 'flow_run_identity.sql';       Note = 'adds session_id / user_id to flow_run_records (no-op on an empty DB)' }
     @{ File = 'agent_run_identity.sql';      Note = 'id becomes the run identity in agent_run_records (no-op on an empty DB)' }
     @{ File = 'agent_run_session_index.sql'; Note = 'session_id index on the agent run log (no-op on an empty DB)' }
+    @{ File = 'flow_run_version.sql';        Note = 'flow_version on flow_run_records (no-op on an empty DB)' }
+    @{ File = 'entity_version_counter.sql';  Note = 'last_version high-water mark on the four versioned tables (no-op on an empty DB)' }
     @{ File = 'zz_limit_defaults.sql';       Note = 'system-row defaults for the three limit tables (idempotent)' }
 )
 

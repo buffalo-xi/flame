@@ -20,6 +20,8 @@
     "colSession": "会话",
     "filterThisSession": "筛选此会话",
     "colEntry": "入口",
+    "colVersion": "版本",
+    "versionDraft": "草稿",
     "colStatus": "状态",
     "colDuration": "耗时",
     "colNodes": "节点",

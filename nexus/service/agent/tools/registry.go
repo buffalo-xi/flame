@@ -78,7 +78,10 @@ func ExecuteTool(ctx context.Context, c *Context, name string, args map[string]a
 	// its reply, e.g. DeepSeek's |DSML| marker) would bypass the grant system: even a tool that was never declared could be
 	// executed by writing the marker.
 	if c.AllowedTools != nil && !c.AllowedTools[name] {
-		return nil, fmt.Errorf("tool %s is not granted to agent %s", name, c.AgentName)
+		// Actionable on purpose: the model only reaches this when a skill body (or its own memory of an earlier run) told it
+		// the tool exists, so "not granted" alone invites a retry under another name or a hand-rolled workaround.
+		return nil, fmt.Errorf("tool %s is not granted to this agent; an administrator must grant it in the agent's tool permissions. "+
+			"Do not retry with another name and do not work around it with a different tool", name)
 	}
 
 	if tool, ok := Get(name); ok {

@@ -12,7 +12,11 @@ A code node does not "print" its result into the flow — it hands over **variab
 
 Writing `return` in Python fails at once with `'return' outside function` — the first pitfall most people hit.
 
-The code node only offers the languages the sandbox reports (lua / python / js); `template` is pure Go rendering and appears only on the Result and Progress nodes.
+The language picker lists only what the sandbox reports (lua / python / js), because `template` is pure Go rendering with no
+timeout and no isolation. The runtime still accepts `lang: "template"` on this node: it renders the text and decodes it as the
+output object. Only use it when there is a reason — it keeps working when code execution is disabled for the tenant, and it
+skips a sandbox round trip — and wrap every string value in `json`, otherwise one quote or newline breaks the decode:
+`{"note": {{ json .input.n }}}`.
 
 ## Three hard rules
 
@@ -25,11 +29,11 @@ The code node only offers the languages the sandbox reports (lua / python / js);
 - Copying Lua's `return {...}`: an immediate Python syntax error.
 - Writing `def main(): return {...}` without calling it or assigning `__return__`: the node succeeds with every output empty.
 - Assigning `__return__` inside a function without `global __return__`: it becomes a local name the host never sees.
-- Returning a string or a number instead of an object: `unexpected return type`.
+- Returning a string, a number, a boolean or an array instead of an object: `unexpected return type: <value>` (Lua, Python and JavaScript all behave the same way).
 - Expecting `print(...)` to become the return value: it only reaches the log.
 
 ## Returning nothing still succeeds
 
-With `__return__` left at its default (`None`) the node does not fail — it simply writes nothing. "The node succeeded but the downstream variable is empty" almost always means the return statement never ran, especially when it sits inside an `if` branch.
+With `__return__` left at its default (`None`) the node does not fail — it writes nothing: every declared output keeps its zero value, and the node log gets one `script returned no value` line. JavaScript `undefined` / `null` and a bare Lua `return` behave the same way, while `return 0`, `return false` and a returned array all fail with `unexpected return type`. "The node succeeded but the downstream variable is empty" therefore almost always means the return statement never ran, especially when it sits inside an `if` branch.
 
 For troubleshooting, read `script stderr:` in the run detail: Python's traceback is reproduced there, and its line numbers are the line numbers of your own script in the editor.

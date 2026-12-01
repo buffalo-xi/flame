@@ -1,5 +1,7 @@
 // 导入API基础路径
 import { apiBase } from './base.js';
+import { createClient } from '../../net/client.js';
+import { getToken } from '../utils/auth.js';
 
 // 导入各个模块的API配置
 // import sysApi from './sys.js';
@@ -29,3 +31,14 @@ const apiConfig = {
 };
 
 export default apiConfig;
+
+/**
+ * The tenant-side request client.
+ *
+ * It lives here because every tenant module already imports this file for the endpoint list, and there must
+ * be exactly one instance: a second one would mean a second idea of what a failed response looks like —
+ * which is how fifteen screens ended up testing response.ok before reading the body. See src/net/client.js.
+ *
+ * onUnauthorized is deliberately unset: a 401 in the workbench shows an error, it does not drop the session.
+ */
+export const api = createClient({ getToken });

@@ -15,17 +15,21 @@ This skill covers: deciding whether a workflow is the right shape, what the tool
 | Super agent | `create_flow` → `run_flow` test run → (optional) `grant_agent_tool` | linear flows in one shot; run it, then expose |
 | A person | "Workflows → New" and build on the canvas | every node type (branch / loop / sub-flow) |
 
-Twenty meta tools (category `flow-admin`, super agent only). **Building a complex flow = these tools working together**:
+The meta tools below (categories `flow-admin` + `flow-version` + `flow-endpoint`, super agent only). **Building a complex flow =
+these tools working together**:
 
 | Tool | Role |
 |---|---|
 | `create_flow` | create the entity and assemble the "start → steps" main chain (including `branches` sub-chains and `children` container sub-chains); may declare entry arguments (`arguments`) and expose mcp / rpc endpoints along the way |
 | `update_flow_arguments` | add / update / remove entry arguments: `set` replaces one by name, `remove` deletes, `required` resets the required list |
+| `update_flow_vars` | add / update / remove **flow variables** (`flows.flow_vars`): `set` replaces one by name, `remove` deletes. Declare a flow variable before the `targets` row that writes it — a write to an undeclared name fails the run with `var` |
+| `update_flow_env_vars` | add / update / remove **environment variables** (`flows.env_vars`): `set` merges one name field by field (a missing `value` keeps the stored one), `remove` deletes. Declare the name before the input row that reads it — an undeclared one fails the run with `config`, past `on_error`. Values are write-only (reading is `has_value` only) |
 | `list_flows` | list all workflows in this tenant (including the endpoint protocols already exposed) |
-| `read_flow` | fetch the diagram source by id or name |
+| `read_flow` | fetch the diagram source by id or name, together with the entry-argument (`arguments`), flow-variable (`flow_vars`, `{}` = none declared) and environment-variable (`env_vars`, `{}` = none declared; name / type / description / `has_value` only — **never a value**) declarations |
 | `run_flow` | **test run**: really execute once, returning the overall status plus per-node success or failure (failed nodes carry an error code, stack and logs) |
 | `read_flow_run` | **inspect a run**: per-node inputs / outputs / local variables and error details by `run_id` |
 | `delete_flow` | delete the definition **and everything derived from it** (endpoints, version history and run records all go; unrelease / retract first); echoes the deleted `flow_id` + `flow_name` |
+| `list_flow_endpoints` | **read the endpoint state** (`count`, the exposed protocols, each slot's own switch). Always available and needs no tenant switch — use this instead of probing with `create_flow_endpoint`, which is idempotent but still a write |
 | `create_flow_endpoint` | add the workflow's **MCP** endpoint slot (`protocol=mcp`; a newly created slot is not exposed unless `exposed=true` — and while the flow has no released version the slot is still created unexposed, the answer carrying `release_required`). `protocol=rpc` changes nothing: the RPC slot is created with the flow and only has an exposure switch |
 | `delete_flow_endpoint` | delete the **MCP** slot (retract it first). `protocol=rpc` is refused — it is managed by the flow, so take it offline with `retract_flow_endpoint` or by deprecating the flow |
 | `expose_flow_endpoint` | expose the workflow's `mcp` / `rpc` endpoints to callers outside the tenant; **needs a released version**, so a flow you just created must be released by the user in the console first |
@@ -185,7 +189,7 @@ A step **writes** through `targets` (a container's output / local, or a flow var
 | `type` | the variable's type, same vocabulary as `outputs` |
 | `source_type` | `node` = the container holding this step (`source_ref` = its node id); `flow` = a flow variable |
 | `source_ref` | required for `node`: the container node's id |
-| `source_key` | the variable name to write; **omitted → the outer key** (what the step returns). It must exist in the container's `outputs` / `locals`, or as a flow variable, or the run fails with `output var X not defined` |
+| `source_key` | the variable name to write; **omitted → the outer key** (what the step returns). With `source_type: "node"` it must exist in the container's `outputs` / `locals`, or the run fails with `output var X not defined`; with `"flow"` it must be declared in the flow's `flow_vars` (declare it with `update_flow_vars`), or the run fails with `flow variable X is not declared` — a target never creates a variable |
 
 The outer key is what the step returns, and the two may differ — that is how a script key is mapped onto a differently named
 variable. A name may not appear in both `outputs` and `targets` (`declared in both outputs and targets`).
@@ -211,12 +215,21 @@ reference them is the same (both through `config.inputs`):
 | | Environment variables | Global variables |
 |---|---|---|
 | Scope | a single flow (`flows.env_vars`) | every flow / agent / skill in this tenant |
-| Who creates it | only a person, by hand in the canvas "Variables" panel; tools cannot, so you can only reference an existing one | "Settings → Global variables", maintained by an administrator / operator |
+| Who creates it | a person in the canvas "Variables" panel, or you with `update_flow_env_vars` | "Settings → Global variables", maintained by an administrator / operator |
 | Reference | `{"source_type": "env", "source_key": "<name>"}` | `{"source_type": "global", "source_key": "<name>"}` |
+
+An `env` input row must name a variable that `flows.env_vars` already declares: the name is resolved when the block's inputs
+are, so a guessed one fails the run with a `config` error — which **bypasses `on_error`** and cannot be skipped. Check the
+names `read_flow` returns (`env_vars`), declare the missing one with `update_flow_env_vars`, then wire `source_type: "env"`;
+`validate_flow` reports the mismatch as `input_source` (same code as the other unresolvable rows). A declared name with
+`has_value: false` is a separate problem: the variable exists but nobody filled it in, and the run reads an empty value.
 
 Environment variables have three types: `string` / `number` / `secret`
 (`secret` is never shown in plaintext by the editor; submitting an empty value keeps the old one; it is not exported with an
-asset pack; overwrite installs keep the target tenant's value).
+asset pack; overwrite installs keep the target tenant's value). The same holds for `update_flow_env_vars`: a missing `value`
+keeps the stored one, `value: ""` clears a non-secret, and for a `secret` an empty value means "unchanged" (delete and
+re-add to clear it). A `secret` value you write is stored encrypted but **is already in this conversation** — do not invent
+a credential; leave it empty and let the user fill it in the canvas.
 **The `type: "global"` bridge is removed** — reference global variables directly with `source_type: "global"`.
 
 Global variables have four kinds: `text` / `secret` / `number` / `bool`, and enter `{{ .input.xxx }}` as their native type
@@ -234,7 +247,17 @@ name, and after installing into another tenant the target tenant's value fills i
 A misspelled name **fails hard** and names the variable; it never silently runs empty.
 
 When you do not know which variables this tenant has, call `list_global_vars` first (names / types / descriptions only,
-**never values**) — do not guess.
+**never values**) — do not guess. When the name alone is not enough (checking which endpoint a run will actually call,
+comparing an environment before editing), `read_global_var` returns that one variable's value. A `secret` is withheld unless
+you pass `include_secret: true`, and the value then enters this conversation and the session record: read one only when the
+turn really needs it, and never copy it into a prompt, a config or a document — reference the name.
+
+`update_global_var` writes one (set / delete) and needs the tenant switch `agents_write_global_vars` — **on by default**,
+shown as "allow writing global variables" under Settings → Agent permissions. When it is off the call is refused and
+you must ask the user to turn it on or change the value by hand. A write is tenant-wide and applies on the next run with no
+release step, so prefer a flow environment variable when the value belongs to one flow; an omitted `value` keeps the stored
+one (a `secret` is never wiped by an empty value), and a delete is refused while anything still references the name (flows,
+agents, skills, documents) until you pass `force: true`.
 
 **Two things to watch**:
 
@@ -560,9 +583,11 @@ Four facts you must know:
 - each node carries `input_vars` / `output_vars` / `local_vars` / `extra` (type-specific results such as HTTP status, token
   usage), plus `err_code` / `err_msg` / `err_stack` / `logs` / `retry_count` / `error_action` / `post_error` /
   `handler_error` (the last two are the `on_error` fallbacks' own failures: the node keeps its original code).
-- when a variable is over the limit it degrades to `{"_truncated": true, "_bytes": 12345, "keys": [...]}` — meaning "the keys are
-  all there, the values are too big", not data loss; storage itself truncates each top-level key at 64KB, and `truncated: true`
-  on a node means it was truncated at storage time.
+- variables in a run record pass **two caps**. Storage keeps 64KB **per field** by dropping whole top-level keys (never by
+  cutting a value): the field's `input_vars_truncated` / `output_vars_truncated` / `local_vars_truncated` flag says it
+  happened, and a name missing from the map was dropped at write time - not "the step never wrote it". `read_flow_run` then
+  degrades any field still above **8KB** to `{"_truncated": true, "_bytes": 12345, "keys": [...]}`, whose key list is only
+  what survived storage. `truncated: true` on a node means one of the two fired.
 - `run_id` can also come from the front end's "Run records" list: **records produced by front-end debug runs and by calls from
   other agents are both inspectable**.
 
@@ -570,6 +595,40 @@ Troubleshooting order: `run_flow` gives the `run_id` and the earliest failing no
 `input_vars` (did upstream pass the right values?) and `output_vars` (are the produced values right?) → change `config` against
 the node reference file → `read_flow` to confirm the change landed → `run_flow` again. `inputs` keys must match the flow's
 declared `arguments`; undeclared keys can still be passed, but they never appear in any `source_type=argument` variable.
+
+## Versions: releasing and rolling back
+
+The diagram and everything beside it — entry `arguments`, flow variables, environment-variable declarations, and the run
+settings (timeout / max executions / run records / session memory) — is the workflow's **draft**. Anyone reading the released
+definition (an outside endpoint, a parent flow that runs with `follow_drafts=false`) reads the **current version**, so a change
+takes effect only after a release. The version tools arrive with this skill:
+
+- `list_flow_versions` — the history, which version production runs (`current`), and whether the draft differs from it
+  (`draft_changed`). Read this before naming a version; never guess a number;
+- `read_flow_version` — one version's content, whole, **without touching the draft**: the header plus the frozen name,
+  description, diagram, flow / environment variables, entry arguments and limits. This is how you compare "what production
+  runs" against what you are editing; use `apply_flow_version` only when you really want the old content in the draft. Env
+  variables come back by name / type / `has_value`, never by value;
+- **release** (`release_flow_version`) freezes the draft into a new version and points production at it — a go-live, not a
+  record. It is also what `expose_flow_endpoint` waits for (an exposed entry point only serves a released version), so the order
+  is build → test run → release → expose;
+- **apply** (`apply_flow_version`) loads an older version back into the **draft** and leaves production untouched — that is how
+  you keep editing from an old version. It is not "make production run v2 again"; that is `rollback_flow_version`;
+- **rollback** (`rollback_flow_version`) points production at an older version and leaves the draft untouched;
+- **unrelease** (`unrelease_flow_version`) takes production offline without deleting anything — the prerequisite for deleting the
+  flow or its only version;
+- **delete** (`delete_flow_version`) prunes one historical version; the current one and the last remaining one are refused.
+
+A version number is never reused: the next release takes the entity's high-water mark + 1, so deleting a version does not
+free its number. `vN` names exactly one release — quote it in a release ticket or an audit note and it keeps meaning that
+release.
+
+The three that move production need the tenant switch "allow releasing versions"; apply / delete need "allow editing version
+drafts". When a call is refused, tell the user which switch to turn on (Settings → Agent permissions) instead of trying another
+tool.
+
+Two traps: a **deprecated** flow is read-only, so release / apply are refused until it is normal again; and deleting the flow
+takes its entire version history and run records with it — unrelease and retract first.
 
 ## Endpoints: exposing and granting
 
@@ -595,6 +654,8 @@ declared `arguments`; undeclared keys can still be passed, but they never appear
 | What to change | How |
 |---|---|
 | Entry arguments | `update_flow_arguments` (`set` add/update / `remove` delete / `required` reset the required list) |
+| Flow variables | `update_flow_vars` (`set` add/update / `remove` delete); a declared variable starts each run at its type's zero value, and a `targets` row writing an undeclared name fails with `var` |
+| Environment variables | `update_flow_env_vars` (`set` merges field by field / `remove` delete); an `env` input row reading an undeclared name fails with `config`, past `on_error`. Values are write-only: `read_flow` shows `has_value`, never the value |
 | Name / description / endpoints | there is no rename meta tool: `delete_flow` + `create_flow` to rebuild (the flow id changes; service-credential allowlists are granted against the target id, so old rows silently stop working) |
 | Add nodes (container children / loops / sub-flows) | `create_node` (`parent_node` names the container); or `create_flow`'s `children` |
 | Insert a node mid-chain | `insert_node(edge_id=…)`, atomic, no manual delete-and-reconnect |
@@ -620,7 +681,7 @@ declared `arguments`; undeclared keys can still be passed, but they never appear
 | A config-related error on the very first step | the node's required sub-object is missing: `llm.messages` / `http.url` / `code.script` / `mcp.connection_id` + `tool_name` |
 | `<no value>` in the result | a template field name is misspelled, or `config.inputs` does not declare that variable |
 | Run reports `var path b not found in function params` | the function was entered by an edge instead of a `call`, or `call.args` did not pass that param — the body cannot default it (`input.b or 0` runs too late) |
-| Error "node result not found" | `source_ref` points at a node that does not exist or has not run yet (ids start at `1`, so the first step is `2`) |
+| Error "node result not found" | `source_ref` points at a node that does not exist or has not run yet (ids start at `1`, so the first step is `2`). The message names a container body when that is the cause: a node **inside** a container is a separate scope, so its values never reach a node outside it — have it write to the container's `outputs` (`targets` with `source_ref` = the container id) and read that output instead |
 | `create_edge` reports "target_handle is required" | both handles must be supplied; the tool fills in no defaults. The error already suggests values based on the two nodes' positions — copy them |
 | `create_edge` reports "only one incoming edge allowed" | that entry position already has an edge; use `update_edge` to change the source, or pick another entry position (the old edge is displaced) |
 | `create_edge` reports "cross parent node" | the two nodes have different `parent_node` values — container children can only connect to nodes in the same container |

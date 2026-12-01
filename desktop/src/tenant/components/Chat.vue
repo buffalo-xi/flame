@@ -385,6 +385,7 @@ import { useI18n } from 'vue-i18n'
 import { ElSelect, ElOption, ElInput, ElButton, ElIcon, ElMessage, ElMessageBox } from 'element-plus'
 import { ChatDotRound, Delete, Document, Plus, Close, Top, ArrowRight, ArrowDown, Loading, CircleCheck, CircleClose, MagicStick, VideoPause, CopyDocument, EditPen, WarningFilled, Odometer } from '@element-plus/icons-vue'
 import adminApi from '../config/admin.js'
+import { api } from '../config/api.js'
 import { getToken } from '../utils/auth.js'
 import { renderMarkdown } from '../utils/markdown.js'
 import { sessionContext, requestOpenWsFile } from '../store/sessionContext.js'
@@ -667,16 +668,11 @@ const closeCommands = () => {
 
 const fetchCommands = async () => {
   const agentId = selectedAgentId.value
-  if (!agentId) return
-  const token = getToken()
-  if (!token) return
+  if (!agentId || !getToken()) return
   try {
-    const res = await fetch(adminApi.agents.commands(agentId), {
-      headers: { Authorization: `Bearer ${token}` }
-    })
-    const body = await res.json().catch(() => ({}))
     // 辅助功能：拉不到就保留上一次的列表（本来没有就当作没有命令），不打断对话（发送时后端还会再判一次）
-    if (!res.ok || body.code !== 200) return
+    const body = await api.request(adminApi.agents.commands(agentId)).catch(() => null)
+    if (!body?.data) return
     // 请求期间切换了 agent：这份结果属于上一个 agent，丢掉
     if (selectedAgentId.value !== agentId) return
     commands.value = (body.data && body.data.items) || []
@@ -745,38 +741,25 @@ const onInputKeydown = (e) => {
   }
 }
 
-const reportLoadError = (what, res, body) => {
-  const detail = formatError(body) || (res && !res.ok ? `HTTP ${res.status}` : '')
+// 请求层已经把失败讲清楚了（业务码翻成文案，连不上服务也有文案），这里只补「什么没加载出来」
+const reportLoadError = (what, err) => {
+  const detail = err?.message || ''
   ElMessage.error(detail
     ? t('chat.loadErrorWithDetail', { what, detail })
     : t('chat.loadErrorRetry', { what }))
 }
 
 const fetchAgents = async () => {
+  if (!getToken()) return
   try {
-    const token = getToken()
-    if (!token) return
-    const response = await fetch(adminApi.agents.base, {
+    const body = await api.request(adminApi.agents.base, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`
-      },
-      body: JSON.stringify({ page: 1, limit: -1 })
+      body: { page: 1, limit: -1 }
     })
-    if (!response.ok) {
-      reportLoadError(t('chat.loadAgentsFailed'), response)
-      return
-    }
-    const data = await response.json()
-    if (data.code !== 200) {
-      reportLoadError(t('chat.loadAgentsFailed'), response, data)
-      return
-    }
-    agents.value = data.data.items || []
+    agents.value = body?.data?.items || []
   } catch (e) {
     console.error('load agents failed:', e)
-    ElMessage.error(t('chat.loadAgentsNetError'))
+    reportLoadError(t('chat.loadAgentsFailed'), e)
   }
 }
 
@@ -785,51 +768,29 @@ const fetchSessions = async (keyword = '') => {
     sessions.value = []
     return
   }
+  if (!getToken()) return
   try {
-    const token = getToken()
-    if (!token) return
     const base = adminApi.agents.sessions(selectedAgentId.value)
     const url = keyword ? `${base}?keyword=${encodeURIComponent(keyword)}` : base
-    const response = await fetch(url, {
-      method: 'GET',
-      headers: { 'Authorization': `Bearer ${token}` }
-    })
-    if (!response.ok) {
-      reportLoadError(t('chat.loadSessionsFailed'), response)
-      return
-    }
-    const data = await response.json()
-    if (data.code !== 200) {
-      reportLoadError(t('chat.loadSessionsFailed'), response, data)
-      return
-    }
-    sessions.value = data.data.items || []
+    const data = await api.request(url)
+    sessions.value = data?.data?.items || []
     // 列表和配额一起返回：配额只用于展示（计数可能略滞后，拦不拦由后端 507 决定）
-    if (data.data.sessions_limit !== undefined) {
+    if (data?.data?.sessions_limit !== undefined) {
       sessionsUsed.value = data.data.sessions_used || 0
       sessionsLimit.value = data.data.sessions_limit ?? -1
     }
   } catch (e) {
     console.error('load sessions failed:', e)
-    ElMessage.error(t('chat.loadSessionsNetError'))
+    reportLoadError(t('chat.loadSessionsFailed'), e)
   }
 }
 
 // 获取当前用户最近一条 agent 会话，返回其 agent_id（无则 null）
 const fetchLatestAgent = async () => {
+  if (!getToken()) return null
   try {
-    const token = getToken()
-    if (!token) return null
-    const response = await fetch(adminApi.sessions.latest, {
-      method: 'GET',
-      headers: { 'Authorization': `Bearer ${token}` }
-    })
-    if (!response.ok) return null
-    const data = await response.json()
-    if (data.code === 200 && data.data.session) {
-      return data.data.session.agent_id
-    }
-    return null
+    const data = await api.request(adminApi.sessions.latest)
+    return data?.data?.session ? data.data.session.agent_id : null
   } catch (e) {
     console.error('failed to load recent sessions:', e)
     return null
@@ -858,26 +819,16 @@ const handleAgentChange = async () => {
 const createSession = async () => {
   if (!selectedAgentId.value) return
   try {
-    const token = getToken()
-    if (!token) return
-    const response = await fetch(adminApi.agents.sessions(selectedAgentId.value), {
-      method: 'POST',
-      headers: { 'Authorization': `Bearer ${token}` }
-    })
     // 失败必须说出来：会话数超限返回 507（error=quota.user_sessions_exceeded），
-    // 这里静默 return 会让人以为「新对话」按钮坏了。
-    const data = await response.json().catch(() => ({}))
-    if (!response.ok || data.code !== 200) {
-      reportLoadError(t('chat.createSessionFailed'), response, data)
-      return
-    }
+    // 静默失败会让人以为「新对话」按钮坏了。
+    const data = await api.request(adminApi.agents.sessions(selectedAgentId.value), { method: 'POST' })
     currentSessionId.value = data.data.session_id
     messages.value = []
     clearAttachments()
     fetchSessions()
   } catch (e) {
     console.error('failed to create the session:', e)
-    ElMessage.error(t('chat.createSessionNetError'))
+    reportLoadError(t('chat.createSessionFailed'), e)
   }
 }
 
@@ -897,24 +848,11 @@ const switchSession = async (s) => {
 }
 
 const loadMessages = async (before = '') => {
+  if (!getToken()) return
   try {
-    const token = getToken()
-    if (!token) return
     let url = adminApi.sessions.messages(currentSessionId.value) + '?limit=10'
     if (before) url += '&before=' + encodeURIComponent(before)
-    const response = await fetch(url, {
-      method: 'GET',
-      headers: { 'Authorization': `Bearer ${token}` }
-    })
-    if (!response.ok) {
-      reportLoadError(t('chat.loadMessagesFailed'), response)
-      return
-    }
-    const data = await response.json()
-    if (data.code !== 200) {
-      reportLoadError(t('chat.loadMessagesFailed'), response, data)
-      return
-    }
+    const data = await api.request(url)
     // 历史消息带 duration_ms（后端 session_records.duration_ms）→ 归一化成 durationMs，
     // 与流式期间的本地计时 / SSE duration_ms 共用同一字段名；0/缺失表示没记录，不显示那一行。
     // status/error：被终止或出错的一轮也会有一条 assistant 消息（正文可能为空），
@@ -933,7 +871,7 @@ const loadMessages = async (before = '') => {
     scrollToBottom()
   } catch (e) {
     console.error('load messages failed:', e)
-    ElMessage.error(t('chat.loadMessagesNetError'))
+    reportLoadError(t('chat.loadMessagesFailed'), e)
   }
 }
 
@@ -959,18 +897,9 @@ const deleteSession = (s) => {
     type: 'warning'
   }).then(async () => {
     try {
-      const token = getToken()
-      if (!token) return
-      const response = await fetch(adminApi.sessions.delete(s.id), {
-        method: 'DELETE',
-        headers: { 'Authorization': `Bearer ${token}` }
-      })
+      if (!getToken()) return
       // 删会话是用户腾配额的手段，失败必须说出来：静默失败会让人以为删掉了、额度却没回来
-      const data = await response.json().catch(() => ({}))
-      if (!response.ok || data.code !== 200) {
-        reportLoadError(t('chat.deleteSessionFailed'), response, data)
-        return
-      }
+      await api.request(adminApi.sessions.delete(s.id), { method: 'DELETE' })
       if (currentSessionId.value === s.id) {
         currentSessionId.value = ''
         messages.value = []
@@ -978,7 +907,7 @@ const deleteSession = (s) => {
       fetchSessions()
     } catch (e) {
       console.error('failed to delete the session:', e)
-      ElMessage.error(t('chat.deleteSessionNetError'))
+      reportLoadError(t('chat.deleteSessionFailed'), e)
     }
   }).catch(() => {})
 }
@@ -1161,8 +1090,7 @@ const onFilesPicked = async (e) => {
 // 上传：先落盘再发消息 —— 消息到达时文件必须已经能被工具读到。
 // 新对话上传会顺手建会话（后端返回 session_id），这里接住，保证「文件目录 = 本次对话目录」。
 const uploadAttachments = async (picked) => {
-  const token = getToken()
-  if (!token || !selectedAgentId.value) return
+  if (!getToken() || !selectedAgentId.value) return
   const room = MAX_UPLOAD_FILES - attachments.value.length
   if (room <= 0) {
     ElMessage.warning(t('chat.tooManyFiles', { n: MAX_UPLOAD_FILES }))
@@ -1179,19 +1107,12 @@ const uploadAttachments = async (picked) => {
       fd.append('file', f)
       if (currentSessionId.value) fd.append('session_id', currentSessionId.value)
       try {
-        // 不手动设 Content-Type：multipart 的 boundary 必须由浏览器生成
-        const res = await fetch(adminApi.agents.uploadSessionFile(selectedAgentId.value), {
+        // 不手动设 Content-Type：multipart 的 boundary 必须由浏览器生成（请求层识别 FormData
+        // 后也不会补 JSON 头）
+        const body = await api.request(adminApi.agents.uploadSessionFile(selectedAgentId.value), {
           method: 'POST',
-          headers: { Authorization: `Bearer ${token}` },
           body: fd
         })
-        const body = await res.json().catch(() => ({}))
-        if (!res.ok || body.code !== 200) {
-          // 507：预检可能已经删掉旧产物才判定放不下，先说删了什么，否则文件像凭空消失
-          const n = Array.isArray(body.data && body.data.evicted) ? body.data.evicted.length : 0
-          if (n) ElMessage.warning(t('chat.evicted', { n }))
-          throw new Error(formatError(body) || t('chat.uploadFailed'))
-        }
         const d = body.data || {}
         if (d.session_id && !currentSessionId.value) {
           currentSessionId.value = d.session_id
@@ -1199,6 +1120,9 @@ const uploadAttachments = async (picked) => {
         }
         attachments.value.push({ name: d.name || f.name, path: d.path, size: d.size || f.size })
       } catch (err) {
+        // 507：预检可能已经删掉旧产物才判定放不下，先说删了什么，否则文件像凭空消失
+        const n = Array.isArray(err?.data?.evicted) ? err.data.evicted.length : 0
+        if (n) ElMessage.warning(t('chat.evicted', { n }))
         ElMessage.error(t('chat.uploadFileFailed', {
           name: f.name, msg: err.message || t('chat.uploadFailed')
         }))
@@ -1249,36 +1173,33 @@ const sendMessage = async (text) => {
   streaming.value = true
   scrollToBottom()
 
-  const token = getToken()
-  if (!token) {
+  if (!getToken()) {
     assistantMsg.content = t('chat.notLoggedIn')
     assistantMsg.durationMs = Date.now() - assistantMsg.startedAt
     streaming.value = false
     return
   }
 
-  const body = { message: text }
+  const payload = { message: text }
   if (currentSessionId.value) {
-    body.session_id = currentSessionId.value
+    payload.session_id = currentSessionId.value
   }
   if (files.length) {
-    body.files = files.map((f) => f.path)
+    payload.files = files.map((f) => f.path)
   }
   // 每轮都带：开关只对「本轮调起的子实体」生效，改完立刻对下一轮有效
-  body.follow_drafts = followDrafts.value
+  payload.follow_drafts = followDrafts.value
 
   // 这一轮的连接句柄：stopRun 靠 abort 它来终止本轮（断连 = 停止信号）
   const ctl = new AbortController()
   chatAbort = ctl
   try {
-    const response = await fetch(adminApi.agents.chat(selectedAgentId.value), {
+    // raw：这一轮要自己消费 SSE 流；请求层只负责带上会话头并把 abort 信号透传下去
+    const response = await api.request(adminApi.agents.chat(selectedAgentId.value), {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`
-      },
-      body: JSON.stringify(body),
-      signal: ctl.signal
+      body: payload,
+      signal: ctl.signal,
+      raw: true
     })
 
     if (!response.ok) {
@@ -1356,11 +1277,12 @@ const sendMessage = async (text) => {
         if (data.duration_ms > 0) assistantMsg.durationMs = data.duration_ms
         // 后端说没有可用模型：把输入区同步成「缺模型」状态（探针可能是登录时的旧结果，
         // 例如模型在另一个标签页里被删掉了 —— 这里以后端当场的结果为准）
-        if (data.code === 'llm.no_default_model') llmStatus?.markMissing?.()
-        // 有 code 就用语言包：缺省模型 / 模型未启用这类「配置问题」由后端给稳定编码，界面必须本地化；
-        // 没有 code 的运行时错误保持原文，外面仍包一层「本轮执行失败」。
-        const errText = data.code
-          ? formatError({ error: data.code, params: data.params, msg: data.message })
+        if (data.error === 'llm.no_default_model') llmStatus?.markMissing?.()
+        // 有业务码就用语言包：缺省模型 / 模型未启用这类「配置问题」由后端给稳定编码，界面必须本地化；
+        // 没有码的运行时错误保持原文，外面仍包一层「本轮执行失败」（翻译 message 是另一件事）。
+        // 帧里的 `error` 与 HTTP 信封同名同义：业务码；`message` 是给日志的诊断，不参与本地化。
+        const errText = data.error
+          ? formatError({ error: data.error, params: data.params })
           : (data.message ? t('chat.runError', { msg: data.message }) : '')
         if (errText) {
           assistantMsg.content += '\n' + errText // 留在 content：复制按钮读的是它
@@ -1392,10 +1314,11 @@ const sendMessage = async (text) => {
       if (text) {
         try {
           const payload = JSON.parse(text)
+          // 业务失败带 error（翻译）；传输层失败只有 reason + message（原样显示，见 error-codes.md）。
           const msg = formatError({
             error: payload.error,
             params: payload.params,
-            msg: payload.msg || payload.message
+            message: payload.message
           })
           if (msg) {
             assistantMsg.content = msg

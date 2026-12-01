@@ -231,6 +231,10 @@
                                 :title="$t('agentSettings.mainCoreTitle')">core</span>
                           <span v-if="g.available === false" class="ref-tag warn"
                                 :title="unavailableTitle(g) || $t('agentSettings.unavailableTip')">{{ unavailableLabel(g.unavailable_kind) }}</span>
+                          <!-- Same rule as the picker card: a group stays available while one member still works, and the
+                               draft item only carries a snapshot, so the count comes from the catalog by ref. -->
+                          <span v-else-if="groupBlockedHint(g.ref)" class="ref-tag warn"
+                                :title="$t('agentSettings.groupBlockedCountTip')">{{ $t('agentSettings.groupBlockedCount', { n: groupBlockedHint(g.ref) }) }}</span>
                         </div>
                         <div class="tool-desc" :title="(groupDesc(t, te, g) ? groupDesc(t, te, g) + ' · ' : '') + g.ref">
                           {{ shortText(groupDesc(t, te, g)) || g.ref }}
@@ -317,6 +321,8 @@
                       <span v-if="!c.synthetic && kindOfRef(c.ref) && !inActiveKind(c.ref)" class="ref-tag warn">{{ $t('agentSettings.alreadyIn', { kind: grantKindLabel(kindOfRef(c.ref)) }) }}</span>
                       <span v-if="c.available === false" class="ref-tag warn"
                             :title="unavailableTitle(c) || $t('agentSettings.unavailableTip')">{{ unavailableLabel(c.unavailable_kind) }}</span>
+                      <span v-else-if="blockedCount(c)" class="ref-tag warn"
+                            :title="$t('agentSettings.groupBlockedCountTip')">{{ $t('agentSettings.groupBlockedCount', { n: blockedCount(c) }) }}</span>
                     </div>
                     <div class="tool-desc" :title="groupDesc(t, te, c) || c.ref">
                       {{ shortText(groupDesc(t, te, c)) || (c.synthetic ? $t('agentSettings.syntheticHint') : c.ref) }}
@@ -330,6 +336,8 @@
                        @click.stop="toggleTool(t)">
                     <span class="picker-tool-name" :title="t.description || t.ref">{{ t.label }}</span>
                     <span v-if="shortDesc(t)" class="picker-tool-desc">{{ shortDesc(t) }}</span>
+                    <span v-if="t.available === false" class="ref-tag warn"
+                          :title="unavailableTitle(t) || $t('agentSettings.unavailableTip')">{{ unavailableLabel(t.unavailable_kind) }}</span>
                     <span v-if="kindOfRef(t.ref) && !inActiveKind(t.ref)" class="ref-tag warn">{{ $t('agentSettings.alreadyIn', { kind: grantKindLabel(kindOfRef(t.ref)) }) }}</span>
                     <span v-if="isCovered(t.ref)" class="ref-tag">{{ $t('agentSettings.coveredByGroup') }}</span>
                     <span class="picker-tool-mark">{{ inActiveKind(t.ref) || isCovered(t.ref) ? '✓' : '+' }}</span>
@@ -445,9 +453,8 @@ import { Folder, Tools, Delete } from '@element-plus/icons-vue'
 import adminApi from '../../config/admin.js'
 import { unavailableText } from '../../utils/unavailable'
 import { groupName, groupDesc } from '../../utils/groupText.js'
-import { getToken } from '../../utils/auth.js'
 import { useEscClose } from '../../composables/useEscClose'
-import { formatError } from '../../../locales'
+import { api } from '../../config/api.js'
 
 const props = defineProps({
   visible: { type: Boolean, default: false },
@@ -469,11 +476,6 @@ const emit = defineEmits(['close', 'supervisor-change', 'refresh-list'])
 
 // 脚本侧文案（标签映射、toast、摘要）同样走 t()：切语言后模板重渲染时才会跟着变
 const { t, te } = useI18n()
-
-const authHeaders = () => ({
-  'Content-Type': 'application/json',
-  'Authorization': `Bearer ${getToken()}`
-})
 
 // 调用授权可选项：排除自己（不允许自己调用自己）
 const selectableAgents = computed(() =>
@@ -602,6 +604,10 @@ watch(() => props.visible, async (visible) => {
     window.addEventListener('resize', updateSettingsRect)
     settingsTab.value = 'relations'
     previewVisible.value = false
+    // The tenant switches (Settings -> agent permissions) can be turned off between two openings of this panel, and
+    // keep-alive keeps the instance - so the catalog and the grant draft would still describe the old policy. Drop them
+    // unless the operator has unsaved grant edits: those must survive a close/open.
+    if (!grantsDirty.value) resetToolGrantCache()
     if (props.agentId) await Promise.all([loadRelations(), loadSkillBindings()])
   } else {
     document.removeEventListener('mousedown', handleSettingsPanelOutsideClick)
@@ -673,9 +679,7 @@ const resetToolGrantCache = () => {
 const loadRelations = async (id = props.agentId) => {
   if (!id) return
   try {
-    const res = await fetch(adminApi.agents.relations(id), { headers: authHeaders() })
-    if (!res.ok) return
-    const data = await res.json()
+    const data = await api.request(adminApi.agents.relations(id))
     const selfId = String(id)
     // 过滤自身：不允许自己调用自己（历史数据可能残留自引用）
     props.agent.can_call_ids = (data?.data?.can_call || [])
@@ -751,19 +755,16 @@ const kindLabel = (k) => (KIND_LABEL_KEYS[k] ? t(`agentSettings.${KIND_LABEL_KEY
 // 拉取可引用目录：含天然组 / 预设组 / 自定义组 / 连接（含展开成员）。
 // 按 agent 视角拉取（非超级智能体会隐藏「仅超级智能体可用」的管理类工具），
 // 切换 agent 时按 agentId 重新拉取。
-const loadToolCatalog = async (agentId = '') => {
-  if (toolCatalog.value.length && toolCatalogAgentId === agentId) return
+// force=true skips the per-agent cache: the tenant switches, platform capabilities and connection states can all change
+// while this panel stays mounted (keep-alive), and this catalog is what decides whether a tool looks grantable.
+const loadToolCatalog = async (agentId = '', { force = false } = {}) => {
+  if (!force && toolCatalog.value.length && toolCatalogAgentId === agentId) return
   try {
-    const res = await fetch(adminApi.toolCatalog.list(agentId), { headers: authHeaders() })
-    const body = await res.json().catch(() => ({}))
-    if (body.code === 200) {
-      toolCatalog.value = body.data?.groups || []
-      toolCatalogAgentId = agentId
-    } else {
-      ElMessage.warning(formatError(body) || t('agentSettings.catalogLoadFailed'))
-    }
+    const body = await api.request(adminApi.toolCatalog.list(agentId))
+    toolCatalog.value = body.data?.groups || []
+    toolCatalogAgentId = agentId
   } catch (e) {
-    console.error('failed to load the tool catalog:', e)
+    ElMessage.warning(e.message || t('agentSettings.catalogLoadFailed'))
   }
 }
 
@@ -782,7 +783,8 @@ const UNAVAILABLE_LABEL_KEYS = {
   plugin_policy: 'unavailablePluginPolicy',
   plugin_inactive: 'unavailablePluginInactive',
   connection: 'unavailableConnection',
-  endpoint: 'unavailableEndpoint'
+  endpoint: 'unavailableEndpoint',
+  tenant_policy: 'unavailableTenantPolicy'
 }
 const unavailableLabel = (kind) => t(`agentSettings.${UNAVAILABLE_LABEL_KEYS[kind] || 'unavailableGeneric'}`)
 
@@ -798,6 +800,14 @@ const unavailableFields = (item) => ({
   unavailable_code: item?.unavailable_code || '',
   unavailable_params: item?.unavailable_params || null
 })
+
+// A group card stays "available" while at least one member can still be bound (a version card whose list_*_versions
+// still works is worth granting), so the blocked members are counted here and shown as a card-level hint.
+const blockedCount = (card) => (card?.items || []).filter((t) => t.available === false).length
+
+// The grant draft only carries a display snapshot (no members), so the partial hint is derived from the catalog by ref.
+// Returns 0 when the catalog has not been loaded / the group is gone, which simply renders no badge.
+const groupBlockedHint = (ref) => blockedCount(toolCatalog.value.find((g) => g.ref === ref))
 
 // 按 ref 从目录里找到展示信息（label / 工具数 / 可用性 / 简述）
 const describeRef = (ref, itemType) => {
@@ -837,9 +847,7 @@ const loadToolGrants = async () => {
   toolsLoading.value = true
   try {
     await loadToolCatalog(props.agentId)
-    const res = await fetch(adminApi.agents.toolGrants(props.agentId), { headers: authHeaders() })
-    const body = await res.json().catch(() => ({}))
-    if (body.code !== 200) throw new Error(formatError(body) || t('agentSettings.grantsLoadFailed'))
+    const body = await api.request(adminApi.agents.toolGrants(props.agentId))
     const d = body.data || {}
     grantDraft.value = {
       unrestricted: !!d.unrestricted,
@@ -938,7 +946,13 @@ const pickerCards = computed(() => {
 })
 
 const openGrantPicker = async () => {
-  await loadToolCatalog(props.agentId)
+  // Always re-read the catalog here: this is the moment the operator decides what to grant, and a cached catalog would
+  // offer a tool the tenant (or the platform) has just switched off. The draft's display fields are a snapshot taken in
+  // loadToolGrants, so they are re-derived from the fresh catalog - grant_kind, order and unsaved edits are kept.
+  await loadToolCatalog(props.agentId, { force: true })
+  grantDraft.value.items = grantDraft.value.items.map(
+    (i) => ({ ...i, ...describeRef(i.ref, i.item_type) })
+  )
   grantSearch.value = ''
   pickerFilterKind.value = ''
   pickerKind.value = 'required' // 每次打开都回到第一区，与标签顺序一致
@@ -1066,25 +1080,26 @@ const saveGrants = async () => {
   if (!props.agentId) return
   savingGrants.value = true
   try {
-    const res = await fetch(adminApi.agents.toolGrants(props.agentId), {
+    const body = await api.request(adminApi.agents.toolGrants(props.agentId), {
       method: 'PUT',
-      headers: authHeaders(),
-      body: JSON.stringify({
+      body: {
         unrestricted: grantDraft.value.unrestricted,
         // 只提交 ref：item_type 由服务端按 ref 形态推导（本地那份只用于展示图标/排序）
         grants: grantDraft.value.items.map((i) => ({ grant_kind: i.grant_kind, ref: i.ref }))
-      })
+      }
     })
-    const body = await res.json().catch(() => ({}))
-    if (body.code !== 200) throw new Error(formatError(body) || t('agentSettings.saveFailed'))
     grantsDirty.value = false
     // 授权成功 ≠ 现在就能用：平台闸门在授权之上，别让 toast 传达错的承诺。
+    // 租户开关那一层由服务端数（它读的是当下的 tenant_settings，不受本页目录缓存影响）。
+    const tenantBlocked = Number(body?.data?.tenant_policy_blocked || 0)
     // 只数平台侧（能力 / 插件授权）—— 租户自己那层（未启用插件、连接停用）用户当场就能修。
     const platformBlocked = grantDraft.value.items.filter(
       (i) => i.grant_kind !== 'deny' && i.unavailable_kind
         && (i.unavailable_kind === 'capability' || i.unavailable_kind === 'plugin_policy')
     ).length
-    if (platformBlocked) {
+    if (tenantBlocked) {
+      ElMessage.warning(t('agentSettings.grantsSavedTenantPolicyBlocked', { n: tenantBlocked }))
+    } else if (platformBlocked) {
       ElMessage.success(t('agentSettings.grantsSavedPlatformBlocked', { n: platformBlocked }))
     } else {
       ElMessage.success(t('agentSettings.grantsSaved'))
@@ -1132,9 +1147,8 @@ const togglePreviewCollapse = (ref) => {
 const loadEffectiveInfo = async () => {
   if (!props.agentId) { previewData.value = null; return }
   try {
-    const res = await fetch(adminApi.agents.effectiveTools(props.agentId), { headers: authHeaders() })
-    const body = await res.json().catch(() => ({}))
-    if (body.code === 200) previewData.value = body.data || null
+    const body = await api.request(adminApi.agents.effectiveTools(props.agentId))
+    previewData.value = body.data || null
   } catch (e) {
     console.error('failed to load the effective tools:', e)
   }
@@ -1191,13 +1205,10 @@ const saveRelations = async () => {
   if (!props.agentId) return // 未创建：等创建时统一落库
   const f = props.agent
   try {
-    const res = await fetch(adminApi.agents.relations(props.agentId), {
+    await api.request(adminApi.agents.relations(props.agentId), {
       method: 'PUT',
-      headers: authHeaders(),
-      body: JSON.stringify({ can_call_ids: f.can_call_ids, called_by_ids: f.called_by_ids })
+      body: { can_call_ids: f.can_call_ids, called_by_ids: f.called_by_ids }
     })
-    const body = await res.json().catch(() => ({}))
-    if (body.code !== 200) throw new Error(formatError(body) || t('agentSettings.relationsSaveFailed'))
   } catch (e) {
     ElMessage.error(e.message || t('agentSettings.relationsSaveFailed'))
     // 落库失败 → 回到服务端的真实状态，别让 tag 与服务端漂移
@@ -1228,16 +1239,10 @@ const skillTagClass = (s) => ({
 const loadSkillBindings = async (id = props.agentId) => {
   if (!id) return
   try {
-    const [sres, bres] = await Promise.all([
-      fetch(adminApi.skills.base, {
-        method: 'POST',
-        headers: authHeaders(),
-        body: JSON.stringify({ page: 1, limit: -1 })
-      }),
-      fetch(adminApi.agents.skillBindings(id), { headers: authHeaders() })
+    const [sbody, bbody] = await Promise.all([
+      api.request(adminApi.skills.base, { method: 'POST', body: { page: 1, limit: -1 } }),
+      api.request(adminApi.agents.skillBindings(id))
     ])
-    const sbody = await sres.json().catch(() => ({}))
-    const bbody = await bres.json().catch(() => ({}))
     // 全量展示：租户级 + 各 agent 私有 + 已废弃，可绑定性由 isBindableSkill 判定
     allSkills.value = sbody?.data?.items || []
     boundSkillIds.value = bbody?.data?.skill_ids || []
@@ -1251,13 +1256,10 @@ const loadSkillBindings = async (id = props.agentId) => {
 const saveSkillBindings = async () => {
   if (!props.agentId) return // 未创建：技能绑定需要 agent id
   try {
-    const res = await fetch(adminApi.agents.skillBindings(props.agentId), {
+    await api.request(adminApi.agents.skillBindings(props.agentId), {
       method: 'PUT',
-      headers: authHeaders(),
-      body: JSON.stringify({ skill_ids: boundSkillIds.value })
+      body: { skill_ids: boundSkillIds.value }
     })
-    const body = await res.json().catch(() => ({}))
-    if (body.code !== 200) throw new Error(formatError(body) || t('agentSettings.skillBindSaveFailed'))
   } catch (e) {
     ElMessage.error(e.message || t('agentSettings.skillBindSaveFailed'))
     await loadSkillBindings() // 落库失败 → 回到服务端的真实状态，别让本地勾选与服务端漂移
@@ -1307,13 +1309,10 @@ const saveSkillDiscovery = async (val) => {
   if (!props.agentId) return // 未创建：随创建流程一起落库
   const next = !!val
   try {
-    const res = await fetch(adminApi.agents.update + props.agentId, {
+    await api.request(adminApi.agents.update + props.agentId, {
       method: 'PUT',
-      headers: authHeaders(),
-      body: JSON.stringify({ ...props.agent, skill_discovery: next })
+      body: { ...props.agent, skill_discovery: next }
     })
-    const body = await res.json().catch(() => ({}))
-    if (body.code !== 200) throw new Error(formatError(body) || t('agentSettings.saveFailed'))
     ElMessage.success(next ? t('agentSettings.discoveryOn') : t('agentSettings.discoveryOff'))
   } catch (e) {
     props.agent.skill_discovery = !next // 回滚开关
@@ -1354,13 +1353,10 @@ const saveDefaultLanguage = async (val) => {
   if (!props.agentId) return
   const tag = val || ''
   try {
-    const res = await fetch(adminApi.agents.update + props.agentId, {
+    await api.request(adminApi.agents.update + props.agentId, {
       method: 'PUT',
-      headers: authHeaders(),
-      body: JSON.stringify({ ...props.agent, default_language: tag })
+      body: { ...props.agent, default_language: tag }
     })
-    const body = await res.json().catch(() => ({}))
-    if (body.code !== 200) throw new Error(formatError(body) || t('agentSettings.saveFailed'))
     // Keep the local copy in sync: the next rename / description save echoes {...agent} and would otherwise undo this.
     props.agent.default_language = tag
     ElMessage.success(t('agentSettings.langSaved'))
@@ -1377,13 +1373,10 @@ const saveSupervisor = async (val) => {
   if (!props.agentId) return // 未创建：随创建流程一起落库
   const next = !!val
   try {
-    const res = await fetch(adminApi.agents.update + props.agentId, {
+    await api.request(adminApi.agents.update + props.agentId, {
       method: 'PUT',
-      headers: authHeaders(),
-      body: JSON.stringify({ ...props.agent, is_supervisor: next })
+      body: { ...props.agent, is_supervisor: next }
     })
-    const body = await res.json().catch(() => ({}))
-    if (body.code !== 200) throw new Error(formatError(body) || t('agentSettings.saveFailed'))
     emit('supervisor-change', next)
     if (next) {
       // 后端在 SetSupervisor 里已经把起步套件补齐（core 工具组 + 不限制工具 +

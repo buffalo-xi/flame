@@ -222,8 +222,9 @@ import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete } from '@element-plus/icons-vue'
 import HistoryDetailPanel from './HistoryDetailPanel.vue'
-import { getAuthHeader } from '@/tenant/utils/auth.js'
 import adminApi from '@/tenant/config/admin.js'
+import { api } from '@/tenant/config/api.js'
+import { readJson } from '@/net/client.js'
 import { userOptions, userOptionLabel, ensureUserOptions } from './settings/useUsers.js'
 import { formatError } from '../../locales'
 
@@ -367,13 +368,8 @@ const hasCondition = () => !!(filter.agentId || filter.userId || filter.sessionI
 
 const loadAgents = async () => {
   try {
-    const resp = await fetch(adminApi.agents.base, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
-      body: JSON.stringify({ page: 1, limit: -1 })
-    })
-    const data = await resp.json()
-    if (data.code === 200) agents.value = data.data?.items || []
+    const data = await api.request(adminApi.agents.base, { method: 'POST', body: { page: 1, limit: -1 } })
+    agents.value = data.data?.items || []
   } catch {
     // A missing agent list does not break the page: rows still show the agent id.
   }
@@ -384,9 +380,7 @@ const fetchPage = async (reset) => {
   params.set('limit', String(PAGE_SIZE))
   params.set('offset', String(reset ? 0 : offset.value))
 
-  const resp = await fetch(adminApi.agentHistory(params.toString()), { headers: { ...getAuthHeader() } })
-  const data = await resp.json()
-  if (data.code !== 200) throw new Error(formatError(data) || t('agentHistory.queryFailed'))
+  const data = await api.request(adminApi.agentHistory(params.toString()))
 
   const page = data.data?.items || []
   total.value = data.data?.total || 0
@@ -453,13 +447,8 @@ const openDetail = async (row) => {
   detail.value = null
   detailVisible.value = true
   try {
-    const resp = await fetch(adminApi.agentHistoryDetail(row.id), { headers: { ...getAuthHeader() } })
-    const data = await resp.json()
-    if (data.code === 200) {
-      detail.value = data.data.run
-    } else {
-      ElMessage.error(formatError(data) || t('agentHistory.detailFailed'))
-    }
+    const data = await api.request(adminApi.agentHistoryDetail(row.id))
+    detail.value = data.data.run
   } catch (e) {
     ElMessage.error(e?.message || t('agentHistory.detailFailed'))
   }
@@ -477,12 +466,7 @@ const deleteOne = async (row) => {
   } catch { return }
 
   try {
-    const resp = await fetch(adminApi.agentHistoryDelete(row.id), {
-      method: 'DELETE',
-      headers: { ...getAuthHeader() }
-    })
-    const data = await resp.json()
-    if (data.code !== 200) throw new Error(formatError(data) || t('agentHistory.deleteFailed'))
+    await api.request(adminApi.agentHistoryDelete(row.id), { method: 'DELETE' })
 
     // Drop the row locally, then refill one page: a plain reload would throw the user back to the top.
     // This table is the run log only, so nothing is removed from the conversation.
@@ -524,12 +508,7 @@ const cleanup = async () => {
   } catch { return }
 
   try {
-    const resp = await fetch(adminApi.agentHistory(buildParams().toString()), {
-      method: 'DELETE',
-      headers: { ...getAuthHeader() }
-    })
-    const data = await resp.json()
-    if (data.code !== 200) throw new Error(formatError(data) || t('agentHistory.cleanupFailed'))
+    const data = await api.request(adminApi.agentHistory(buildParams().toString()), { method: 'DELETE' })
     ElMessage.success(t('agentHistory.cleanupDone', { count: data.data?.deleted ?? 0 }))
     reload()
   } catch (e) {
@@ -547,15 +526,13 @@ const spanText = () => {
 
 const exportCsv = async () => {
   try {
-    const resp = await fetch(adminApi.agentHistoryExport(buildParams().toString()), {
-      headers: { ...getAuthHeader() }
-    })
-    // A backend error comes back as a JSON envelope (HTTP 200 + code 400): check the type before treating
-    // the body as a file, otherwise an error JSON gets saved as an empty .csv.
+    // raw：成功时响应体是 csv，不能按 JSON 解析
+    const resp = await api.request(adminApi.agentHistoryExport(buildParams().toString()), { raw: true })
+    // A failure answers with the JSON envelope (400 + `error`): check the type before treating the body as
+    // a file, otherwise an error body gets saved as an empty .csv.
     const ct = resp.headers.get('content-type') || ''
     if (!ct.includes('csv')) {
-      const data = await resp.json()
-      throw new Error(formatError(data) || t('agentHistory.exportFailed'))
+      throw new Error(formatError(await readJson(resp)) || t('agentHistory.exportFailed'))
     }
     const blob = await resp.blob()
     const url = URL.createObjectURL(blob)

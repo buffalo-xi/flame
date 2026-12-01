@@ -581,6 +581,212 @@ func (r *PostgresRepository) UpdateFlowArguments(authInfo *auth.AuthInfo, id str
 	return tx.Commit()
 }
 
+// UpdateFlowVars replaces only flow_vars (the flow-variable declaration). Name / description / diagram / arguments / limits /
+// breakpoints are untouched; unlike arguments, no endpoint schema derives from it - a flow variable is internal state, not a
+// caller-facing parameter. Same state gate as UpdateFlowDiagram / UpdateFlowArguments (a deprecated flow is refused).
+func (r *PostgresRepository) UpdateFlowVars(authInfo *auth.AuthInfo, id string, flowVars xsql.JSONB) error {
+	tx, err := db.DB.Begin()
+	if err != nil {
+		return err
+	}
+
+	var curStatus int
+	if err := tx.QueryRow(`SELECT status FROM `+authInfo.Schema+`.flows WHERE id = $1`, id).Scan(&curStatus); err != nil {
+		tx.Rollback()
+		return err
+	}
+	if !models.IsModifiable(curStatus) {
+		tx.Rollback()
+		return fmt.Errorf("this workflow is deprecated and cannot be saved; switch it back to the editing state first")
+	}
+
+	result, err := tx.Exec(`UPDATE `+authInfo.Schema+`.flows SET flow_vars = $1, updated_by = $2, updated_at = NOW() WHERE id = $3`,
+		flowVars, xsql.UUID(authInfo.ID), id)
+	if err != nil {
+		tx.Rollback()
+		return err
+	}
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		tx.Rollback()
+		return err
+	}
+	if rowsAffected == 0 {
+		tx.Rollback()
+		return sql.ErrNoRows
+	}
+
+	return tx.Commit()
+}
+
+// UpdateFlowEnvVars patches env_vars (the environment-variable table) with set / remove. Name / description / diagram /
+// arguments / flow_vars / limits are untouched; no endpoint schema derives from it. Same state gate as the other narrow
+// updates (a deprecated flow is refused).
+//
+// Read-modify-write rather than a plain column write, and FOR UPDATE: the caller is a tool that only ever saw the
+// projection (name / type / description / has_value), so it cannot send back the values of the names it did not touch, and
+// two writes interleaving read-then-write would silently drop one of them. The stored ciphertext is never decrypted here -
+// SealEnvVars only encrypts values that are still plaintext, so an untouched secret is rewritten byte for byte.
+func (r *PostgresRepository) UpdateFlowEnvVars(authInfo *auth.AuthInfo, id string, set json.RawMessage, remove []string) error {
+	tx, err := db.DB.Begin()
+	if err != nil {
+		return err
+	}
+
+	var curStatus int
+	var curEnvVars xsql.JSONB
+	if err := tx.QueryRow(`SELECT status, env_vars FROM `+authInfo.Schema+`.flows WHERE id = $1 FOR UPDATE`, id).Scan(&curStatus, &curEnvVars); err != nil {
+		tx.Rollback()
+		return err
+	}
+	if !models.IsModifiable(curStatus) {
+		tx.Rollback()
+		return fmt.Errorf("this workflow is deprecated and cannot be saved; switch it back to the editing state first")
+	}
+
+	patched, err := patchEnvVars(jsonbBytes(curEnvVars), set, remove)
+	if err != nil {
+		tx.Rollback()
+		return err
+	}
+	sealed, err := secureval.SealEnvVars(patched)
+	if err != nil {
+		tx.Rollback()
+		return err
+	}
+
+	result, err := tx.Exec(`UPDATE `+authInfo.Schema+`.flows SET env_vars = $1, updated_by = $2, updated_at = NOW() WHERE id = $3`,
+		xsql.JSONB{Data: json.RawMessage(sealed)}, xsql.UUID(authInfo.ID), id)
+	if err != nil {
+		tx.Rollback()
+		return err
+	}
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		tx.Rollback()
+		return err
+	}
+	if rowsAffected == 0 {
+		tx.Rollback()
+		return sql.ErrNoRows
+	}
+
+	return tx.Commit()
+}
+
+// patchEnvVars applies a set / remove patch to a stored env_vars document and returns the new document.
+//
+// The merge rules exist because the caller cannot see a stored value (the tool projection drops it), so "replace the entry
+// wholesale" would wipe every value the patch does not repeat:
+//   - a name the patch does not mention keeps its stored entry byte for byte, ciphertext included;
+//   - a set entry without a "value" key keeps the stored value, for every type - changing a description must not clear a
+//     string variable the caller cannot read back;
+//   - a set entry whose value is empty keeps the stored value when both the old and the new type are secret, matching the
+//     console rule "an empty secret means unchanged" (clearing a secret means delete + re-add);
+//   - a type change drops the stored value unless the patch supplies one: a sealed secret carried into a string entry would
+//     otherwise be read as ciphertext text by the run.
+//
+// The name is used verbatim: the runtime looks env vars up as one exact key.
+func patchEnvVars(oldRaw, setRaw []byte, remove []string) ([]byte, error) {
+	top := map[string]json.RawMessage{}
+	if len(oldRaw) > 0 {
+		if err := json.Unmarshal(oldRaw, &top); err != nil {
+			return nil, fmt.Errorf("the stored env_vars is not a JSON object: %w", err)
+		}
+	}
+	if top == nil {
+		top = map[string]json.RawMessage{}
+	}
+	for _, name := range remove {
+		delete(top, name)
+	}
+	if len(setRaw) > 0 {
+		var set map[string]json.RawMessage
+		if err := json.Unmarshal(setRaw, &set); err != nil {
+			return nil, fmt.Errorf("set is not a JSON object: %w", err)
+		}
+		for name, incoming := range set {
+			merged, err := mergeEnvVarEntry(top[name], incoming)
+			if err != nil {
+				return nil, fmt.Errorf("environment variable %s: %w", name, err)
+			}
+			top[name] = merged
+		}
+	}
+	out, err := json.Marshal(top)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// mergeEnvVarEntry folds one set entry into the stored entry of the same name (which may be absent). The merge rules are
+// documented on patchEnvVars; has_value is an outbound field and is dropped here so a caller echoing read_flow cannot write it.
+func mergeEnvVarEntry(oldRaw, newRaw json.RawMessage) (json.RawMessage, error) {
+	fields := map[string]json.RawMessage{}
+	if err := json.Unmarshal(newRaw, &fields); err != nil {
+		return nil, fmt.Errorf(`the declaration must be an object like {"type":"secret","description":"ci token"}: %w`, err)
+	}
+	delete(fields, "has_value")
+
+	var oldFields map[string]json.RawMessage
+	if len(oldRaw) > 0 {
+		if err := json.Unmarshal(oldRaw, &oldFields); err != nil {
+			oldFields = nil // the flat legacy form: nothing structured to merge from
+		}
+	}
+	oldType := envVarJSONString(oldFields["type"])
+	newType := envVarJSONString(fields["type"])
+	if newType == "" {
+		newType = oldType
+	}
+	if newType == "" {
+		newType = "string"
+	}
+	if !json.Valid(fields["type"]) || envVarJSONString(fields["type"]) == "" {
+		fields["type"] = mustJSONString(newType)
+	}
+
+	oldValue, hasOldValue := oldFields["value"]
+	newValue, hasNewValue := fields["value"]
+	sameType := oldFields != nil && oldType == newType
+	switch {
+	case !hasNewValue:
+		if sameType && hasOldValue {
+			fields["value"] = oldValue
+		}
+	case envVarJSONString(newValue) == "" && sameType && oldType == "secret" && hasOldValue:
+		fields["value"] = oldValue
+	}
+
+	out, err := json.Marshal(fields)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// envVarJSONString reads one field of an entry as a string ("" for absent / non-string).
+func envVarJSONString(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return ""
+	}
+	return s
+}
+
+// mustJSONString encodes a string as a JSON string literal.
+func mustJSONString(s string) json.RawMessage {
+	b, err := json.Marshal(s)
+	if err != nil {
+		return json.RawMessage(`""`)
+	}
+	return b
+}
+
 // ErrHasExposedEndpoint means the workflow still has an endpoint that is exposed to the outside, so it cannot be
 // deleted.
 //

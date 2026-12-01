@@ -1,8 +1,11 @@
 package repository
 
 import (
+	"context"
+
 	"flame/nexus/shared/auth"
 	"flame/nexus/shared/models"
+	"flame/nexus/shared/storage"
 )
 
 // ListAgentsRequest holds the agent list request parameters.
@@ -50,4 +53,23 @@ type Repository interface {
 	// SetSupervisor sets an agent's super-privilege attribute (single-column UPDATE).
 	// Revoking is refused for the "last supervisor" (otherwise the tenant permanently loses its management surface).
 	SetSupervisor(authInfo *auth.AuthInfo, agentID string, isSupervisor bool) error
+
+	// ---- versions (agent_versions) ----
+	//
+	// Shared by the console handlers and the model tools (list / release / rollback / unrelease / apply / delete):
+	// one snapshot transaction, so the two surfaces cannot drift. Status gates live inside the locked transaction.
+
+	// ListAgentVersions returns the history, newest first, without file bodies. Readable on a deprecated agent.
+	ListAgentVersions(authInfo *auth.AuthInfo, agentID string) ([]AgentVersion, error)
+	// ReleaseAgentVersion freezes the draft into a new version and moves the production pointer in one transaction.
+	ReleaseAgentVersion(ctx context.Context, st storage.Storage, authInfo *auth.AuthInfo, inst *models.Agent, note string) (*AgentVersion, error)
+	// ApplyAgentVersion writes a version back into the draft; production is untouched. Returns the warnings to surface
+	// (missing files, private skills kept because they are newer than the version).
+	ApplyAgentVersion(ctx context.Context, st storage.Storage, authInfo *auth.AuthInfo, inst *models.Agent, version int) ([]string, error)
+	// RollbackAgentVersion moves only the production pointer; the draft is untouched.
+	RollbackAgentVersion(authInfo *auth.AuthInfo, agentID string, version int) error
+	// UnreleaseAgentVersion clears only the production pointer and returns the version that went offline.
+	UnreleaseAgentVersion(authInfo *auth.AuthInfo, agentID string) (int, error)
+	// DeleteAgentVersion prunes one historical version; the current version and the only remaining one are refused.
+	DeleteAgentVersion(ctx context.Context, st storage.Storage, authInfo *auth.AuthInfo, inst *models.Agent, version int) error
 }

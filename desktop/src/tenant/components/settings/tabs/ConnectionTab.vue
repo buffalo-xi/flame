@@ -224,7 +224,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, Plus, Edit, Delete, Close, Check, ArrowRight, Hide, View } from '@element-plus/icons-vue'
 import SidePanel from '../SidePanel.vue'
 import { useSidePanelContext } from '../useSidePanel.js'
-import { authHeaders, checkBizOk } from '../http.js'
+import { api } from '../../../config/api.js'
 import { maskEnv } from '../format.js'
 import { formatDateTime } from '@/utils/datetime.js'
 
@@ -324,13 +324,10 @@ const formatArgs = (args) => {
 const fetchConnections = async () => {
   loading.value = true
   try {
-    const response = await fetch(props.api.base, {
+    const data = await api.request(props.api.base, {
       method: 'POST',
-      headers: authHeaders(true),
-      body: JSON.stringify({ page: 1, limit: -1, sort_by: ['name'], sort_order: ['desc'] })
+      body: { page: 1, limit: -1, sort_by: ['name'], sort_order: ['desc'] }
     })
-    if (!response.ok) throw new Error(t('settings.connection.loadFailed', { title: props.title }))
-    const data = await response.json()
     const items = data?.data?.items || []
     // 为每个连接附加 UI 状态
     items.forEach((s) => {
@@ -362,13 +359,11 @@ watch(() => props.active, (active) => {
 
 const fetchToolCount = async (conn) => {
   try {
-    const response = await fetch(props.api.tools(conn.id), { headers: authHeaders() })
-    if (response.ok) {
-      const data = await response.json()
-      const tools = data?.data?.items || data?.data || []
-      conn._tools = Array.isArray(tools) ? tools : []
-      conn._toolCount = conn._tools.length
-    }
+    // 工具数量只是卡片上的摘要：拿不到就留空，不弹错
+    const data = await api.request(props.api.tools(conn.id))
+    const tools = data?.data?.items || data?.data || []
+    conn._tools = Array.isArray(tools) ? tools : []
+    conn._toolCount = conn._tools.length
   } catch (e) {
     conn._toolCount = undefined
   }
@@ -377,12 +372,7 @@ const fetchToolCount = async (conn) => {
 const refreshTools = async (conn) => {
   conn._refreshing = true
   try {
-    const response = await fetch(props.api.refreshTools(conn.id), {
-      method: 'POST',
-      headers: authHeaders()
-    })
-    if (!response.ok) throw new Error(t('settings.connection.refreshFailed'))
-    await checkBizOk(response)
+    await api.request(props.api.refreshTools(conn.id), { method: 'POST' })
     ElMessage.success({ message: t('settings.connection.toolsRefreshed'), duration: 1000 })
     await fetchToolCount(conn)
   } catch (error) {
@@ -398,13 +388,10 @@ const refreshTools = async (conn) => {
 // 卡片按钮调用：轻量状态切换并刷新工具
 const setEnabled = async (conn, enabled) => {
   try {
-    const response = await fetch(`${props.api.update}${conn.id}/enabled`, {
+    await api.request(`${props.api.update}${conn.id}/enabled`, {
       method: 'PUT',
-      headers: authHeaders(true),
-      body: JSON.stringify({ is_active: enabled })
+      body: { is_active: enabled }
     })
-    if (!response.ok) throw new Error(t('settings.connection.netError'))
-    await checkBizOk(response)
     conn.is_active = enabled
     await fetchToolCount(conn)
     ElMessage.success(enabled ? t('settings.connection.enabledAndRefreshed') : t('settings.connection.disabled'))
@@ -545,20 +532,11 @@ const saveConnection = async () => {
 
   loading.value = true
   try {
-    const response = current.value
-      ? await fetch(`${props.api.update}${current.value.id}`, {
-          method: 'PUT',
-          headers: authHeaders(true),
-          body: JSON.stringify(payload)
-        })
-      : await fetch(props.api.create, {
-          method: 'POST',
-          headers: authHeaders(true),
-          body: JSON.stringify(payload)
-        })
-
-    if (!response.ok) throw new Error(t('settings.connection.saveFailed', { title: props.title }))
-    await checkBizOk(response)
+    if (current.value) {
+      await api.request(`${props.api.update}${current.value.id}`, { method: 'PUT', body: payload })
+    } else {
+      await api.request(props.api.create, { method: 'POST', body: payload })
+    }
     ElMessage.success({
       message: current.value
         ? t('settings.connection.updated', { title: props.title })
@@ -592,11 +570,7 @@ const removeConnection = async (svc) => {
   }
   loading.value = true
   try {
-    const response = await fetch(`${props.api.delete}${svc.id}`, {
-      method: 'DELETE',
-      headers: authHeaders()
-    })
-    if (!response.ok) throw new Error(t('settings.connection.deleteFailed', { title: props.title }))
+    await api.request(`${props.api.delete}${svc.id}`, { method: 'DELETE' })
     ElMessage.success({ message: t('settings.connection.deleted', { title: props.title }), duration: 700 })
     await fetchConnections()
   } catch (error) {

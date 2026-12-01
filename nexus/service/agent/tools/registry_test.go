@@ -303,7 +303,7 @@ func TestSupervisorCoreGrantRefsAreGroups(t *testing.T) {
 	}
 }
 
-// The core trade-off must be pinned, otherwise the conclusion "browser / the four on-demand groups must not be resident" gets
+// The core trade-off must be pinned, otherwise the conclusion "browser / the five on-demand groups must not be resident" gets
 // silently overturned.
 // These are the entire source of the "save the super agent's context" gain (37 -> 20 tools); think it through before changing them.
 func TestSupervisorCoreExcludesOnDemandGroups(t *testing.T) {
@@ -317,15 +317,16 @@ func TestSupervisorCoreExcludesOnDemandGroups(t *testing.T) {
 	if core["builtin:browser"] {
 		t.Error("builtin:browser must not be resident in core")
 	}
-	// Of the five management groups only agent-admin is resident (the super agent's bootstrap: being able to create agents is what
+	// Of the six management groups only agent-admin is resident (the super agent's bootstrap: being able to create agents is what
 	// lets it raise other working surfaces).
-	// The other four follow skills: they appear only after use_skill activates a skill that declares them (a binding itself produces
-	// no tools).
+	// The other five follow skills: they appear only after use_skill activates a skill that declares them (a binding itself produces
+	// no tools). agent-version follows agent-authoring - versioning an agent is the last step of building it.
 	if !core["builtin:agent-admin"] {
 		t.Error("builtin:agent-admin must be resident (the super agent's bootstrap capability)")
 	}
-	for _, ref := range []string{"builtin:skill-own", "builtin:skill-admin",
-		"builtin:tool-grant", "builtin:custom-tool", "builtin:flow-admin"} {
+	for _, ref := range []string{"builtin:skill-own", "builtin:skill-admin", "builtin:skill-version",
+		"builtin:tool-grant", "builtin:custom-tool", "builtin:custom-tool-version", "builtin:flow-admin",
+		"builtin:flow-version", "builtin:agent-version", "builtin:agent-endpoint", "builtin:flow-endpoint"} {
 		if core[ref] {
 			t.Errorf("%q must not be resident in core (it follows skills and is activated on demand)", ref)
 		}

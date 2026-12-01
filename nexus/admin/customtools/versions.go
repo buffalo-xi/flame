@@ -194,11 +194,11 @@ func ReleaseToolVersion(c *gin.Context) {
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	// Lock the entity row: release serialises with apply / delete version, and a status change
-	// in the middle of a release is blocked too
-	var status int
-	if err := tx.QueryRow(`SELECT status FROM `+info.Schema+`.custom_tools WHERE id = $1 FOR UPDATE`, t.ID).
-		Scan(&status); err != nil {
+	// Lock the entity row: release serialises with apply / delete version, a status change in the middle of a release
+	// is blocked too, and last_version is read under the same lock so two releases cannot take the same number.
+	var status, lastVersion int
+	if err := tx.QueryRow(`SELECT status, last_version FROM `+info.Schema+`.custom_tools WHERE id = $1 FOR UPDATE`, t.ID).
+		Scan(&status, &lastVersion); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			errToolNotFound(c)
 			return
@@ -211,9 +211,9 @@ func ReleaseToolVersion(c *gin.Context) {
 		return
 	}
 
-	var next int
-	if err := tx.QueryRow(`SELECT COALESCE(MAX(version),0)+1 FROM `+toolVersionTable(info.Schema)+
-		` WHERE tool_id = $1`, t.ID).Scan(&next); err != nil {
+	// last_version, not MAX(version): a pruned row must not hand its number to different content later.
+	next := lastVersion + 1
+	if _, err := tx.Exec(`UPDATE `+info.Schema+`.custom_tools SET last_version = $2 WHERE id = $1`, t.ID, next); err != nil {
 		xhttp.ErrCode(c, "common.internal", nil, err.Error(), "")
 		return
 	}
@@ -530,12 +530,13 @@ func UnreleaseToolVersion(c *gin.Context) {
 	xhttp.OkJSON(c, "Success", gin.H{"version": version}, "")
 }
 
-// The current version is always rejected - it is the definition source of live calls; the only
-// version is rejected too (there is nothing to switch to).
+// The current version is always rejected - it is the definition source of live calls; the last
+// remaining version is rejected too, released or not (an empty history has nothing to roll back to).
 //
-// The order is directory first, row second: with the row gone the directory can be re-released
-// to fill the hole, while a row without a directory would make the next release hit
-// ErrVersionExists (numbers are never reused, so MAX+1 lands exactly on that hole).
+// The order is directory first, row second: a row without its directory is a version that cannot be
+// rolled back to (the files are what a rollback reads), while a directory left behind by a failed
+// delete is invisible garbage - and it cannot collide with a future release, because numbers are
+// never reused (next = last_version + 1).
 func DeleteToolVersion(c *gin.Context) {
 	info, ok := mustAuth(c)
 	if !ok {
@@ -586,18 +587,20 @@ func DeleteToolVersion(c *gin.Context) {
 		xhttp.ErrCode(c, "common.internal", nil, err.Error(), "")
 		return
 	}
+	// The history keeps at least one row whether or not it is released. This check sits outside the is_current branch
+	// on purpose: after an unrelease nothing is current, and that is exactly when the last row used to be deleted.
+	var total int
+	if err := tx.QueryRow(`SELECT count(*) FROM `+toolVersionTable(info.Schema)+
+		` WHERE tool_id = $1`, toolID).Scan(&total); err != nil {
+		xhttp.ErrCode(c, "common.internal", nil, err.Error(), "")
+		return
+	}
+	if total <= 1 {
+		xhttp.ErrCode(c, "tool.last_version_undeletable", gin.H{"version": target},
+			fmt.Sprintf("v%d is the only version and cannot be deleted; release a new version first if the history needs cleaning up", target), "")
+		return
+	}
 	if isCurrent {
-		var total int
-		if err := tx.QueryRow(`SELECT count(*) FROM `+toolVersionTable(info.Schema)+
-			` WHERE tool_id = $1`, toolID).Scan(&total); err != nil {
-			xhttp.ErrCode(c, "common.internal", nil, err.Error(), "")
-			return
-		}
-		if total <= 1 {
-			xhttp.ErrCode(c, "tool.last_version_undeletable", gin.H{"version": target},
-				fmt.Sprintf("v%d is the only version and cannot be deleted; release a new version first if the history needs cleaning up", target), "")
-			return
-		}
 		xhttp.ErrCode(c, "version.in_use", nil, versions.ErrCannotDeleteCurrentVersion.Error(), "")
 		return
 	}

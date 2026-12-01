@@ -19,6 +19,9 @@
       :description="USAGE_TIP"
     />
 
+    <!-- The super agent's write permission lives in Settings -> Agent permissions, with the other
+         tenant-level write switches: one key, one control. -->
+
     <div v-loading="loading" class="gv-grid">
       <div v-if="!loading && !items.length" class="gv-empty">
         {{ t('settings.globalVars.empty') }}
@@ -101,7 +104,7 @@ import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, Plus, Edit, Delete } from '@element-plus/icons-vue'
 import adminApi from '../../../config/admin.js'
-import { authHeaders, checkBizOk } from '../http.js'
+import { api } from '../../../config/api.js'
 
 const props = defineProps({
   // Settings.vue 用 v-show + active 懒加载：没切到这个页签就不发请求
@@ -169,8 +172,7 @@ const displayValue = (v) => {
 const load = async () => {
   loading.value = true
   try {
-    const res = await fetch(adminApi.globalVars.list, { headers: authHeaders() })
-    const data = await checkBizOk(res)
+    const data = await api.request(adminApi.globalVars.list)
     items.value = data.data?.items || []
   } catch (e) {
     ElMessage.error(t('settings.globalVars.loadFailed', { msg: e.message }))
@@ -211,17 +213,15 @@ const save = async () => {
   }
   saving.value = true
   try {
-    const res = await fetch(adminApi.globalVars.save, {
+    await api.request(adminApi.globalVars.save, {
       method: 'POST',
-      headers: authHeaders(true),
-      body: JSON.stringify({
+      body: {
         name,
         kind: draft.value.kind,
         value: draft.value.value,
         description: draft.value.description
-      })
+      }
     })
-    await checkBizOk(res)
     // 时长由 utils/message.js 统一（成功 1s），这里不传 duration
     ElMessage.success(editing.value ? t('settings.globalVars.saved') : t('settings.globalVars.created'))
     dialogVisible.value = false
@@ -244,8 +244,7 @@ const hitKindLabel = (k) => (HIT_KIND[k] ? t(`settings.globalVars.${HIT_KIND[k]}
 const remove = async (v) => {
   let hits = []
   try {
-    const res = await fetch(adminApi.globalVars.usage(v.name), { headers: authHeaders() })
-    const data = await checkBizOk(res)
+    const data = await api.request(adminApi.globalVars.usage(v.name))
     hits = data.data?.items || []
   } catch (e) {
     // 查不到不阻断：后端删除时还会再拦一次，这里的提示只是提前告知
@@ -272,11 +271,7 @@ const remove = async (v) => {
   }
   try {
     // force=1：用户已经在上面看过引用清单并确认
-    const res = await fetch(adminApi.globalVars.remove(v.name, true), {
-      method: 'DELETE',
-      headers: authHeaders()
-    })
-    await checkBizOk(res)
+    await api.request(adminApi.globalVars.remove(v.name, true), { method: 'DELETE' })
     ElMessage.success(t('settings.globalVars.deleted'))
     load()
   } catch (e) {

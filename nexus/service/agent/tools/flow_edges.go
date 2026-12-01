@@ -709,27 +709,47 @@ func loadFlowDoc(ctx context.Context, c *Context, ref string) (*flowDoc, *FlowDe
 
 // saveDiagram writes the whole diagram back (it touches the diagram column only, never the name / limits / checkpoints).
 //
-// A node that reads its own outputs is refused rather than warned about: config.inputs / config.args are resolved before
-// the node runs, so such a reference can never be satisfied - and the model has no other feedback channel for it (the
-// editor's red badge and the pre-save dialog are for humans, and validate_flow is a tool it may simply not call). Every
-// other finding is left alone: a diagram under construction legitimately has unconnected nodes, missing entry edges and
-// half-written configs, and refusing those would make the step-by-step node tools impossible to use.
+// Three findings are refused rather than warned about, because each one is a config the run can never satisfy and the
+// model has no other feedback channel for them (the editor's red badge and the pre-save dialog are for humans, and
+// validate_flow is a tool it may simply not call):
 //
-// The refusal follows flowcheck's self_ref finding instead of re-deciding the rule: that finding already exempts a
-// while / do_while loop condition, whose inputs are re-resolved every round (the documented accumulator, which runs).
+//   - self_ref: config.inputs / config.args are resolved before the node runs;
+//   - local_scope: a container's locals are readable and writable only from inside its body;
+//   - duplicate_var: a read resolves outputs before locals while a write lands in the local, so a shared name is
+//     written and never read.
+//
+// Every other finding is left alone: a diagram under construction legitimately has unconnected nodes, missing entry
+// edges and half-written configs, and refusing those would make the step-by-step node tools impossible to use.
+//
+// The refusal follows flowcheck's findings instead of re-deciding the rules: self_ref already exempts a while / do_while
+// loop condition, whose inputs are re-resolved every round (the documented accumulator, which runs), and local_scope
+// already exempts the body's own nodes.
 func saveDiagram(ctx context.Context, c *Context, detail *FlowDetail, doc *flowDoc) (*FlowInfo, error) {
 	raw, err := doc.marshal()
 	if err != nil {
 		return nil, err
 	}
-	if findings, cerr := flowcheck.Diagram(raw, sandboxScriptLangs()); cerr == nil {
+	if findings, cerr := flowcheck.DiagramWithDeclarations(raw, sandboxScriptLangs(), flowcheck.Declarations{
+		FlowVars: flowVarsDecl(detail.FlowVars),
+		EnvVars:  envVarNames(detail.EnvVars),
+	}); cerr == nil {
 		for _, f := range findings {
-			if f.Severity != flowcheck.SeverityError || f.Code != flowcheck.CodeSelfRef {
+			if f.Severity != flowcheck.SeverityError {
 				continue
 			}
-			return nil, fmt.Errorf(
-				"refused: %s on node %s reads that same node's own outputs or locals, which do not exist before the node runs; %s",
-				f.Path, f.NodeID, f.Hint)
+			switch f.Code {
+			case flowcheck.CodeSelfRef:
+				return nil, fmt.Errorf(
+					"refused: %s on node %s reads that same node's own outputs or locals, which do not exist before the node runs; %s",
+					f.Path, f.NodeID, f.Hint)
+			case flowcheck.CodeLocalScope, flowcheck.CodeDuplicateVar, flowcheck.CodeRefScope,
+				flowcheck.CodeDeclType, flowcheck.CodeValueType:
+				msg := fmt.Sprintf("refused: %s on node %s: %s", f.Path, f.NodeID, f.Message)
+				if f.Hint != "" {
+					msg += "; " + f.Hint
+				}
+				return nil, errors.New(msg)
+			}
 		}
 	}
 	return c.Flows.UpdateDiagram(ctx, detail.ID, detail.Name, raw)

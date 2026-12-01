@@ -35,17 +35,18 @@ type historyItem struct {
 	FlowID string `json:"flow_id"`
 	// SessionID / UserID are empty for runs recorded before the columns existed and for runs that genuinely had no
 	// session or no identified caller; UserName is joined in bulk like FlowName, so one deleted user cannot fail the page.
-	SessionID string `json:"session_id"`
-	UserID    string `json:"user_id"`
-	UserName  string `json:"user_name"`
-	FlowName  string `json:"flow_name"`
-	Status    string `json:"status"`
-	RunType    string     `json:"run_type"`
-	ErrMsg     string     `json:"err_msg"`
-	NodeCount  int        `json:"node_count"`
-	DurationMs int64      `json:"duration_ms"`
-	StartedAt  xsql.Time  `json:"started_at"`
-	FinishedAt *xsql.Time `json:"finished_at"`
+	SessionID   string     `json:"session_id"`
+	UserID      string     `json:"user_id"`
+	UserName    string     `json:"user_name"`
+	FlowName    string     `json:"flow_name"`
+	Status      string     `json:"status"`
+	RunType     string     `json:"run_type"`
+	FlowVersion int        `json:"flow_version"` // 0 = the run worked on the draft (debug / trial run)
+	ErrMsg      string     `json:"err_msg"`
+	NodeCount   int        `json:"node_count"`
+	DurationMs  int64      `json:"duration_ms"`
+	StartedAt   xsql.Time  `json:"started_at"`
+	FinishedAt  *xsql.Time `json:"finished_at"`
 }
 
 // historyFilter is the parsed query shared by the list / export / cleanup endpoints. One struct keeps the three in
@@ -148,19 +149,20 @@ func toHistoryItems(schema string, records []*models.FlowRunRecord) []*historyIt
 	items := make([]*historyItem, 0, len(records))
 	for _, r := range records {
 		items = append(items, &historyItem{
-			ID:         r.ID,
-			FlowID:     r.FlowID,
-			SessionID:  r.SessionID,
-			UserID:     r.UserID,
-			UserName:   users[r.UserID],
-			FlowName:   names[r.FlowID],
-			Status:     r.Status,
-			RunType:    r.RunType,
-			ErrMsg:     r.ErrMsg,
-			NodeCount:  r.NodeCount,
-			DurationMs: r.DurationMs,
-			StartedAt:  r.StartedAt,
-			FinishedAt: r.FinishedAt,
+			ID:          r.ID,
+			FlowID:      r.FlowID,
+			SessionID:   r.SessionID,
+			UserID:      r.UserID,
+			UserName:    users[r.UserID],
+			FlowName:    names[r.FlowID],
+			Status:      r.Status,
+			RunType:     r.RunType,
+			FlowVersion: r.FlowVersion,
+			ErrMsg:      r.ErrMsg,
+			NodeCount:   r.NodeCount,
+			DurationMs:  r.DurationMs,
+			StartedAt:   r.StartedAt,
+			FinishedAt:  r.FinishedAt,
 		})
 	}
 	return items

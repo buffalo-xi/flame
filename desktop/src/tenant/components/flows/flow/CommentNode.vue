@@ -4,6 +4,7 @@
       <textarea
         class="comment-textarea"
         v-model="commentText"
+        :readonly="readonly"
         :placeholder="t('flow.node.commentPlaceholder')"
         @input="handleTextChange"
       ></textarea>
@@ -44,6 +45,11 @@ const props = defineProps({
   getNodeById: {
     type: Function,
     default: null
+  },
+  // A frozen version is displayed, not edited: the note stays selectable, but typing must not rewrite the graph.
+  readonly: {
+    type: Boolean,
+    default: false
   }
 })
 
@@ -58,6 +64,7 @@ const deleteNode = () => {
 }
 
 const handleTextChange = () => {
+  if (props.readonly) return
   emit('updateData', { nodeId: props.id, data: { comment: commentText.value } })
 }
 

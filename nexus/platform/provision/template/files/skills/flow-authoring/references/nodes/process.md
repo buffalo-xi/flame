@@ -16,7 +16,7 @@ An inline sub-flow container: groups a set of nodes into one box, runs them in o
 | Key | Required | Default | Meaning |
 |---|---|---|---|
 | `outputs` | — | `{}` | variables the sub-flow exposes; written by **inner nodes** via `targets` (`source_ref: <process id>`) |
-| `locals` | — | `{}` | container-local variables |
+| `locals` | — | `{}` | container-local variables: readable and writable only by nodes inside the body (`local_scope` otherwise) |
 | `parallel` | — | absent (no author limit, `collect`, no deadline) | the **concurrency scope** settings of this body: `{"max_concurrency": 2, "join": "drain", "timeout": {"enabled": true, "seconds": 60}}`. `max_concurrency` <= 0 or absent = no author limit (the tenant ceiling still applies, see below); `join` = `collect` (default) / `drain` / `abort`; `timeout` uses the shared `{enabled, seconds}` shape and bounds the whole body |
 
 It **does not read** `inputs`: **do not declare one.** A body node reaches the outer values directly — a `source_type: node`
@@ -24,6 +24,11 @@ reference resolves up the process chain (`FindNodeResultByProcessChain`) — and
 is not a call boundary and has nothing to hand down. `create_flow` / `create_node` / `update_node` remove a stray
 `config.inputs` on a `process` node and return a warning, and `validate_flow` reports `ignored_inputs` for a diagram that
 already carries one.
+
+The walk is **one-way**: inner nodes read outer ones, never the reverse. A node outside this body that points `source_ref` at
+a body node fails at run time with `node result not found`, although the id exists — `validate_flow` reports `ref_scope` for
+it. The only way out is `outputs`: a body node writes one through `targets` (`source_ref: <process id>`), and the outside
+reads the process node's output.
 
 There is **no** reference key for "call another flow" either — the children are simply the nodes with
 `parentNode = process.id` in the same diagram. (For reuse with arguments, wrap the body in a `function` and call it.)

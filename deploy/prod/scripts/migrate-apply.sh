@@ -23,6 +23,7 @@ platform.sql
 quota_storage.sql
 flow_configs.sql
 agent_configs.sql
+tenant_settings.sql
 llm_provider_presets.sql
 llm_presets_seed.sql
 tenant_capabilities.sql
@@ -40,6 +41,8 @@ customtool_capability_exec.sql
 flow_run_identity.sql
 agent_run_identity.sql
 agent_run_session_index.sql
+flow_run_version.sql
+entity_version_counter.sql
 zz_limit_defaults.sql
 "
 

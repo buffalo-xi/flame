@@ -95,7 +95,13 @@ type NodeResult struct {
 	BranchResult   *BranchResult               `json:"branch_result"`
 	HttpResult     *HttpResult                 `json:"http_result"`
 	OutputBindings map[string][]*OutputBinding `json:"-"` // streaming bindings of the output variables
-	mu             sync.RWMutex
+	// OutputTypes / LocalTypes hold the declared type of every variable of this node, filled by InitOutputVars /
+	// InitLocalVars. A write is held to them (Coerce), which is why they are kept here instead of being looked up from the
+	// node config on every set: not every context has a flow definition behind it, and a lookup that silently finds
+	// nothing would skip the check.
+	OutputTypes map[string]string `json:"-"`
+	LocalTypes  map[string]string `json:"-"`
+	mu          sync.RWMutex
 	// warned holds the warning keys already reported, used by WarnOnce for de-duplication
 	// (never persisted, never exposed).
 	warned map[string]struct{}
@@ -506,6 +512,13 @@ func (nr *NodeResult) SetLocalVar(path string, value interface{}) error {
 	if _, exists := nr.LocalVars[varName]; !exists {
 		return fmt.Errorf("local var %s not defined", varName)
 	}
+	if path == varName {
+		converted, cerr := Coerce(value, nr.LocalTypes[varName])
+		if cerr != nil {
+			return fmt.Errorf("local %q: %v", varName, cerr)
+		}
+		value = converted
+	}
 	return SetVarByPath(nr.LocalVars, path, value)
 }
 
@@ -523,6 +536,13 @@ func (nr *NodeResult) SetLocalVars(vars map[string]interface{}) error {
 		varName = strings.Split(varName, "[")[0]
 		if _, exists := nr.LocalVars[varName]; !exists {
 			return fmt.Errorf("local var %s not defined", varName)
+		}
+		if path == varName {
+			converted, cerr := Coerce(value, nr.LocalTypes[varName])
+			if cerr != nil {
+				return fmt.Errorf("local %q: %v", varName, cerr)
+			}
+			value = converted
 		}
 		if err := SetVarByPath(nr.LocalVars, path, value); err != nil {
 			return err
@@ -545,6 +565,13 @@ func (nr *NodeResult) SetOutputVar(path string, value interface{}) error {
 	varName = strings.Split(varName, "[")[0]
 	if _, exists := nr.OutputVars[varName]; !exists {
 		return fmt.Errorf("output var %s is not defined (declare it under config.outputs first)", varName)
+	}
+	if path == varName {
+		converted, cerr := Coerce(value, nr.OutputTypes[varName])
+		if cerr != nil {
+			return fmt.Errorf("output %q: %v", varName, cerr)
+		}
+		value = converted
 	}
 	return SetVarByPath(nr.OutputVars, path, value)
 }
@@ -576,6 +603,13 @@ func (nr *NodeResult) SetOutputVars(vars map[string]interface{}) error {
 		varName = strings.Split(varName, "[")[0]
 		if _, exists := nr.OutputVars[varName]; !exists {
 			return fmt.Errorf("output var %s not defined", varName)
+		}
+		if path == varName {
+			converted, cerr := Coerce(value, nr.OutputTypes[varName])
+			if cerr != nil {
+				return fmt.Errorf("output %q: %v", varName, cerr)
+			}
+			value = converted
 		}
 		if err := SetVarByPath(nr.OutputVars, path, value); err != nil {
 			return err
@@ -639,6 +673,16 @@ func (nr *NodeResult) AppendOutputVarWithFire(path string, chunk interface{}) er
 		fireValue = chunk // the full value
 	}
 
+	// The accumulated value is held to the declaration like any other write; a stream of text aimed at a number output fails
+	// here instead of leaving a string behind.
+	if path == varName {
+		converted, cerr := Coerce(finalValue, nr.OutputTypes[varName])
+		if cerr != nil {
+			nr.mu.Unlock()
+			return fmt.Errorf("output %q: %v", varName, cerr)
+		}
+		finalValue = converted
+	}
 	if err := SetVarByPath(nr.OutputVars, path, finalValue); err != nil {
 		nr.mu.Unlock()
 		return err
@@ -657,6 +701,7 @@ func (nr *NodeResult) InitLocalVars(defVars map[string]interface{}) {
 	nr.mu.Lock()
 	defer nr.mu.Unlock()
 	nr.LocalVars = InitLocalVars(defVars)
+	nr.LocalTypes = declaredTypes(defVars)
 }
 
 // InitOutputVars initializes OutputVars under the lock, reusing the package-level InitOutputVars helper.
@@ -664,6 +709,18 @@ func (nr *NodeResult) InitOutputVars(defVars map[string]interface{}) {
 	nr.mu.Lock()
 	defer nr.mu.Unlock()
 	nr.OutputVars = InitOutputVars(defVars)
+	nr.OutputTypes = declaredTypes(defVars)
+}
+
+// declaredTypes reads name -> declared type out of a declarations block.
+func declaredTypes(defVars map[string]interface{}) map[string]string {
+	types := make(map[string]string, len(defVars))
+	for name, raw := range defVars {
+		if def, ok := raw.(map[string]interface{}); ok {
+			types[name] = getStringValue(def, "type")
+		}
+	}
+	return types
 }
 
 // InitOutputBindings extracts the binding field from the outputs config and initializes OutputBindings.

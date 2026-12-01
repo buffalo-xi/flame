@@ -472,6 +472,17 @@ The host no longer needs `python3`, `psql`, or distribution PostgreSQL / Redis p
 `migrate.sh --check` reproduces the PoC's invariant: the file set under `nexus/platform/sql/` must equal the execution
 list exactly.
 
+Two of these migrations change what a version number *means*, and neither can repair the past:
+
+- `flow_run_version.sql` adds `flow_run_records.flow_version`. Existing runs stay NULL — the version they executed was
+  never captured, and guessing it from `started_at` is wrong as soon as a version changed that day. The run history shows
+  those rows without a number rather than as "v0", and the console column reads `—`.
+- `entity_version_counter.sql` adds `last_version` to `flows` / `agents` / `skills` / `custom_tools` and backfills it from
+  `MAX(version)`. Releases from then on are monotonic, so a number never names two different contents. Numbers deleted
+  **before** the migration cannot be recovered: an entity whose history was emptied restarts at v1. When an external
+  record (a release ticket, an audit trail) still names a number from that period, raise the counter by hand —
+  `UPDATE <schema>.flows SET last_version = N WHERE name = '...'` — which is the only way to honour it.
+
 ### 7.2 First-boot seed data
 
 The seed lives in **two schemas**, with the same content as the PoC; only the carrier differs per schema:

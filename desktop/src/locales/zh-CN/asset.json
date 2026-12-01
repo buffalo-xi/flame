@@ -194,15 +194,10 @@
     "opFailed": "操作失败"
   },
   "assetTransfer": {
-    "networkFailed": "网络请求失败：{msg}",
     "exportFailed": "导出失败",
-    "exportFailedHttp": "导出失败（HTTP {status}）",
     "importFailed": "导入失败",
-    "importFailedHttp": "导入失败（HTTP {status}）",
     "inspectFailed": "依赖检查失败",
-    "inspectFailedHttp": "依赖检查失败（HTTP {status}）",
     "publishFailed": "发布版本失败",
-    "publishFailedHttp": "发布版本失败（HTTP {status}）",
     "publishUnsupported": "该类型不支持在导入后自动发布版本",
     "publishFailedInline": "{verb}已完成，但发布版本失败：{msg}（可到版本面板手动发布）",
     "exported": "已导出 {name}",

@@ -33,6 +33,7 @@ import (
 	"flame/nexus/shared/repository/toolgrants"
 	"flame/nexus/shared/runledger"
 	"flame/nexus/shared/sandboxinfo"
+	"flame/nexus/shared/tenantpolicy"
 	"flame/nexus/shared/versioning"
 	"flame/tools/xlog"
 	"flame/tools/xsql"
@@ -75,6 +76,9 @@ type agentImpl struct {
 	toolDefs []gateway.ToolDef
 	modelIn  gateway.ModelInput
 
+	// declinedRefs are the tool dependencies the activated skills declared but the run does not have (see
+	// toolgrant.DeclinedRef). Filled by refreshToolDefs, rendered by capabilityNotes.
+	declinedRefs []toolgrant.DeclinedRef
 	// toolNamesByRef maps the grant ref of every bound tool (builtin:exec) to the name the runtime dispatches to (exec).
 	// A skill's command target is picked from its tool dependencies, so the stored value is a ref, while ExecuteTool and
 	// AllowedTools speak in names; without this map a dispatch target could never match its own grant.
@@ -261,6 +265,10 @@ func newAgentImpl(instance *models.Agent, schema string, arguments map[string]an
 		ToolGrants:           NewToolGrantManager(schema, instance.ID, instance.Name, userID, instance.IsSupervisor, mode),
 		ToolCatalog:          newToolCatalogManager(schema, instance.Name, instance.IsSupervisor),
 		Flows:                NewFlowsManager(schema, userID),
+		AgentVersions:        NewAgentVersionsManager(schema, userID, agentStorage),
+		SkillVersions:        NewSkillVersionsManager(schema, userID, agentStorage),
+		CustomToolVersions:   NewCustomToolVersionsManager(schema, userID),
+		GlobalVars:           NewGlobalVarsManager(schema, userID),
 		EndpointAdmin:        NewEndpointsAdmin(schema, userID),
 		Relations:            NewAgentRelationsManager(schema, instance.ID, instance.Name, userID, instance.IsSupervisor),
 		Caller:               NewAgentCaller(schema, a.pushEvent, a.limits.MaxCallDepth),
@@ -331,8 +339,11 @@ func (a *agentImpl) refreshToolDefs() {
 	if a.instance == nil || a.toolCtx == nil {
 		return
 	}
-	defs, namesByRef := a.buildToolDefs(a.instance)
+	defs, namesByRef, declined := a.buildToolDefs(a.instance)
 	a.toolDefs = defs
+	// Declared-but-not-effective dependencies: capabilityNotes turns these into a prompt block, because a skill
+	// body that says "call create_flow" reads as an instruction whether or not the grant exists.
+	a.declinedRefs = declined
 	// The execution gate shares one source with "the tools declared to the model": non-nil (possibly empty) means any ungranted tool is
 	// refused. This guards against text-form tool calls (the model writing a call into its content, for example with |DSML| markers)
 	// bypassing tool grants.
@@ -345,8 +356,8 @@ func (a *agentImpl) refreshToolDefs() {
 }
 
 // buildToolDefs binds the tools available to this run:
-//  1. when the agent has tool grants configured (agent_tool_grants) or "unrestricted tools" enabled, bind by the grant system's
-//     resolution (required always injected + skills that are needed and granted + the candidates when unrestricted, minus denies);
+//  1. when the agent has tool grants configured (agent_tool_grants), bind by the grant system's resolution (required always
+//     injected + the dependencies of activated skills that are allowed, minus denies). "Unrestricted tools" is not a source:
 //  2. when no grant item is configured: only the super agent owns **all built-in tools** by default, and other agents bind nothing.
 //     Note: a new agent has its required grants materialised by agents.CreateAgent from models.DefaultAgentTools / models.MainCoreTools,
 //     so the normal path never reaches this branch (only agents left unmigrated or with grants cleared by hand).
@@ -359,13 +370,13 @@ func (a *agentImpl) refreshToolDefs() {
 //
 // The second return value maps each bound tool's grant ref (builtin:exec) to its runtime name (exec). It comes from the very same
 // list that fills AllowedTools, so "what may run" and "what a ref means" can never disagree; see commandTargetName.
-func (a *agentImpl) buildToolDefs(instance *models.Agent) ([]gateway.ToolDef, map[string]string) {
-	infos, err := a.resolveGrantedTools(instance)
+func (a *agentImpl) buildToolDefs(instance *models.Agent) ([]gateway.ToolDef, map[string]string, []toolgrant.DeclinedRef) {
+	infos, declined, err := a.resolveGrantedTools(instance)
 	if err != nil {
 		// Resolution failed: only the built-in super agent may stay fully open; every other agent binds nothing (so an anomaly never
 		// widens permissions by accident)
 		xlog.Error("failed to resolve tool grants schema=%s agent=%s: %v", a.schema, instance.Name, err)
-		infos = nil
+		infos, declined = nil, nil
 	}
 	if infos == nil {
 		if instance.IsSupervisor {
@@ -379,10 +390,13 @@ func (a *agentImpl) buildToolDefs(instance *models.Agent) ([]gateway.ToolDef, ma
 			// supervisor is a fully privileged identity anyway).
 			xlog.Error("supervisor %s has no tool grants configured, falling back to fully open (fuse); run sql/main_core_tool_grants.sql schema=%s",
 				instance.Name, a.schema)
-			return builtinToolDefs(a.capabilities())
+			// This branch bypasses the resolver, so the tenant gate has to be applied by hand: the switches are a tenant
+			// permission, not a grant, and the fuse must not be the one path that ignores them.
+			fuseDefs, fuseNames := builtinToolDefs(a.capabilities(), tenantpolicy.Lookup(a.schema))
+			return fuseDefs, fuseNames, nil
 		}
 		xlog.Info("agent %s has no tool grants configured, binding no tool schema=%s", instance.Name, a.schema)
-		return nil, nil
+		return nil, nil, nil
 	}
 
 	defs := make([]gateway.ToolDef, 0, len(infos))
@@ -403,7 +417,7 @@ func (a *agentImpl) buildToolDefs(instance *models.Agent) ([]gateway.ToolDef, ma
 			namesByRef[info.Ref] = info.Name
 		}
 	}
-	return defs, namesByRef
+	return defs, namesByRef, declined
 }
 
 // emptyObjectSchema is the JSON Schema for "no parameters" (the shape must be valid; nil is not acceptable).
@@ -412,7 +426,7 @@ func emptyObjectSchema() map[string]any {
 }
 
 // resolveGrantedTools resolves the tool list under the grant system (leaf ToolInfo, with its schema).
-// It returns nil meaning "this agent has no grants configured" (no grant item and unrestricted off); the caller decides what to do:
+// It returns nil meaning "this agent has no grants configured"; the caller decides what to do:
 // only the built-in super agent owns all built-in tools by default, and other agents bind nothing.
 // A new agent has models.DefaultAgentTools / models.SupervisorCoreGrantRefs (required) materialised by agents.CreateAgent, so it never
 // lands in the nil branch.
@@ -420,18 +434,18 @@ func emptyObjectSchema() map[string]any {
 // The super agent's tool set has **exactly the same source as every other agent**: whatever the table says is what it gets. The old
 // "the super agent always has all built-in tools and the grant table only reports what else it was given" is gone - it meant nobody
 // could query the database to learn what the super agent actually holds.
-func (a *agentImpl) resolveGrantedTools(instance *models.Agent) ([]toolgrant.ToolInfo, error) {
+func (a *agentImpl) resolveGrantedTools(instance *models.Agent) ([]toolgrant.ToolInfo, []toolgrant.DeclinedRef, error) {
 	grantsRepo := toolgrants.NewRepository()
 
 	grants, err := grantsRepo.ListAgentGrants(a.schema, instance.ID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	unrestricted := instance.ToolsUnrestricted // "unrestricted tools" belongs to the agent itself, so take the instance field directly
-	// With no grants configured: the supervisor defaults to "all built-in tools + unrestricted", handled by buildToolDefs;
-	// other agents also return nil, and buildToolDefs decides (no grants -> bind nothing).
-	if len(grants) == 0 && (!unrestricted || instance.IsSupervisor) {
-		return nil, nil
+	// With no grants configured: the supervisor defaults to "all built-in tools", handled by buildToolDefs;
+	// other agents also return nil, and buildToolDefs decides (no grants -> bind nothing). The "unrestricted" switch
+	// no longer keeps an agent out of this branch: the grant table is the only source, so the fuse is the only fallback.
+	if len(grants) == 0 {
+		return nil, nil, nil
 	}
 
 	// The candidate source is the skills **activated in this run** (the model read their body through use_skill). Binding does not count.
@@ -464,13 +478,20 @@ func (a *agentImpl) resolveGrantedTools(instance *models.Agent) ([]toolgrant.Too
 	catalog := toolgrant.NewCatalog(a.schema, grantsRepo, instance.IsSupervisor).
 		WithCapabilities(a.capabilities()).
 		WithDefinitionMode(mode)
-	// The switch comes from the instance field (agents.tools_unrestricted): it belongs to the agent, so the Resolver no longer queries it
+	// The switch comes from the instance field (agents.tools_unrestricted, which a version freezes): with it on, what an
+	// activated skill declares joins without having to be allowed first - deny remains a veto and the tenant policy
+	// below still applies, because the switch widens the agent's own grant list, not the tenant's permissions.
 	resolver := toolgrant.NewResolver(catalog, a.schema, visible, instance.ToolsUnrestricted)
 	// The tool cap comes from platform.agent_configs (fallback = toolgrant.DefaultMaxTools)
 	resolver.MaxTools = a.limits.MaxTools
+	// The tenant policy is read once per resolution (Lookup snapshots the row) and is a second, coarser gate than the
+	// grant table: a switch the tenant turned off drops that whole class of writes even when the agent was granted it,
+	// and the model is told `policy_off` - "ask the tenant to allow it" instead of "ask for a grant". A nil predicate
+	// (unreadable row) leaves the gate off; the call-time check still refuses the write itself.
+	resolver.TenantPolicy = tenantpolicy.Lookup(a.schema)
 	res, err := resolver.Resolve(instance.ID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	for _, w := range res.Warnings {
 		xlog.Info("tool grant notice schema=%s agent=%s: %s", a.schema, instance.Name, w)
@@ -489,7 +510,7 @@ func (a *agentImpl) resolveGrantedTools(instance *models.Agent) ([]toolgrant.Too
 		out = append(out, info)
 	}
 
-	return out, nil
+	return out, res.Declined, nil
 }
 
 // maxToolNameLen is the upstream cap on function names (64 for OpenAI-style APIs).
@@ -500,11 +521,13 @@ const maxToolNameLen = 64
 // builtinToolDefs is the default tool set of the built-in super agent (the fallback when no grants are configured / resolution failed).
 //
 // caps is the platform capability view: the schema of an ungranted exec / browser tool is not handed to the model - the execution layer
-// has its own hard gate, but handing it out first only lures the model into a call that is bound to fail.
+// has its own hard gate, but handing it out first only lures the model into a call that is bound to fail. policy is the same
+// tenant-policy predicate Resolve uses (nil = no gate, i.e. the switches could not be read): this path bypasses the resolver,
+// so it has to apply the gate itself or a tenant that switched a class off would still see those tools.
 //
 // The ref map is filled here too: the fuse path binds by name, but a command target may still be configured as a ref
 // (builtin:exec), so dispatch has to be able to resolve it in this branch as well.
-func builtinToolDefs(caps map[string]bool) ([]gateway.ToolDef, map[string]string) {
+func builtinToolDefs(caps map[string]bool, policy func(string) bool) ([]gateway.ToolDef, map[string]string) {
 	infos := toolgrant.BuiltinTools()
 	defs := make([]gateway.ToolDef, 0, len(infos))
 	namesByRef := make(map[string]string, len(infos))
@@ -515,6 +538,9 @@ func builtinToolDefs(caps map[string]bool) ([]gateway.ToolDef, map[string]string
 		}
 		m := t.Meta()
 		if key := tools.CapabilityOf(m.Category); key != "" && !caps[key] {
+			continue
+		}
+		if info.TenantPolicy != "" && policy != nil && !policy(info.TenantPolicy) {
 			continue
 		}
 		defs = append(defs, gateway.ToolDef{
@@ -1133,6 +1159,34 @@ func (a *agentImpl) capabilityNotes() string {
 			"(kept across conversations while a session lives, holding memory and a process). Prefer one-shot means first (`exec` / `run_skill_script` / reading files); "+
 			"open them only when you need **state across calls** (cwd / environment variables / background jobs / a logged-in session / multi-step page interaction), "+
 			"and close them as soon as you are done: pass `kill: true` to `shell`, `action: close` to `browser`.")
+	}
+
+	// Declared-but-not-effective dependencies. A SKILL.md body that says "call create_flow" reads as an instruction
+	// whether or not the grant exists, so state the fact per skill right when the model has just read one. Facts only,
+	// never "use this tool instead" (same reason as above): half of these tools are super-only.
+	if n := len(a.declinedRefs); n > 0 {
+		const maxLines = 8
+		var block []string
+		for i, d := range a.declinedRefs {
+			if i == maxLines {
+				block = append(block, fmt.Sprintf("  - and %d more", n-maxLines))
+				break
+			}
+			names := d.Tools
+			if len(names) > 6 {
+				names = append(names[:6:6], fmt.Sprintf("and %d more", len(d.Tools)-6))
+			}
+			declared := ""
+			if d.Skill != "" {
+				declared = " (declared by " + d.Skill + ")"
+			}
+			block = append(block, fmt.Sprintf("  - %s%s: %s", strings.Join(names, ", "), declared, d.Reason))
+		}
+		// The list mixes two origins: a dependency an active skill declared (Skill is set), and a tool no skill
+		// declared but deny / the tenant policy removed (the reason says which), so the lead-in names both.
+		lines = append(lines, "- Tools you do NOT have in this run, with the reason (an active skill declares them, or a deny / "+
+			"the tenant's agent permissions remove them) - do not call them, and do not work around them with another "+
+			"tool; if the task needs one, say which permission is missing and stop:\n"+strings.Join(block, "\n"))
 	}
 
 	if len(lines) == 0 {

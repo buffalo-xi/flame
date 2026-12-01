@@ -106,7 +106,10 @@ func parseScriptNode(node *flow.Node, ctx *flow.ExecContext, processID string, n
 	nr.SetInputVars(inputs)
 
 	script, ok := codeData["script"].(string)
-	if !ok {
+	// The code node also refuses an empty script: Step already reports it as incomplete, and letting it run here used to
+	// make the same config "success with every output at its zero value" at run time. result / progress keep accepting
+	// it (an empty template legitimately renders nothing).
+	if !ok || (node.Type == "code" && strings.TrimSpace(script) == "") {
 		return nil, failf(nr, flow.ErrCodeConfig, "script not found")
 	}
 

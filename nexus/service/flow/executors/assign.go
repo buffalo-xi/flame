@@ -1,7 +1,6 @@
 package executors
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -73,15 +72,14 @@ func (e *AssignExecutor) Execute(node *flow.Node, ctx *flow.ExecContext, process
 			return failf(nr, flow.ErrCodeScript, err.Error())
 		}
 
-		// Convert the value according to the variable type
-		converted := convertByType(rendered, a, node)
-
-		// Build the full path
-		fullPath := buildFullPath(a, node)
-
 		switch a.Kind {
 		case "output":
-			if err := nr.SetOutputVarWithFire(fullPath, converted); err != nil {
+			// The declaration that decides the conversion sits on this node for an output.
+			converted, cerr := coerceAssign(rendered, declaredOutputType(node, a.Target), a.Path)
+			if cerr != nil {
+				return failf(nr, flow.ErrCodeVar, fmt.Sprintf("output %q: %v", a.Target, cerr))
+			}
+			if err := nr.SetOutputVarWithFire(buildFullPath(a, node), converted); err != nil {
 				return failf(nr, flow.ErrCodeVar, err.Error())
 			}
 		case "target":
@@ -99,8 +97,8 @@ func (e *AssignExecutor) Execute(node *flow.Node, ctx *flow.ExecContext, process
 			target = copyMap(target)
 			sourceKey := targetSourceKey(target, a.Target)
 			if a.Path != "" {
-				targetType, _ := target["type"].(string)
-				if strings.HasPrefix(targetType, "array") {
+				rowType, _ := target["type"].(string)
+				if strings.HasPrefix(rowType, "array") {
 					sourceKey += a.Path
 				} else {
 					sourceKey += "." + a.Path
@@ -108,6 +106,13 @@ func (e *AssignExecutor) Execute(node *flow.Node, ctx *flow.ExecContext, process
 			}
 			target["source_key"] = sourceKey
 
+			// A target converts by the same rule as an output. It used to convert by no rule at all: "7" written into a
+			// number flow variable stayed the string "7" while the same text on an output became the number 7, so the
+			// downstream script had to tonumber() a value the declaration already called a number.
+			converted, cerr := coerceAssign(rendered, declaredTargetType(ctx, target, a.Target), a.Path)
+			if cerr != nil {
+				return failf(nr, flow.ErrCodeVar, fmt.Sprintf("target %q: %v", a.Target, cerr))
+			}
 			if err := ctx.SetVariableWithFire(target, converted, processID); err != nil {
 				return failf(nr, flow.ErrCodeVar, err.Error())
 			}
@@ -195,40 +200,53 @@ func buildFullPath(a Assignment, node *flow.Node) string {
 	return a.Target + "." + a.Path // response.meta.title
 }
 
-// convertByType converts the rendered template string according to the variable type
-func convertByType(rendered string, a Assignment, node *flow.Node) interface{} {
-	var varType string
+// coerceAssign converts a rendered value for its destination. A sub-path write lands one element inside a structured
+// variable, and that element's type is declared nowhere, so it is passed through untouched; every whole-variable write is
+// held to the declaration.
+func coerceAssign(rendered string, varType string, path string) (interface{}, error) {
+	if path != "" {
+		return rendered, nil
+	}
+	return flow.Coerce(rendered, varType)
+}
 
-	if a.Kind == "output" {
-		if outputs, ok := node.Data.Config["outputs"].(map[string]interface{}); ok {
-			if def, exists := outputs[a.Target]; exists {
-				if defMap, ok := def.(map[string]interface{}); ok {
-					varType, _ = defMap["type"].(string)
+// declaredOutputType reads the type a node declares for one of its own outputs ("" when it declares none).
+func declaredOutputType(node *flow.Node, name string) string {
+	if node == nil || node.Data == nil || node.Data.Config == nil {
+		return ""
+	}
+	outputs, _ := node.Data.Config["outputs"].(map[string]interface{})
+	def, _ := outputs[name].(map[string]interface{})
+	varType, _ := def["type"].(string)
+	return varType
+}
+
+// declaredTargetType reads the type a target was declared with. For a flow variable that is the flow_vars declaration: it
+// is what the storage layer enforces (setFlowVarNoLock), so a targets row claiming a different type cannot win - the row is
+// what the type_mismatch warning is about. Any other target (a container output) keeps the row's own type, because this
+// package does not resolve the container's declaration.
+func declaredTargetType(ctx *flow.ExecContext, target map[string]interface{}, name string) string {
+	if ctx != nil && ctx.Flow != nil && ctx.Flow.DefFlowVars != nil {
+		if sourceType, _ := target["source_type"].(string); sourceType == "flow" {
+			key, _ := target["source_key"].(string)
+			if key == "" {
+				key = name
+			}
+			if def, ok := ctx.Flow.DefFlowVars[topLevelVarName(key)].(map[string]interface{}); ok {
+				if varType, _ := def["type"].(string); varType != "" {
+					return varType
 				}
 			}
 		}
 	}
+	varType, _ := target["type"].(string)
+	return varType
+}
 
-	switch varType {
-	case "number":
-		// Try json.Number first
-		var num json.Number
-		if err := json.Unmarshal([]byte(rendered), &num); err == nil {
-			return num
-		}
-		return json.Number(rendered)
-	case "boolean":
-		switch strings.ToLower(strings.TrimSpace(rendered)) {
-		case "true", "1":
-			return true
-		case "false", "0", "":
-			return false
-		default:
-			return rendered
-		}
-	default:
-		return rendered
-	}
+// topLevelVarName takes the first segment of a variable path: "a.b" / "a[0]" -> "a".
+func topLevelVarName(path string) string {
+	name := strings.Split(path, ".")[0]
+	return strings.Split(name, "[")[0]
 }
 
 // copyMap shallow-copies a map

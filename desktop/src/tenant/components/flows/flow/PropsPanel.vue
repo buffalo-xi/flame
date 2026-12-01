@@ -1,5 +1,5 @@
 <template>
-  <div class="props-panel" :style="panelStyle">
+  <div class="props-panel" :class="{ 'props-panel--docked': docked }" :style="docked ? null : panelStyle">
     <div class="panel-resizer" @mousedown="startResize"></div>
     <div class="panel-header">
       <div v-if="selectedNode" class="node-info">
@@ -19,8 +19,10 @@
         <span 
           v-else
           class="node-name-display"
+          :class="{ 'node-name-display--readonly': readonly }"
           @click="startEditLabel"
         >{{ nodeLabel }} <span class="node-name-id">({{ selectedNode.id }})</span></span>
+        <span v-if="readonly" class="readonly-badge">{{ t('flow.propsPanel.readonly') }}</span>
       </div>
       <div v-else class="panel-title">{{ t('flow.propsPanel.title') }}</div>
       <span class="close-icon" @click="$emit('close')">×</span>
@@ -29,7 +31,7 @@
       <div v-if="selectedNode" class="note-edit-wrapper">
         <div
           class="note-edit"
-          contenteditable="true"
+          :contenteditable="!readonly"
           :data-placeholder="t('flow.propsPanel.notePlaceholder')"
           @blur="updateNodeNote"
         >{{ nodeNote }}</div>
@@ -47,7 +49,10 @@
         </label>
         <p class="scope-member-hint">{{ t('flow.nodeProps.concurrentMemberHint') }}</p>
       </div>
-      <div class="panel-content">
+      <!-- A frozen version is inspected, not edited. `disabled` on the fieldset is enforced by the browser for every native
+           control inside, so the 21 node forms below need no per-field change; the div-driven widgets are locked in CSS.
+           Text that is not a control stays selectable. -->
+      <fieldset class="panel-content" :class="{ 'panel-content--readonly': readonly }" :disabled="readonly">
         <!-- 流式输出绑定编辑视图（覆盖整个 panel-content） -->
         <div v-if="bindingEditState" key="binding-edit" class="node-props-inner">
           <OutputBindingConfig
@@ -238,7 +243,7 @@
           <p>{{ t('flow.propsPanel.emptyTitle') }}</p>
           <p class="empty-hint">{{ t('flow.propsPanel.emptyHint') }}</p>
         </div>
-      </div>
+      </fieldset>
     </div>
     
     <Teleport to="body">
@@ -290,7 +295,7 @@ import VariableSelect from './VariableSelect.vue'
 import OutputBindingConfig from './OutputBindingConfig.vue'
 import { useEscClose } from '../../../composables/useEscClose'
 import { apiBase } from '@/tenant/config/base.js'
-import { getAuthHeader } from '@/tenant/utils/auth.js'
+import { api } from '@/tenant/config/api.js'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
@@ -303,6 +308,18 @@ const FlowEdges = inject('FlowEdges', ref([]))
 
 const props = defineProps({
   selectedNode: Object,
+  // Version preview: the panel is a viewer. The writes are already no-ops upstream (readonlyGuard in Flow.vue); this flag
+  // exists so the UI cannot pretend otherwise.
+  readonly: {
+    type: Boolean,
+    default: false
+  },
+  // Docked rendering for hosts that own the layout (the version preview's right-hand tab): the panel becomes a normal block
+  // inside its parent instead of an overlay pinned to the canvas edge. The editor leaves this off.
+  docked: {
+    type: Boolean,
+    default: false
+  },
   flowId: {
     type: [String, Number],
     default: ''
@@ -360,12 +377,9 @@ const memberCapable = computed(() => {
 })
 onMounted(async () => {
   try {
-    const resp = await fetch(`${apiBase}/admin/flow/node-capabilities`, { headers: getAuthHeader() })
-    if (resp.ok) {
-      const res = await resp.json()
-      const data = res && res.data ? res.data : {}
-      nonMemberTypes.value = new Set(data.non_member_types || [])
-    }
+    const res = await api.request(`${apiBase}/admin/flow/node-capabilities`)
+    const data = res && res.data ? res.data : {}
+    nonMemberTypes.value = new Set(data.non_member_types || [])
   } catch (e) {
     console.error('Failed to load the non-member node types:', e)
   }
@@ -405,6 +419,8 @@ const bindingEditState = ref(null) // { varName, varType, binding }
 const isBindingUpdate = ref(false) // 防止 binding 保存时触发 watch 关闭面板
 
 const openBindingEdit = (info) => {
+  // The binding editor renders outside the disabled fieldset, so it is closed here rather than by the browser.
+  if (props.readonly) return
   bindingEditState.value = info
 }
 
@@ -513,6 +529,7 @@ onUnmounted(() => {
 const getNodeIcon = getNodeIconComponent
 
 const startEditLabel = () => {
+  if (props.readonly) return
   isEditingLabel.value = true
   nextTick(() => {
     labelInputRef.value?.focus()
@@ -545,6 +562,7 @@ const updateNodeLabel = () => {
 }
 
 const updateNodeNote = (event) => {
+  if (props.readonly) return
   const newNote = event.target.innerText.trim()
   if (newNote !== nodeNote.value && newNote !== t('flow.propsPanel.notePlaceholder')) {
     nodeNote.value = newNote
@@ -599,6 +617,8 @@ const updateVariablePanelPosition = () => {
 }
 
 const handleShowVariableSelect = (event, variableName, callback, filterType = 'all', selectMode = 'all') => {
+  // Same reason: the variable picker is teleported to <body>, out of reach of the fieldset.
+  if (props.readonly) return
   try {
     if (!event || !event.currentTarget) {
       console.error('Invalid event in handleShowVariableSelect')
@@ -714,6 +734,20 @@ const handleUpdateLimits = (limitsData) => {
   flex-direction: column;
   overflow: hidden;
   min-width: 470px;
+}
+
+/* Docked inside a host tab: the panel gives up its overlay geometry and fills the slot it was given. */
+.props-panel--docked {
+  position: static;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.props-panel--docked .panel-resizer {
+  display: none;
 }
 
 .panel-resizer {
@@ -951,6 +985,47 @@ const handleUpdateLimits = (limitsData) => {
   overflow-y: auto;
   padding-top: 0px;
   border-top: 1px solid #eee;
+}
+
+/* A <fieldset> ships border / padding / margin / min-inline-size. The reset is unconditional on purpose: the editor renders
+   this element too, and a panel whose wide forms stop wrapping (min-inline-size: min-content) is a regression nobody would
+   trace back to a preview feature. */
+fieldset.panel-content {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-top: 1px solid #eee;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* Read-only: these widgets are div-driven (or opened by a bare span), so a disabled fieldset does not stop them. */
+.panel-content--readonly :is(.el-select, .el-switch, .el-input-number, .el-slider, .el-dropdown) {
+  pointer-events: none;
+}
+
+/* Native `disabled` is enforced but not styled - Element Plus greys its own `is-disabled` class, not the attribute. */
+.panel-content--readonly :is(input, textarea, button):disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.node-name-display--readonly,
+.node-name-display--readonly:hover {
+  color: #333;
+  cursor: default;
+}
+
+.readonly-badge {
+  flex-shrink: 0;
+  margin-left: 8px;
+  padding: 0 6px;
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  border-radius: 10px;
+  font-size: 11px;
+  line-height: 18px;
+  color: #fff;
+  opacity: 0.85;
 }
 
 .scope-member-wrapper {

@@ -1,6 +1,7 @@
 # `on_error`: retry / skip / fallback script by error code
 
-`config.on_error` has four optional blocks, and **matching is by error code** (`codes` is mandatory; without it nothing is enabled):
+`config.on_error` has four optional blocks, and **matching is by error code** (`codes` is mandatory; without it nothing is enabled).
+The keys **are** the actions — there is no `action` field, so `{"action": "skip"}` is a block the runner never reads:
 
 ```json
 {
@@ -30,6 +31,11 @@
 
 A retry re-runs the whole node, side effects included: the request is sent again, the script writes again. Only retry what is
 idempotent, or gate the side effect on `retry_count == 0`.
+
+The wait is not part of any attempt's timing: `delay_ms` elapses **before** the next attempt is created, so the last
+attempt's `start_time` is the end of that wait and its `duration_ms` covers the attempt alone. Reading a 300 ms gap between
+the previous node's end and this node's start as "the node took 300 ms" is therefore wrong - the gap is the retry delay. The
+`retry #n, running in Nms` line belongs to the attempt that failed, not to the one about to run.
 
 ## skip
 
@@ -68,7 +74,7 @@ When downstream really does need to tell, leave a value that says so - a busines
 | Key | Meaning |
 |---|---|
 | `codes` / `patterns` | the script runs only on a match |
-| `lang` | default `lua`; **`template` is not supported** |
+| `lang` | default `lua`; `template` is accepted (pure Go rendering, the rendered text is the handler result). Only the streaming `http` / `llm` / `rpc` / `mcp` handler rejects it |
 | `script` | inputs: `error_code` / `error_message` / `error_node_id` / `error_node_type` / `retry_count` + `inputs` |
 | `inputs` | extra variable declarations |
 
@@ -120,7 +126,10 @@ message, so the code `on_error` matches on stays the one the root cause produced
 ## Three hard rules (code behaviour, not advice)
 
 1. **`config` / `internal` / cancellation / control signals always bypass `on_error`**: retrying a configuration error is
-   useless, fix the configuration; `break` / `continue` / `return` / `exit` are control flow, not errors.
+   useless, fix the configuration; `break` / `continue` / `return` / `exit` are control flow, not errors. `config` is a real
+   code on `code` / `result` / `progress` (a missing `code.script`, a language the sandbox does not offer, an input the
+   platform cannot resolve), so listing it in `codes` is reported as `on_error_code_bypass`: the problem is the bypass, not
+   "this node never produces it".
 2. **A node enters `on_error` only when its `nr.Status` is `failed`**: errors in a `branch` / `intent` sub-chain propagate
    unchanged per container semantics (that node's status is not failed), so they **do not trigger its own on_error**.
    `process` / `loop` / `function` are the opposite: a sub-chain error marks the container itself `failed`, so the container's
@@ -167,8 +176,10 @@ Which code arrives — it decides whether `codes` can match at all:
 
 ## What retries leave behind
 
-Every attempt is a separate record (the first attempt plus each retry). `skip` / `handler` / `post` apply to **the last
-attempt**: the node's final `status`, `error_code`, and the outputs written by `post.set_outputs`, all land in that last record.
+Every attempt is persisted as its own node record (the first attempt plus each retry), but they share the `processID_nodeID`
+key, so the **last** one is what `ExecutedNodeMap` - the node row, the final status, and the values downstream read -
+resolves to. `skip` / `handler` / `post` apply to **the last attempt**: its final `status`, `error_code`, and the outputs
+written by `post.set_outputs` all land in that last record.
 
 - so with "all retries failed but skip is configured" the node is `skipped`, not `failed`;
 - the `error_code` / `retry_count` seen by a handler script are also from the last attempt, not the first.
@@ -178,6 +189,11 @@ attempt**: the node's final `status`, `error_code`, and the outputs written by `
 `timeout` / `busy` (sandbox concurrency quota exhausted, the script never ran) / `cancel` / `config` / `script` /
 `capability` (not enabled on the platform) / `auth` / `not_found` / `connection` (network or sandbox worker unreachable,
 **retryable**) / `var` / `internal` (platform-side failure, **bypasses on_error**) / `other`.
+
+`var` covers a script writing a variable the node did not declare - not a bad reference. An input the platform cannot resolve
+(a `source_type: "global"` name that does not exist, an unknown source node) is `config`: the definition does not line up with
+the tenant's data, so it bypasses `on_error` and `codes: ["var"]` will not match it. `validate_flow` reports the global-name
+case as `unknown_global_var`, which is the only place it can be caught before the run.
 
 Source: `service/flow/executors/runner.go` (`parseOnErrorConfig` / `applyOnError` / `shouldBypassOnError`),
 `service/flow/core/nodeResult.go` (error code constants).

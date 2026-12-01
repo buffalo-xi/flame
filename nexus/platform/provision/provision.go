@@ -352,9 +352,13 @@ func Remove(schema string) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	// Platform-side tenant rows: plugin grants, capability grants, quotas, flow run limits, agent run limits
+	// Platform-side tenant rows: plugin grants, capability grants, quotas, flow run limits, agent run limits, policy switches
+	//
+	// tenant_settings must be listed: a deleted tenant's schema is dropped but its policy row is not, and a later tenant created
+	// with the same schema name (a re-provisioned "t3", a restored backup) would silently inherit the previous owner's switch -
+	// including a "false" that turns off agent writes for someone who never touched it.
 	for _, table := range []string{
-		"tenant_plugins", "tenant_capabilities", "quota_configs", "flow_configs", "agent_configs",
+		"tenant_plugins", "tenant_capabilities", "quota_configs", "flow_configs", "agent_configs", "tenant_settings",
 	} {
 		if err := deleteTenantRows(tx, table, schema); err != nil {
 			return fmt.Errorf("failed to clean %s: %w", table, err)

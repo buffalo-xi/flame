@@ -147,8 +147,7 @@ import { Plus, Delete, Help, Link, MagicStick, Lightning, Promotion, RefreshRigh
 import OutputVarsConfig from './OutputVarsConfig.vue'
 import ToolDetailDialog from './ToolDetailDialog.vue'
 import OnErrorConfig from './OnErrorConfig.vue'
-import apiConfig from '../../../config/api.js'
-import { getToken } from '../../../utils/auth.js'
+import apiConfig, { api } from '../../../config/api.js'
 import { resolveSourceIcon } from './nodeSourceIcons.js'
 import { getDataTypeIcon, getDataTypeIconClass } from './dataTypeBadge.js'
 import { MCP_OUTPUTS } from '../nodeFactory.js'
@@ -240,17 +239,10 @@ const handleShowInputVariableSelect = (name, event) => {
 // ── MCP 配置方法 ──
 const fetchConnections = async () => {
   try {
-    const token = getToken()
-    const response = await fetch(apiConfig.admin.mcpConnections.base, {
+    const data = await api.request(apiConfig.admin.mcpConnections.base, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`
-      },
-      body: JSON.stringify({ page: 1, limit: -1, sort_by: ['name'], sort_order: ['desc'] })
+      body: { page: 1, limit: -1, sort_by: ['name'], sort_order: ['desc'] }
     })
-    if (!response.ok) throw new Error(t('flow.message.mcpConnectionsFailed'))
-    const data = await response.json()
     connections.value = data?.data?.items || []
   } catch (e) {
     console.error(t('flow.message.mcpConnectionsFailed') + ':', e)
@@ -272,13 +264,7 @@ const fetchTools = async (connId) => {
   if (toolsConnId.value === connId) return
   tools.value = []
   try {
-    const token = getToken()
-    const response = await fetch(apiConfig.admin.mcpConnections.tools(connId), {
-      method: 'GET',
-      headers: { 'Authorization': `Bearer ${token}` }
-    })
-    if (!response.ok) throw new Error(t('flow.message.toolsFailed'))
-    const data = await response.json()
+    const data = await api.request(apiConfig.admin.mcpConnections.tools(connId))
     const items = data?.data?.items || data?.data || []
     tools.value = Array.isArray(items) ? items : []
     toolsConnId.value = connId

@@ -89,10 +89,10 @@ tenants/{schema}/workspace/{agent}/
 
 | ~~D24~~ | **已撤销**：原决策新增 `agents.locked_skill_edit`（锁定态是否仍允许编辑该 agent 名下的私有技能）。agent / skill 已取消「锁定(2)」态（三态 → 两态：1 正常 / 3 废弃），该开关随之失去语义并整体下线：列、`models.SkillWritableByAgentStatus` / `CanToggleLockedSkillEdit`、`PUT /admin/agents/:id/locked-skill-edit` 全部删除。现在「归属 agent 能否写它名下的私有 skill」只剩一条判据 —— `models.IsModifiable(status)`（只有正常态），四处判据点（`checkWriteOwn` / `checkWrite` / `checkOwnerAgent` / `ensureAgentModifiable`）仍必须同口径 | 撤销理由与工作流一致：线上冻结已由版本模型表达（改草稿不影响线上，发布才生效），锁定原本要防的「改坏线上」不会发生；剩下的效果只有「禁止改定义」，于是出问题必须先解锁才能改，解锁那一刻定义又可改 —— 反而把风险让了回来。迁移见 `nexus/sql/agents_skills_drop_locked_status.sql` |
 
-| D25 | **超级智能体的工具集与其它 agent 完全同源**：常驻 = `agent_tool_grants` 里的 `required` 行。core 集由 `models.SupervisorCoreGrantRefs`（6 个**组**，展开 19 个工具）定义，`CreateAgent`（超级智能体分支）物化、`sql/main_core_tool_grants.sql` 回填存量。原「代码里全开 + 授权表只回答额外给了什么」删除 | 动机：超级智能体手里有什么只有代码知道，库里查不到、也没法按租户调整。用**组**而非单工具：组是原子的，误删一整类看得见；单工具行删错一个（如 `read_file`）系统不报错，只是静默少个工具 —— 这个坑实际踩过。**保险丝**：超级智能体**零授权行**、或**还没物化 core 集**（`MainCoreMigrationPending`：不含 `builtin:agent-admin` 组行）时回落全开并记 Error（**2026-11：迁移完成后该判据已删除，只剩零授权行一条**）。运行时与管理端预览共用同一条判据 |
+| D25 | **超级智能体的工具集与其它 agent 完全同源**：常驻 = `agent_tool_grants` 里的 `required` 行。core 集由 `models.SupervisorCoreGrantRefs`（6 个**组**，展开 20 个工具）定义，`CreateAgent`（超级智能体分支）物化、`sql/main_core_tool_grants.sql` 回填存量。原「代码里全开 + 授权表只回答额外给了什么」删除 | 动机：超级智能体手里有什么只有代码知道，库里查不到、也没法按租户调整。用**组**而非单工具：组是原子的，误删一整类看得见；单工具行删错一个（如 `read_file`）系统不报错，只是静默少个工具 —— 这个坑实际踩过。**保险丝**：超级智能体**零授权行**、或**还没物化 core 集**（`MainCoreMigrationPending`：不含 `builtin:agent-admin` 组行）时回落全开并记 Error（**2026-11：迁移完成后该判据已删除，只剩零授权行一条**）。运行时与管理端预览共用同一条判据 |
 | D26 | `browser` **不常驻**，需要浏览器的租户显式授 `required`（不是 `allow` —— 它不跟随任何技能，allow 会空转） | 四条理由见 §2.4。它不进基线，谁要用谁自己加（超级智能体也能给自己加，D5 修订）；但加进去就是 `required` 常驻，14 action 的大 schema 会一直占预算，所以建议按租户需求临时加、用完 `revoke_agent_tool` 收回，而不是默认留在 core 里 |
 | D27 | 管理面从单个 `CategorySuper` 拆成四组：`agent-admin` / `skill-admin` / `tool-grant` / `custom-tool`；`supervisorOnlyCategories` 是「仅超级智能体」的唯一判据；`CategorySuper` 保留为 `builtin:super` 的兼容展开（四组并集），待存量清空后删 | 单组没法做「按需授权」—— 要么 19 个全给，要么全不给。拆开后 `agent-admin` 常驻（自举：能建 agent 才能拉起别的工作面），其余三组跟随技能按需激活 |
-| D28 | **「用过即注入」**：`use_skill` 成功后，该技能声明的工具依赖在本 run 的后续轮次生效（`Context.LoadedSkills` + `refreshToolDefs`）；run 结束随 Context 消失。**绑定只决定清单可见性，不产生工具候选**；`read_skill` 退化为纯查看。三个 `*-authoring` 技能**不常驻绑定**给超级智能体 | 技能依赖原本只认「已绑定」（跨 run 持久），`read_skill` 只拉正文不带工具 —— 于是要么永久挂着 17 个工具（省不了上下文），要么让模型 `bind_skill`/`unbind_skill` 两步（同一 run 内还断链，因为工具集只在 run 开始算一次）。若只把「已绑定」换成「读过」，又会把「只想看文档」变成激活（大 schema 占预算、撞 50 上限、扩大误选面）。拆成 read / use 两个工具后：查看与激活解耦，正文与工具都只在本轮存在，跨 run 清零。不构成提权：候选恒被 `allow` 收窄 |
+| D28 | **「用过即注入」**：`use_skill` 成功后，该技能声明的工具依赖在本 run 的后续轮次生效（`Context.LoadedSkills` + `refreshToolDefs`）；run 结束随 Context 消失。**绑定只决定清单可见性，不产生工具候选**；`read_skill` 退化为纯查看。四个 `*-authoring` 技能**不常驻激活**在超级智能体上 | 技能依赖原本只认「已绑定」（跨 run 持久），`read_skill` 只拉正文不带工具 —— 于是要么永久挂着 17 个工具（省不了上下文），要么让模型 `bind_skill`/`unbind_skill` 两步（同一 run 内还断链，因为工具集只在 run 开始算一次）。若只把「已绑定」换成「读过」，又会把「只想看文档」变成激活（大 schema 占预算、撞 50 上限、扩大误选面）。拆成 read / use 两个工具后：查看与激活解耦，正文与工具都只在本轮存在，跨 run 清零。不构成提权：候选恒被 `allow` 收窄 |
 
 | D29 | `grant_agent_tool` 增加可选 `kind`（`required` / `allow` / `deny`），省略时仍由系统自动判定；`revoke_agent_tool` 回显被删行的 `kind`；`read_agent` 的 `deny` 行不再被误标成 pending | D21 的「不让模型选」解决的是默认路径，但留了两个洞：① 没有 `deny` 入口 ——「技能声明了但我不要」只能走管理端，而按需口径下 `allow` 要 `use_skill` 才亮，`deny` 是唯一能连这条路一起堵死的刹车；② 自动判定在「有 skill 声明」时会把本该常驻的基础工具降级成 `allow`（如 `read_file`），agent 连读文件都要先 `use_skill`。故显式 `required` 用于钉住常驻、显式 `deny` 用作刹车，`allow` 仍不许硬写（没有声明者直接拒绝，避免一行永不生效的死授权）。每个 ref 只留一行（`UpsertAgentGrant` 按 ref 覆盖），改 `kind` 即覆盖旧行，返回值回显「旧行是什么」—— 否则调用方会误以为 `deny` 是叠加。不构成提权：`tool-grant` 组仍是 supervisor-only，且 `deny` 是收权 |
 
@@ -173,12 +173,18 @@ tenants/{schema}/workspace/{agent}/
 | `builtin:shell` | `shell` | ✅ | 常驻会话，schema 仅 3 参数 |
 | `builtin:agent` | `list_agents`、`read_agent`、`call_agent` | ✅ | 只读 + 协作 |
 | `builtin:skill` | `list_skills`、`read_skill`、`use_skill` | ✅ | 看 / 用技能：`read_skill` 给正文 + `tool_deps`（不激活），`use_skill` 才激活依赖 |
-| `builtin:agent-admin` | 建 / 改 / 删 agent + `bind_skill` / `unbind_skill` + `*_agent_endpoint`（9） | ✅ | **超级智能体的自举能力**；端点工具负责建 / 删槽位与切换 `exposed` |
+| `builtin:agent-admin` | 建 / 改 / 删 agent + `bind_skill` / `unbind_skill`（5） | ✅ | **超级智能体的自举能力**；4 个端点工具已迁到 `agent-endpoint`（对外开门不等于「造 agent」） |
+| `builtin:agent-endpoint` | `create/delete/expose/retract_agent_endpoint`（4） | ❌ | 跟随 `agent-authoring`；负责建 / 删槽位与切换 `exposed`，与创作分开授权，做到「能造」不等于「能对外」 |
+| `builtin:agent-version` | `list/read/release/rollback/unrelease/apply/delete_agent_version`（7） | ❌ | 跟随 `agent-authoring`；发布会冻结 `AGENT.md` 与私有技能，是建 agent 的最后一步；`read_agent_version` 只读冻结副本、不写入草稿 |
 | `builtin:skill-own` | `*_own_skill`（3） | ❌ | 跟随 `skill-authoring` |
 | `builtin:skill-admin` | `*_shared_skill` + `*_agent_skill`（6） | ❌ | 跟随 `skill-authoring` / `agent-authoring` |
+| `builtin:skill-version` | `list/read/release/rollback/unrelease/apply/delete_skill_version`（7） | ❌ | 跟随 `skill-authoring`；**只覆盖租户级技能** —— 私有技能随所属 agent 冻结，走 `agent-version`；`read_skill_version` 是「只看冻结副本、不写草稿」的读 |
 | `builtin:tool-grant` | `grant/revoke_agent_tool`、`allow/revoke_agent_call`、`search_tools`（5） | ❌ | 跟随 `agent-authoring` |
 | `builtin:custom-tool` | `*_custom_tool`（4） | ❌ | 跟随 `custom-tool-authoring` |
-| `builtin:flow-admin` | `create/list/read/delete_flow` + 节点 / 连线工具 + `*_flow_endpoint`（20） | ❌ | 跟随 `flow-authoring`；端点工具只管 MCP 槽位，RPC 槽位随流程托管 |
+| `builtin:custom-tool-version` | `list/read/release/rollback/unrelease/apply/delete_custom_tool_version`（7） | ❌ | 跟随 `custom-tool-authoring`；发布冻结脚本与 `TOOL.json`，不冻结运行时 `configs`；`read_custom_tool_version` 读冻结副本（`configs` 本就不在版本里） |
+| `builtin:flow-admin` | `create/list/read/validate/delete_flow` + 节点 / 连线 / 入参 / 变量工具（20） | ❌ | 跟随 `flow-authoring`；只搭不发布 —— 新建流程不会暴露任何东西（没有已发布版本、端点默认未暴露） |
+| `builtin:flow-endpoint` | `create/delete/expose/retract_flow_endpoint`（4） | ❌ | 跟随 `flow-authoring`；只管 MCP 槽位，RPC 槽位随流程托管；`expose` 需要已发布版本 |
+| `builtin:flow-version` | `list/read/release/rollback/unrelease/apply/delete_flow_version`（7） | ❌ | 跟随 `flow-authoring`；原先并在 `flow-admin` 里，拆出来让四个域都「创作归创作、线上指针归版本」；`read_flow_version` 是「只看冻结副本、不写草稿」的读 |
 | `builtin:browser` | `browser`（1） | ❌ | 不跟随任何技能（见下） |
 
 **为什么是组而不是逐个工具**：组是原子的 —— 误删一个 = 少一整类，面板上一眼能看出来；
@@ -230,6 +236,28 @@ read_skill("custom-tool-authoring")    → 正文 + tool_deps（只展示），�
 → 候选 ∩ allow。`read_agent` 的 `effective` / `pending` / `via_skill` 可查每条授权到底有没有点亮、
 以及要 `use_skill` 哪个技能才会亮。
 
+**注入集 = `required + (unrestricted ? 技能依赖 : 技能依赖 ∩ allow) − deny`，然后再过租户策略、可用性与上限。**
+这几层刻意分开：
+
+- `required` 是唯一单独就能生效的授权；`allow` 只收窄「本轮激活的技能声明的依赖」，`unrestricted` 的含义
+  是「不看 `allow`」（超级智能体创建时就打开它，而它的 `allow` 行本来就覆盖全部按需组）；
+- `deny` 是**一票否决**：减在并集之后，`required` 也照减。某个工具绝对不许这个 agent 有，就写 `deny`；
+  只是不该常驻，就删掉 `required` 行；
+- `platform.tenant_settings`（设置 → 智能体权限）管一整类写动作 —— 全局变量、版本草稿、发布上线、端点
+  槽位、对外暴露。开关关掉时，即使 agent 被授权了，相关工具也会从这次 run 里消失：允不允许 agent 发版，
+  是租户说了算，不是 agent 的授权项说了算。只读兄弟工具（`list_*_versions`、`list_/read_global_var`）
+  永不受控；
+- 这个闸门不属于授权表，所以**每一条绑定路径**都要过：解析器、admin 预览、以及超级智能体的兜底分支（零授权
+  行 / 授权表读不出来）都按它过滤；目录里该工具会被标成 `tenant_policy`，授权面板不会让人授一个永远绑不上的
+  类。工具名到开关的映射在 `tools/tenantpolicy.go`；有一条测试以双向相等的方式把它钉在「真正调用开关的那些
+  工具」上；
+- 最后两步不是权限：能力 / 连接 / 端点没开的记 `unavailable`，被 `max_tools` 截掉的记 `truncated`。
+
+沿途被删掉的都会回报：`Declined` 按声明的 ref 带 `not_granted` / `denied` / `policy_off` / `unavailable` /
+`truncated`（附叶子工具名），由 `agentImpl.capabilityNotes` 写进下一轮 system prompt —— `SKILL.md` 正文写着
+「调用 `create_flow`」，不管授权有没有，模型都会当指令读。`ExecuteTool` 的拒绝文案说的是同一件事（「需要
+管理员授权……不要换个工具绕」）。
+
 **正式运行（`DefinitionMode=current`）下这条链路里的「技能声明了哪些依赖」取当前版本的冻结快照**
 （`skillMetaReader`，与常驻清单 / `read_skill` 同一实现）：候选只认快照，`grant_agent_tool` 的自动
 kind 与 `read_agent` 的 `via_skill` 也按它判 —— 草稿里加/删一条依赖，不会让线上多亮或少亮工具。
@@ -263,7 +291,7 @@ kind 与 `read_agent` 的 `via_skill` 也按它判 —— 草稿里加/删一条
 
 **上线顺序（必须遵守）**：
 1. `sql/main_core_tool_grants.sql` —— 清掉旧逐工具 core 行、落 6 个组行
-2. `sql/supervisor_on_demand_groups.sql` —— 超级智能体的 5 条 `allow`、四个技能的 `skill_tool_grants`
+2. `sql/supervisor_on_demand_groups.sql` —— 超级智能体的 11 条 `allow`、四个技能的 `skill_tool_grants`
 3. 发代码（分类拆分：`CategorySuper` → 五个 `*-admin` 组 + `supervisorOnlyCategories`）
 4. 重启
 
@@ -271,15 +299,15 @@ kind 与 `read_agent` 的 `via_skill` 也按它判 —— 草稿里加/删一条
 
 | 项 | 判据 |
 |---|---|
-| 库内 | 超级智能体的 `required` = 6 个 core 组；`allow` = 5 个按需组 |
+| 库内 | 超级智能体的 `required` = 6 个 core 组；`allow` = 11 个按需组 |
 | 技能 | 四个 `*-authoring` 各有 `skill_tool_grants`；超级智能体由起步套件绑定它们 |
-| 运行时 | 日志无「回落缺省全开」；超级智能体的 schema 里没有 `browser` 与五个按需组的工具 |
+| 运行时 | 日志无「回落缺省全开」；超级智能体的 schema 里没有 `browser` 与十一个按需组的工具 |
 | 按需 | `bind_skill` 后对应工具出现，`unbind_skill` 后消失 |
 | 保险丝 | 清空超级智能体的授权行 → 仍全开 + 一条 Error |
 | 可逆 | 删掉回填的行 + revert 代码 ⇒ 回到改造前 |
 
 **`CategorySuper` 的去向**：拆成 `agent-admin` / `skill-admin` / `tool-grant` / `custom-tool` / `flow-admin` 五组后，
-没有任何工具归属 `super`；它只作为 `builtin:super` 的**兼容展开入口**保留（等价五组并集），
+没有任何工具归属 `super`；它只作为 `builtin:super` 的**兼容展开入口**保留（等价于全部管理组的并集），
 让存量授权行继续解析。等存量清干净后连同 `tools.CategorySuper` 一起删。
 
 ---
@@ -597,7 +625,7 @@ HAVING count(DISTINCT owner_type) > 1
 | `service/agent/agent_impl.go` | 删除「超级智能体始终拥有全部内置工具」块；零行兜底降级为保险丝并记 Error；新增自清除的迁移闸（`onlyLegacyDefaultGrants`） |
 | `admin/toolgrants/handlers.go` | 预览同源：只有「零行 / 未物化 core」才标 `BuiltinDefault` 并合并基线，其余如实按表；未迁移时在 `warnings` 里给出该跑的脚本 |
 | `sql/main_core_tool_grants.sql` | 存量回填：清旧逐工具 core 行 → 落 6 个组行；单组标志判是否已迁移，**删掉的组不会被重跑加回来** |
-| `sql/supervisor_on_demand_groups.sql` | 超级智能体的 4 条 `allow`；三个 `*-authoring` 的 `skill_tool_grants`；摘掉超级智能体对它们的常驻绑定 |
+| `sql/supervisor_on_demand_groups.sql` | 超级智能体的 11 条 `allow`；四个 `*-authoring` 的 `skill_tool_grants`；**幂等，也是存量租户拿到新增组的唯一途径**（模板 `seed.sql` 只物化新租户） |
 | `data/tenants/t0/agents/main/AGENT.md` | 新增「先绑定技能 → 读全文 → 干活 → 解绑」四步流程与映射表；常驻/按需边界 |
 | `data/tenants/t0/skills/custom-tool-authoring/SKILL.md` | 重写（元工具早已存在，原文说「没有」）：两条落地路径、维护操作表、验证清单 |
 | `desktop/.../Agents.vue` | 取消超级智能体的「内置工具不可选」限制；core 组打 `core` 徽标 + 删除二次确认；`importCurrentTools` 增 `skill-own` |

@@ -22,6 +22,7 @@
     "copy": "复制",
     "copied": "已复制",
     "copyFailed": "复制失败，请手动选中文本",
+    "failed": "操作失败",
     "listJoiner": "、",
     "leaveUnsavedTitle": "有未保存的修改",
     "leaveUnsavedConfirm": "离开后未保存的修改会丢失，确定返回列表吗？",
@@ -73,10 +74,7 @@
     "prompt": "当前租户还没有配置缺省大模型，智能体无法开始对话。已打开「设置 → LLM 配置」：添加服务商与模型后即可开始。"
   },
   "apiError": {
-    "network": "网络请求失败：{reason}",
     "sessionExpired": "平台会话已失效，请重新登录",
-    "requestFailed": "请求失败",
-    "requestFailedHttp": "请求失败（HTTP {status}）",
     "downloadFailed": "下载失败（HTTP {status}）"
   },
   "loginError": {

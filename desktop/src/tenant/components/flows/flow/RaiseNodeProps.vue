@@ -116,7 +116,7 @@ import { resolveSourceIcon } from './nodeSourceIcons.js'
 import { getDataTypeIcon, getDataTypeIconClass } from './dataTypeBadge.js'
 import { useInputVariables } from './inputVariables.js'
 import { apiBase } from '@/tenant/config/base.js'
-import { getAuthHeader } from '@/tenant/utils/auth.js'
+import { api } from '@/tenant/config/api.js'
 
 const { t } = useI18n()
 
@@ -141,14 +141,9 @@ const inputVariables = ref({})
 // client: a code the runner refuses must not be offerable here.
 onMounted(async () => {
   try {
-    const resp = await fetch(`${apiBase}/admin/flow/node-capabilities`, {
-      headers: getAuthHeader()
-    })
-    if (resp.ok) {
-      const res = await resp.json()
-      const data = res && res.data ? res.data : {}
-      raisableCodes.value = data.raisable_codes || []
-    }
+    const res = await api.request(`${apiBase}/admin/flow/node-capabilities`)
+    const data = res && res.data ? res.data : {}
+    raisableCodes.value = data.raisable_codes || []
   } catch (e) {
     console.error('Failed to fetch raisable codes:', e)
   }

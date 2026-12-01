@@ -370,6 +370,43 @@ Two more constraints:
 
 ---
 
+## Editing the draft is not going live
+
+Everything `create_custom_tool` / `update_custom_tool` / `write_file` writes lands in the tool's **draft**. A production call
+to `custom__<name>` (an agent that was granted `custom:<name>` outside a debug run) runs the **released current version**, so a
+code or contract change takes effect only after the tool is released again. "Try it" and trial runs read the draft — that is why
+a tool can look fine there and still behave like the old one in production.
+
+- `list_custom_tool_versions` — the history, which version production runs (`current`), and whether the draft differs from it
+  (`draft_changed`). Read this before naming a version; never guess a number;
+- `read_custom_tool_version` — one version's content, whole, **without touching the draft**: the header, the frozen contract
+  (display name / description / parameter schema / output / language / entry / limits / egress / declared config fields), the
+  file manifest, and a body (`TOOL.json` by default, any path from `files` such as `main.py` with the optional `file`
+  argument). `configs` are never part of a version — their absence is by design, not a missing field;
+- **release** (`release_custom_tool_version`) freezes the draft directory into a new version and points production at it — a
+  go-live, not a record. The version carries the scripts and `TOOL.json` (parameters / output / entry / timeout / egress); it
+  does **not** carry `configs`, which are runtime values and keep their current content;
+- **apply** (`apply_custom_tool_version`) writes an older version back into the draft and leaves production untouched — that is
+  how you continue from an old version. `configs` are not restored either (an old version must not bring back somebody else's
+  secrets);
+- **rollback** (`rollback_custom_tool_version`) points production at an older version and leaves the draft untouched;
+- **unrelease** (`unrelease_custom_tool_version`) takes production offline without deleting anything (required before deleting
+  the tool, or its only version);
+- **delete** (`delete_custom_tool_version`) prunes one historical version; the current one and the last remaining one are refused.
+
+A version number is never reused: the next release takes the entity's high-water mark + 1, so deleting a version does not
+free its number. `vN` names exactly one release — quote it in a release ticket or an audit note and it keeps meaning that
+release.
+
+The three that move production need the tenant switch "allow releasing versions"; apply / delete need "allow editing version
+drafts". When a call is refused, tell the user which switch to turn on (Settings → Agent permissions) instead of trying another
+tool.
+
+So never say "the agents already use the new code" right after an edit: say what changed and that it takes effect at the next
+release. A custom tool that was never released has no definition for a production call to run.
+
+---
+
 ## Common pitfalls (by frequency)
 
 1. **Logs mixed into stdout** → "stdout is not valid JSON". Send every debug line to `stderr`.

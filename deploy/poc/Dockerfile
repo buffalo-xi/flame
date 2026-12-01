@@ -189,6 +189,7 @@ COPY nexus/platform/sql/zz_limit_defaults.sql        /opt/flame/sql/25-limit_def
 COPY nexus/platform/sql/flow_run_identity.sql        /opt/flame/sql/26-flow_run_identity.sql
 COPY nexus/platform/sql/agent_run_identity.sql       /opt/flame/sql/27-agent_run_identity.sql
 COPY nexus/platform/sql/agent_run_session_index.sql  /opt/flame/sql/28-agent_run_session_index.sql
+COPY nexus/platform/sql/tenant_settings.sql          /opt/flame/sql/29-tenant_settings.sql
 COPY nexus/platform/sql/tenant_capabilities.sql      /opt/flame/sql/30-tenant_capabilities.sql
 COPY nexus/platform/sql/capability_gates.sql         /opt/flame/sql/40-capability_gates.sql
 COPY nexus/platform/sql/capability_code_rename.sql   /opt/flame/sql/50-capability_code_rename.sql
@@ -201,6 +202,8 @@ COPY nexus/platform/sql/peer_market.sql              /opt/flame/sql/65-peer_mark
 COPY nexus/platform/sql/plugin_gates.sql             /opt/flame/sql/66-plugin_gates.sql
 COPY nexus/platform/sql/tenant_plugins.sql           /opt/flame/sql/67-tenant_plugins.sql
 COPY nexus/platform/sql/customtool_capability_exec.sql /opt/flame/sql/68-customtool_capability_exec.sql
+COPY nexus/platform/sql/flow_run_version.sql         /opt/flame/sql/69-flow_run_version.sql
+COPY nexus/platform/sql/entity_version_counter.sql   /opt/flame/sql/70-entity_version_counter.sql
 COPY deploy/poc/postgres/90-admin.sql                /opt/flame/sql/90-admin.sql
 
 # The package's default site listens on :80 with root /var/www/html. This image has exactly one entry point, so it goes;

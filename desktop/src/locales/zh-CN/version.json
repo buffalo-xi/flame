@@ -22,7 +22,7 @@
     "statusDirty": "当前版本 v{v}：草稿有未发布的改动，线上仍是 v{v}",
     "statusClean": "当前版本 v{v}：与草稿一致",
     "loadFailed": "读取版本历史失败",
-    "releasePrompt": "这次发布改了什么？（可留空）",
+    "releasePrompt": "发布后线上立刻切到这一版，正式调用马上生效。这次发布改了什么？（可留空）",
     "releaseTitle": "发布版本",
     "release": "发布",
     "releasePlaceholder": "例如：修正技能描述",
@@ -39,6 +39,7 @@
     "applyFailed": "载入失败",
     "applied": "已把 v{v} 载入草稿",
     "deleteConfirm": "v{v} 的历史记录会被永久删除，无法恢复。线上运行的版本与草稿都不受影响。",
+    "lastOne": "唯一的版本不能删除：删掉就没有历史可回退了。要整份清空请删除实体本身",
     "deleteTitle": "删除版本",
     "confirmDelete": "删除",
     "deleteFailed": "删除失败",
@@ -47,6 +48,14 @@
     "unreleaseTitle": "取消发布 v{v}",
     "unreleaseConfirm": "取消发布 v{v}？线上正式调用（MCP / RPC / 端点 / 智能体 / 其它流程）会立刻报「未发布」；版本历史、草稿、端点与授权都不动，之后可以再次发布。\n\n删除实体之前必须先做这一步：删除不该顺带停服。",
     "unreleaseFailed": "取消发布失败",
-    "unreleased": "已取消发布 v{v}，线上不再有可运行的版本"
+    "unreleased": "已取消发布 v{v}，线上不再有可运行的版本",
+    "view": "查看",
+    "viewTitle": "v{v} · 只读预览",
+    "viewIntro": "这是该版本发布时冻结的内容，只读：不改草稿，不改线上，也不改这一段历史。",
+    "viewEmpty": "这个目录是空的",
+    "viewPickFile": "在左侧选择一个文件查看内容",
+    "viewReadonly": "只读",
+    "viewLoadFailed": "读取该版本的文件列表失败",
+    "viewFileFailed": "读取该文件失败"
   }
 }

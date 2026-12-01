@@ -312,12 +312,13 @@ loop:
 //
 // Why not xhttp.ErrCode: this endpoint always answers text/event-stream, and the chat client only reacts to frames
 // carrying an `event:` line - a bare JSON envelope is dropped silently (the turn ended with an empty bubble and no
-// error, which is exactly how "no default model" was reported). code is the translatable application code, params its
-// copy variables, msg the English diagnostic used as the fallback when the bundle has no entry for the code.
+// error, which is exactly how "no default model" was reported). The frame mirrors the HTTP envelope: `error` is the
+// translatable business code, params its copy variables, message the English diagnostic for logs (never rendered
+// when a code is present).
 func sendRunError(c *gin.Context, flusher http.Flusher, code string, params map[string]any, msg string) {
 	data := map[string]interface{}{"message": msg}
 	if code != "" {
-		data["code"] = code
+		data["error"] = code
 	}
 	if len(params) > 0 {
 		data["params"] = params

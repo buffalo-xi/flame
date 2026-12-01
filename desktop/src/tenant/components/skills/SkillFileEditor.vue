@@ -120,9 +120,8 @@ import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { HomeFilled, Back, Folder, Document, Lock, Delete, Close, Refresh, View } from '@element-plus/icons-vue'
 import adminApi from '../../config/admin.js'
-import { getToken } from '../../utils/auth.js'
+import { api } from '../../config/api.js'
 import { renderMarkdown } from '../../utils/markdown.js'
-import { formatError } from '../../../locales'
 
 const props = defineProps({
   skillId: { type: String, default: '' },
@@ -152,11 +151,6 @@ const emit = defineEmits(['state'])
 
 // 脚本侧文案（校验、toast、确认框）走 t()
 const { t } = useI18n()
-
-const authHeaders = () => ({
-  'Content-Type': 'application/json',
-  'Authorization': `Bearer ${getToken()}`
-})
 
 // 只读闸：写操作前统一提示并拦截（原样保留父组件里的语义）
 const blockIfReadonly = () => {
@@ -195,10 +189,12 @@ const fmtSize = (n) => {
 // 列当前目录：目录在前、文件在后，组内按名称数字感知排序（与工作区同口径）
 const loadDir = async (p = dirPath.value) => {
   if (!hasTarget.value) return
-  const res = await fetch(`${U.files()}?path=${encodeURIComponent(p || '')}`,
-    { headers: authHeaders() })
-  const body = await res.json().catch(() => ({}))
-  if (body.code !== 200) { ElMessage.error(formatError(body) || t('fileEditor.loadDirFailed')); return }
+  // 失败就留在原目录（并说出原因），别把列表清成「空目录」
+  const body = await api.request(`${U.files()}?path=${encodeURIComponent(p || '')}`).catch((e) => {
+    ElMessage.error(e.message || t('fileEditor.loadDirFailed'))
+    return null
+  })
+  if (!body) return
   dirPath.value = body.data?.path || ''
   dirEntries.value = (body.data?.entries || [])
     .map((e) => ({ ...e, readonly: !!e.readonly, locked: !!e.locked }))
@@ -267,13 +263,7 @@ const uploadFiles = async (files) => {
         fd.append('file', f)
         fd.append('dir', dirPath.value)
         // 不能带 Content-Type：multipart 的 boundary 必须由浏览器生成
-        const res = await fetch(U.upload(), {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${getToken()}` },
-          body: fd
-        })
-        const body = await res.json().catch(() => ({}))
-        if (body.code !== 200) throw new Error(formatError(body) || t('fileEditor.uploadFailed'))
+        await api.request(U.upload(), { method: 'POST', body: fd })
         ok++
       } catch {
         failed.push(f.name)
@@ -355,14 +345,11 @@ const dragFileName = (name) => {
 const ensureDragPayload = async (e) => {
   if (!e || e.is_dir || dragPayload.has(e.path) || dragPending.has(e.path)) return
   if (typeof e.size !== 'number' || e.size < 0 || e.size > DATA_DRAG_MAX) return
-  const token = getToken()
-  if (!token || !hasTarget.value) return
+  if (!hasTarget.value) return
   dragPending.add(e.path)
   try {
-    const res = await fetch(
-      `${U.download()}?path=${encodeURIComponent(e.path)}`,
-      { headers: { Authorization: `Bearer ${token}` } }
-    )
+    // raw：要字节本身，不是 JSON 信封
+    const res = await api.request(`${U.download()}?path=${encodeURIComponent(e.path)}`, { raw: true })
     if (!res.ok) return
     const blob = await res.blob()
     if (blob.size > DATA_DRAG_MAX) return
@@ -410,10 +397,11 @@ const onItemDragEnd = (ev) => {
 const openFile = async (path) => {
   const exist = tabs.value.find((t) => t.path === path)
   if (exist) { activeTab.value = path; return }
-  const res = await fetch(`${U.file()}?path=${encodeURIComponent(path)}`,
-    { headers: authHeaders() })
-  const body = await res.json().catch(() => ({}))
-  if (body.code !== 200) { ElMessage.error(formatError(body) || t('fileEditor.readFileFailed')); return }
+  const body = await api.request(`${U.file()}?path=${encodeURIComponent(path)}`).catch((e) => {
+    ElMessage.error(e.message || t('fileEditor.readFileFailed'))
+    return null
+  })
+  if (!body) return
   tabs.value.push({
     path,
     name: path.split('/').pop(),
@@ -438,13 +426,10 @@ const saveCurrentFile = async () => {
   }
   savingFile.value = true
   try {
-    const res = await fetch(U.file(), {
+    await api.request(U.file(), {
       method: 'PUT',
-      headers: authHeaders(),
-      body: JSON.stringify({ path: tab.path, content: tab.content })
+      body: { path: tab.path, content: tab.content }
     })
-    const body = await res.json().catch(() => ({}))
-    if (body.code !== 200) throw new Error(formatError(body) || t('agent.saveFailed'))
     tab.dirty = false
     ElMessage.success(t('agent.saved'))
   } catch (e) {
@@ -503,25 +488,17 @@ const promptCreate = async (isDir) => {
   const rel = raw.trim().replace(/^\/+|\/+$/g, '')
   const fullPath = dirPath.value ? `${dirPath.value}/${rel}` : rel
   try {
-    const res = await fetch(U.file(), {
-      method: 'POST',
-      headers: authHeaders(),
-      body: JSON.stringify({ path: fullPath, is_dir: isDir })
-    })
-    const body = await res.json().catch(() => ({}))
-    if (body.code !== 200) {
-      // 判「同名已存在」按 error 编码，不比对文案（改文案不该改行为）
-      throw new Error(body.error === 'skill.file_exists'
-        ? t('fileEditor.alreadyExists', { path: fullPath })
-        : (formatError(body) || t('fileEditor.createFailed')))
-    }
+    await api.request(U.file(), { method: 'POST', body: { path: fullPath, is_dir: isDir } })
     // 多层路径（references/api.md）在当前层看不到，提示里必须写完整路径
     ElMessage.success(t(isDir ? 'fileEditor.createdDir' : 'fileEditor.createdFile', { path: fullPath }))
     await loadDir()
     // 文件建完直接进编辑器 —— 这里本来就是编辑器，不需要「先写内容再建」
     if (!isDir) await openFile(fullPath)
   } catch (e) {
-    ElMessage.error(e.message || t('fileEditor.createFailed'))
+    // 判「同名已存在」按 error 编码，不比对文案（改文案不该改行为）
+    ElMessage.error(e.error === 'skill.file_exists'
+      ? t('fileEditor.alreadyExists', { path: fullPath })
+      : (e.message || t('fileEditor.createFailed')))
   }
 }
 
@@ -542,12 +519,7 @@ const removeEntry = async (e) => {
       { type: 'warning', confirmButtonText: t('common.delete'), cancelButtonText: t('common.cancel') })
   } catch { return }
   try {
-    const res = await fetch(`${U.file()}?path=${encodeURIComponent(e.path)}`, {
-      method: 'DELETE',
-      headers: authHeaders()
-    })
-    const body = await res.json().catch(() => ({}))
-    if (body.code !== 200) throw new Error(formatError(body) || t('fileEditor.deleteFailed'))
+    await api.request(`${U.file()}?path=${encodeURIComponent(e.path)}`, { method: 'DELETE' })
     ElMessage.success(t('fileEditor.deleted', { name: e.path }))
     closeTabsUnder([e.path])
     await loadDir()
@@ -570,12 +542,7 @@ const removeSelected = async () => {
   const failed = []
   for (const p of paths) {
     try {
-      const res = await fetch(`${U.file()}?path=${encodeURIComponent(p)}`, {
-        method: 'DELETE',
-        headers: authHeaders()
-      })
-      const body = await res.json().catch(() => ({}))
-      if (body.code !== 200) failed.push(p)
+      await api.request(`${U.file()}?path=${encodeURIComponent(p)}`, { method: 'DELETE' })
     } catch {
       failed.push(p)
     }

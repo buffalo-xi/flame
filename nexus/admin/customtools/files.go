@@ -7,11 +7,14 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"flame/nexus/service/agent/tools"
+	"flame/nexus/shared/config"
 	"flame/nexus/shared/models"
+	"flame/nexus/shared/paths"
 	"flame/tools/xhttp"
 
 	"github.com/gin-gonic/gin"
@@ -123,9 +126,58 @@ func isToolEntry(rel, entry string) bool {
 	return strings.EqualFold(path.Clean(rel), path.Clean(entry))
 }
 
-// ListToolFiles GET /customtools/:name/files?path=
+// toolReadRoot is toolFileRoot for the two file **read** endpoints, plus the console's version preview: with ?version=N the
+// root becomes that frozen version directory instead of the draft.
+//
+// The version root is judged by its own directory, not by the draft one: a draft deleted by mistake is exactly when the
+// history has to stay previewable (the same reason ListToolVersions judges existence by the policy row).
+func toolReadRoot(c *gin.Context) (string, string, int, bool) {
+	version, ok := versionQuery(c)
+	if !ok {
+		xhttp.ErrCode(c, "common.invalid_params", nil, "invalid version", "")
+		return "", "", 0, false
+	}
+	if version == 0 {
+		root, entry, ok := toolFileRoot(c, false)
+		return root, entry, 0, ok
+	}
+
+	info, ok := mustAuth(c)
+	if !ok {
+		return "", "", 0, false
+	}
+	name := c.Param("name")
+	if !tools.ValidName(name) || strings.Contains(name, "__") {
+		xhttp.ErrCode(c, "tool.invalid_name", gin.H{"name": name}, "invalid tool name", "")
+		return "", "", 0, false
+	}
+	dir := filepath.Join(config.Cfg.Storage.RootDir,
+		filepath.FromSlash(paths.VersionKey(info.Schema, paths.VersionTools, name, version)))
+	if st, serr := os.Stat(dir); serr != nil || !st.IsDir() {
+		// A version row whose directory is gone (history cleaned up by hand) is still "not viewable": say so once.
+		xhttp.ErrCode(c, "version.not_found", nil, "version not found", "")
+		return "", "", 0, false
+	}
+	// No entry file: a frozen version is read-only whole, so "which file is the entry" has no bearing on this view.
+	return dir, "", version, true
+}
+
+// versionQuery reads the optional ?version=N of a read endpoint; ok=false means it was not a positive integer.
+func versionQuery(c *gin.Context) (int, bool) {
+	raw := strings.TrimSpace(c.Query("version"))
+	if raw == "" {
+		return 0, true
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil || v <= 0 {
+		return 0, false
+	}
+	return v, true
+}
+
+// ListToolFiles GET /customtools/:name/files?path=&version=
 func ListToolFiles(c *gin.Context) {
-	root, entry, ok := toolFileRoot(c, false)
+	root, entry, version, ok := toolReadRoot(c)
 	if !ok {
 		return
 	}
@@ -137,7 +189,7 @@ func ListToolFiles(c *gin.Context) {
 	entries, lerr := os.ReadDir(abs)
 	if lerr != nil {
 		// A missing directory is an empty list (same as the skill side): "no subdirectory yet" is not an error.
-		xhttp.OkJSON(c, "Success", gin.H{"path": clean, "entries": []any{}, "entry": entry}, "")
+		xhttp.OkJSON(c, "Success", gin.H{"path": clean, "entries": []any{}, "entry": entry, "version": version}, "")
 		return
 	}
 
@@ -156,17 +208,18 @@ func ListToolFiles(c *gin.Context) {
 			"path":   p,
 			"is_dir": e.IsDir(),
 			"size":   size,
-			// readonly = not deletable (the entry file); locked = content frozen too (TOOL.json)
-			"readonly": isToolContract(p) || isToolEntry(p, entry),
-			"locked":   isToolContract(p),
+			// readonly = not deletable (the entry file); locked = content frozen too (TOOL.json). A frozen version is
+			// both, everywhere.
+			"readonly": version > 0 || isToolContract(p) || isToolEntry(p, entry),
+			"locked":   version > 0 || isToolContract(p),
 		})
 	}
-	xhttp.OkJSON(c, "Success", gin.H{"path": clean, "entries": items, "entry": entry}, "")
+	xhttp.OkJSON(c, "Success", gin.H{"path": clean, "entries": items, "entry": entry, "version": version}, "")
 }
 
-// ReadToolFile GET /customtools/:name/file?path=
+// ReadToolFile GET /customtools/:name/file?path=&version=
 func ReadToolFile(c *gin.Context) {
-	root, entry, ok := toolFileRoot(c, false)
+	root, entry, version, ok := toolReadRoot(c)
 	if !ok {
 		return
 	}
@@ -197,8 +250,9 @@ func ReadToolFile(c *gin.Context) {
 		"path":     clean,
 		"content":  string(data),
 		"size":     len(data),
-		"readonly": isToolContract(clean) || isToolEntry(clean, entry),
-		"locked":   isToolContract(clean),
+		"version":  version,
+		"readonly": version > 0 || isToolContract(clean) || isToolEntry(clean, entry),
+		"locked":   version > 0 || isToolContract(clean),
 	}, "")
 }
 

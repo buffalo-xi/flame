@@ -22,6 +22,7 @@
     "copy": "Copy",
     "copied": "Copied",
     "copyFailed": "Copy failed; select the text manually",
+    "failed": "The operation failed",
     "listJoiner": ", ",
     "leaveUnsavedTitle": "Unsaved changes",
     "leaveUnsavedConfirm": "Unsaved changes will be lost. Go back to the list?",
@@ -73,10 +74,7 @@
     "prompt": "This tenant has no default LLM configured, so agents cannot start a conversation. Settings → LLM configuration is open now: add a provider and model to get going."
   },
   "apiError": {
-    "network": "Network request failed: {reason}",
     "sessionExpired": "Platform session expired, please sign in again",
-    "requestFailed": "Request failed",
-    "requestFailedHttp": "Request failed (HTTP {status})",
     "downloadFailed": "Download failed (HTTP {status})"
   },
   "loginError": {

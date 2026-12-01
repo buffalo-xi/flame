@@ -184,7 +184,7 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ChatLineSquare, Clock, Promotion, RefreshRight, Connection, Help, MagicStick, Lightning, SwitchButton, CircleClose, Minus, Upload, CircleCheck, ScaleToOriginal, Mouse, Coin, RefreshLeft, Tools, Aim, CaretRight, Link, WarnTriangleFilled } from '@element-plus/icons-vue'
 import { useEscClose } from '../../../composables/useEscClose'
-import apiConfig from '../../../config/api.js'
+import apiConfig, { api } from '../../../config/api.js'
 import { getAuthHeader } from '../../../utils/auth.js'
 import { sampleArguments } from './toolSample.js'
 
@@ -237,13 +237,9 @@ const mcpConnections = ref([])
 const rpcConnections = ref([])
 
 const request = async (url, { method = 'GET', body } = {}) => {
-  const headers = { ...getAuthHeader() }
-  if (body) headers['Content-Type'] = 'application/json'
-  const res = await fetch(url, { method, headers, body: body ? JSON.stringify(body) : undefined })
-  const payload = await res.json().catch(() => ({}))
-  if (!res.ok || (typeof payload.code === 'number' && payload.code !== 200)) {
-    throw new Error(payload?.msg || payload?.message || `HTTP ${res.status}`)
-  }
+  // Delegates to the shared client, which owns the session header, the JSON encoding and the failure copy —
+  // a thrown message is now the translated sentence instead of the raw English msg this used to fall back to.
+  const payload = await api.request(url, { method, body })
   // 列表接口的空结果回的是 data: null，非空时 data 可能是数组、也可能包成 {items: [...]}。这里只接受数组：
   // 直接 `data ?? payload` 在 data 为 null 时会把整个信封对象当成列表，v-for 于是按值迭代出带图标没内容的行。
   const data = payload?.data

@@ -473,7 +473,7 @@ import { runInfo } from '@/tenant/composables/runData.js'
 import { getDataTypeIcon, getDataTypeIconClass, getDataTypeLabel } from './dataTypeBadge.js'
 import { useEscClose } from '../../../composables/useEscClose'
 import adminApi from '../../../config/admin.js'
-import { authHeaders, checkBizOk } from '../../settings/http.js'
+import { api } from '../../../config/api.js'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
@@ -582,8 +582,7 @@ const globalVarDisplay = (v) => {
 const loadGlobalVars = async () => {
   globalVarsLoading.value = true
   try {
-    const res = await fetch(adminApi.globalVars.list, { headers: authHeaders() })
-    const data = await checkBizOk(res)
+    const data = await api.request(adminApi.globalVars.list)
     globalVars.value = data.data?.items || []
     globalVarsLoaded.value = true
   } catch (e) {

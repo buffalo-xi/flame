@@ -15,6 +15,45 @@ import (
 	"flame/nexus/service/flow/core"
 )
 
+// The transport must dial exactly like every other process on the host: a private net.Resolver with its own nameserver
+// list turned a working 8ms lookup into a guaranteed "i/o timeout" on a machine whose first nameserver was unreachable,
+// while curl reached the same host fine. Dialer.Timeout covers resolution, so the bound survives without it.
+func TestHTTPDialerLeavesResolutionToThePlatform(t *testing.T) {
+	d := httpDialer()
+	if d.Resolver != nil {
+		t.Error("the dialer must not install its own resolver: it keeps a private nameserver list and fails where the platform resolver falls back")
+	}
+	if d.Timeout != 5*time.Second {
+		t.Errorf("Timeout = %s, want 5s (the bound includes name resolution)", d.Timeout)
+	}
+	if tr := httpTransport(); tr.DialContext == nil {
+		t.Error("the transport must keep a bounded dialer")
+	}
+}
+
+// A lookup that dies while resolving must say so. It also satisfies DeadlineExceeded on some Go versions, and reporting
+// "request timed out after 30s" for a 5s failed resolution sends the reader to the wrong layer.
+func TestHTTPRequestErrorNamesResolutionFirst(t *testing.T) {
+	nr := &flow.NodeResult{}
+	err := &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{
+		Err: "i/o timeout", Name: "example.com", IsTimeout: true,
+	}}
+	httpRequestError(nr, err, 30)
+	if nr.ErrCode != flow.ErrCodeTimeout {
+		t.Errorf("code = %q, want %q", nr.ErrCode, flow.ErrCodeTimeout)
+	}
+	if !strings.Contains(nr.ErrMsg, "name resolution timed out for example.com") {
+		t.Errorf("msg = %q, want the resolution named instead of the node timeout", nr.ErrMsg)
+	}
+
+	// A name that simply does not exist stays "connection": retrying it is pointless.
+	nr = &flow.NodeResult{}
+	httpRequestError(nr, &net.OpError{Op: "dial", Err: &net.DNSError{Err: "no such host", Name: "nope.invalid"}}, 30)
+	if nr.ErrCode != flow.ErrCodeConnection || !strings.Contains(nr.ErrMsg, "host not found") {
+		t.Errorf("code=%q msg=%q, want connection + host not found", nr.ErrCode, nr.ErrMsg)
+	}
+}
+
 // The http node against a real server: the fixed outputs the doc promises (mode / status / headers / body) must be
 // written, and the request must carry what the config said.
 func TestHTTPExecutorWritesFixedOutputs(t *testing.T) {

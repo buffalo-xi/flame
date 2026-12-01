@@ -98,8 +98,7 @@ import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { CaretRight, Check, Plus, Delete, Folder, Tools } from '@element-plus/icons-vue'
 import adminApi from '../../config/admin.js'
-import { getToken } from '../../utils/auth.js'
-import { formatError } from '../../../locales'
+import { api } from '../../config/api.js'
 import { groupName, groupDesc } from '../../utils/groupText.js'
 
 const props = defineProps({
@@ -123,11 +122,6 @@ const originalName = ref('')
 const title = computed(() => (editing.value
   ? t('groupPanel.titleEdit', { name: originalName.value })
   : t('toolsTab.newGroup')))
-
-const authHeaders = () => ({
-  'Content-Type': 'application/json',
-  'Authorization': `Bearer ${getToken()}`
-})
 
 // mcp / rpc 是协议名，中英一致；其余按领域词表取
 const KIND_LABEL_KEYS = { builtin: 'kindBuiltin', local: 'kindLocal', group: 'kindGroup', preset: 'kindPreset' }
@@ -256,18 +250,15 @@ const save = async () => {
   }
   saving.value = true
   try {
-    const res = await fetch(adminApi.toolGroups.upsert, {
+    await api.request(adminApi.toolGroups.upsert, {
       method: 'POST',
-      headers: authHeaders(),
-      body: JSON.stringify({
+      body: {
         name,
         description: (form.value.description || '').trim(),
         // 只提交 ref：item_type 由服务端按 ref 形态推导
         items: items.value.map((d) => ({ ref: d.ref }))
-      })
+      }
     })
-    const body = await res.json().catch(() => ({}))
-    if (body.code !== 200) throw new Error(formatError(body) || t('groupPanel.saveFailed'))
     ElMessage.success(t('groupPanel.saved'))
     visible.value = false
     emit('saved')
@@ -291,11 +282,7 @@ const removeGroup = async () => {
   }
   deleting.value = true
   try {
-    const res = await fetch(adminApi.toolGroups.remove(originalName.value), {
-      method: 'DELETE', headers: authHeaders()
-    })
-    const body = await res.json().catch(() => ({}))
-    if (body.code !== 200) throw new Error(formatError(body) || t('groupPanel.deleteFailed'))
+    await api.request(adminApi.toolGroups.remove(originalName.value), { method: 'DELETE' })
     ElMessage.success(t('groupPanel.deleted'))
     visible.value = false
     emit('saved')

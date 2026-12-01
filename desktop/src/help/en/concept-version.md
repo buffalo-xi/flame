@@ -12,12 +12,31 @@ Agents, skills, custom tools and flows all have versions. Five actions look alik
 | Load into draft ("load into canvas" for flows) | overwrites | **no** | Start over from an old version, or drop the draft back to what is live |
 | Unrelease | no | **takes the current version off production** (history, endpoints and permissions untouched) | You want to take it down for a while, or you are about to delete the entity |
 
+## Viewing a version is read-only
+
+Every row in the version drawer has "View": for an agent / skill / custom tool it opens the file tree that version froze, and clicking a file shows its body; for a flow it opens the canvas that version froze, plus the definition summary (name, description, timeout, execution limit, variables, entry arguments). It does not leave you staring at an empty right-hand side: an agent opens `AGENT.md` from the root, a skill opens `SKILL.md` (falling back to the first `.md`), a custom tool opens `main.py` - or `TOOL.json` when there is no `main.py` - and a flow opens on the whole graph. Only when nothing matches does it stay empty and wait for a click. The whole preview is read-only - it does not touch the draft, production, or the history record.
+
+A flow preview zooms, pans and shows what each node holds, but dragging, connecting, editing and deleting do nothing, and there is no autosave - it renders the frozen copy of that version, not the current draft.
+
+Clicking a node switches the right-hand column to the "Node properties" tab, marked "Read-only" in the header: fields are greyed out, inputs cannot be typed into and dropdowns do not open, but the panel scrolls and explanatory text can be selected and copied. Nothing done here writes back to that version, and nothing writes back to the draft. The button next to the title hides the column when you want the graph alone; click it again, or click any node, to bring it back.
+
+It is a different action from "Load into draft": use View to find out what the live version says, and Load only when you really want that old content back in the draft (it overwrites what you are editing).
+
 ## An entity with a released version cannot be deleted
 
 Before an entity (agent / skill / custom tool / flow) can be deleted, nothing may be released: with v3 live the
 delete is refused and the answer points at "unrelease". Unrelease only clears the live pointer — the draft and the
 history stay, so you can release again later; after a delete the version history goes with the entity. Deprecating
 does not block a delete: deprecation is already the stop step.
+
+## Version numbers are never reused
+
+Every release takes the highest number ever issued + 1, and a deleted number is not handed out again: delete v3 and the
+next release is v4. So `v3` always names exactly one release, which is what makes it safe to quote in a release ticket, an
+audit trail or a conversation.
+
+The only version cannot be deleted, not even after an unrelease: an empty history leaves nothing to roll back to. Delete
+the entity itself if the whole history should go.
 
 ## The draft and production are two different things
 

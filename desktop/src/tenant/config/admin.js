@@ -212,6 +212,8 @@ const adminApi = {
     run: (id, runId) => `${apiBase}/admin/flows/${id}/runs/${runId}`,
     // 版本：正式入口（MCP/RPC/agent 直调）只运行 is_current 那一版，草稿只在试运行里生效
     versions: (id) => `${apiBase}/admin/flows/${id}/versions`,
+    // 单版本只读预览（GET）：头部 + 冻结的定义摘要，不含画布；不改画布、不改线上
+    version: (id, version) => `${apiBase}/admin/flows/${id}/versions/${version}`,
     rollback: (id, version) => `${apiBase}/admin/flows/${id}/versions/${version}/rollback`,
     applyVersion: (id, version) => `${apiBase}/admin/flows/${id}/versions/${version}/apply`,
     // 删除历史版本（DELETE）：只清历史。当前版本不可删 —— 正式调用读的就是 is_current 那一行
@@ -249,6 +251,16 @@ const adminApi = {
     usage: (name) => `${apiBase}/admin/globalvars/${encodeURIComponent(name)}/usage`,
     remove: (name, force) =>
       `${apiBase}/admin/globalvars/${encodeURIComponent(name)}${force ? '?force=1' : ''}`
+  },
+
+  // 租户策略开关（platform.tenant_settings）
+  //
+  // GET 读（缺省值由后端补齐）、PUT 部分更新。今天只有一个开关：
+  // agents_write_global_vars —— 超 Agent 是否能通过 update_global_var 写全局变量（默认开）。
+  // 行为开关在工具调用时直接读库、不缓存，改完立即生效。
+  tenantSettings: {
+    get: `${apiBase}/admin/tenantsettings/`,
+    update: `${apiBase}/admin/tenantsettings/`
   },
 
   // MCP 连接API
@@ -346,7 +358,7 @@ const adminApi = {
   tenantQuota: `${apiBase}/admin/tenantquota`,
 
   // 跨租户资源分发（上架 → 平台审核 → 安装；复制式，装完与快照无关）
-  // kind: skill / custom_tool / agent；装完的重名冲突是 HTTP 200 + code 400 + data.suggested_name
+  // kind: skill / custom_tool / agent; a duplicate name on install answers 400 + error + data.suggested_name
   share: {
     // 可安装列表（已通过审核且对本租户可见）：?kind=&q=&origin=
     // origin：'' = 全部来源；'local' = 本机上架；其它 = 该对端站点导入的（回包里带 origins 汇总）
@@ -372,7 +384,7 @@ const adminApi = {
     // 一键清空未上架的资产（已上架的保留）
     clearMine: `${apiBase}/admin/share/mine`,
     // 安装：{asset_id, name?, status?, overwrite?}；回 {installed:{name,id}, warnings:[], skipped_files:[]}
-    // 同名回 code 400 + data{suggested_name, can_overwrite}；带 overwrite:true 重试即覆盖
+    // A duplicate name answers 400 + error + data{suggested_name, can_overwrite}; retry with overwrite:true
     install: `${apiBase}/admin/share/install`,
     // 安装前预检（只读）：POST {asset_id, name?} → 与导入预检同形
     // {kind,name,deps,summary,missing,existing,bundled,notices,notes}
