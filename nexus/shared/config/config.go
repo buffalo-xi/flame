@@ -102,6 +102,11 @@ const (
 	// ⚠️ This is **plain HTTP** (not WebSocket): it returns sandboxd's isolation mode, network declaration and the
 	// sandbox environment probed at startup, which nexus pulls and injects into the agent prompt.
 	sandboxCapabilitiesPath = "/v1/capabilities"
+	// sandboxMetricsPath is the load snapshot (plain HTTP): in-flight exec connections, per-language code pool
+	// occupancy and the long-interaction counts. sandboxd reports its own numbers; sandboxg reports the same numbers
+	// per backend plus the health / score it derived. The platform runtime page reads whichever the base address
+	// points at and renders the fields that came back.
+	sandboxMetricsPath = "/v1/metrics"
 
 	// browserPath is the browser channel of the standalone browser pool (browserd).
 	//
@@ -111,6 +116,9 @@ const (
 	browserPath = "/v1/browser"
 	// browserCapabilitiesPath is browserd's capability snapshot (plain HTTP: load, headed availability, engine).
 	browserCapabilitiesPath = "/v1/capabilities"
+	// browserMetricsPath is the pool's load snapshot (plain HTTP): per instance health / score / workers / sessions /
+	// busy / queue. Same shape as sandboxMetricsPath, so one renderer on the platform side serves both.
+	browserMetricsPath = "/v1/metrics"
 )
 
 // SandboxConfig is the sandbox service connection configuration.
@@ -153,6 +161,13 @@ func (c SandboxConfig) CapabilitiesEndpoint() string {
 	return wsToHTTP(c.endpoint(sandboxCapabilitiesPath))
 }
 
+// MetricsEndpoint is the load snapshot endpoint (HTTP): in-flight executions and pool occupancy, read by the platform
+// runtime page. Plain HTTP for the same reason as CapabilitiesEndpoint — the ws:// base becomes http(s):// here.
+// An unconfigured URL returns an empty string, and the caller decides whether it is usable.
+func (c SandboxConfig) MetricsEndpoint() string {
+	return wsToHTTP(c.endpoint(sandboxMetricsPath))
+}
+
 // endpoint assembles "base address + purpose path".
 //
 // It also tolerates "the full endpoint written into url" (such as ws://h/v1/exec): a trailing known endpoint path is
@@ -166,7 +181,8 @@ func (c SandboxConfig) CapabilitiesEndpoint() string {
 // ends are in the same repo and module, so one build keeps them in sync.
 func (c SandboxConfig) endpoint(p string) string {
 	return assembleEndpoint(c.URL,
-		[]string{sandboxExecPath, sandboxCodePath, sandboxInteractivePath, legacySandboxScriptPath}, p)
+		[]string{sandboxExecPath, sandboxCodePath, sandboxInteractivePath, legacySandboxScriptPath,
+			sandboxCapabilitiesPath, sandboxMetricsPath}, p)
 }
 
 // BrowserConfig is the standalone browser pool (browserd) connection.
@@ -197,8 +213,15 @@ func (c BrowserConfig) CapabilitiesEndpoint() string {
 	return wsToHTTP(c.endpoint(browserCapabilitiesPath))
 }
 
+// MetricsEndpoint is the pool's load snapshot endpoint (HTTP): per-instance health and occupancy, read by the platform
+// runtime page. Same shape as the sandbox one, so one renderer serves both.
+// An unconfigured URL returns an empty string.
+func (c BrowserConfig) MetricsEndpoint() string {
+	return wsToHTTP(c.endpoint(browserMetricsPath))
+}
+
 func (c BrowserConfig) endpoint(p string) string {
-	return assembleEndpoint(c.URL, []string{browserPath, browserCapabilitiesPath}, p)
+	return assembleEndpoint(c.URL, []string{browserPath, browserCapabilitiesPath, browserMetricsPath}, p)
 }
 
 // assembleEndpoint joins "base address + purpose path".

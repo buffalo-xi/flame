@@ -522,9 +522,11 @@ const handleSaveContent = async () => {
 }
 
 // ============ 列表：状态切换（两态）/ 删除 ============
-// 1 正常 / 3 废弃。skills 没有服务端点，所以这里没有"端点收回联动"；
-// 但 3 会让技能变为只读（后端 UpdateSkill / DeleteSkill / SetSkillVisibility 都拦）。
-// 列表的筛选/卡片展示在 skills/SkillList.vue，这里只留会改数据、要刷新的动作。
+// 1 normal / 3 deprecated. Skills have no endpoints, so there is no "retract the endpoint" hook here;
+// deprecating still makes the skill read-only (the backend's UpdateSkill / DeleteSkill /
+// SetSkillVisibility all refuse it).
+// List filtering and card rendering live in skills/SkillList.vue; this file keeps only the actions
+// that change data and need a refresh.
 const statusMeta = (status) => (status === 3
   ? { text: t('skill.filterDeprecated'), tag: 'danger' }
   : { text: t('skill.filterNormal'), tag: 'success' })

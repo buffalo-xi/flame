@@ -21,13 +21,14 @@ type Backend struct {
 	Token string
 
 	mu       sync.RWMutex
-	exec     int64     // exec_inflight
-	code     int64     // Σ code_busy
-	active   int64     // interactive_active (processes serving a call, used for scoring)
-	sessions int64     // interactive_sessions (for observation)
-	procs    int64     // interactive_processes (for observation, idle ones included)
-	lastSeen time.Time // the last successful pull
-	err      error     // the last pull error (for observation)
+	exec     int64               // exec_inflight
+	code     int64               // Σ code_busy
+	active   int64               // interactive_active (processes serving a call, used for scoring)
+	sessions int64               // interactive_sessions (for observation)
+	procs    int64               // interactive_processes (for observation, idle ones included)
+	pools    map[string]codePool // per-language code pool state (for observation, not for scoring)
+	lastSeen time.Time           // the last successful pull
+	err      error               // the last pull error (for observation)
 
 	// healthy is the health state (atomic, updated by the health-check loop). It starts true and turns
 	// false once consecutive failures reach the threshold (evicted), then back to true on recovery.
@@ -39,6 +40,9 @@ type Backend struct {
 	// startup.
 	capsMu sync.Mutex
 	caps   interactiveCaps
+	// cfgRaw is the config section of the same pull, forwarded verbatim to the platform console. Kept apart from
+	// interactiveCaps because the gateway never interprets it.
+	cfgRaw json.RawMessage
 }
 
 // capsRefresh is how often capabilities is re-pulled.
@@ -62,7 +66,7 @@ type interactiveCaps struct {
 	ttlWarned bool      // whether the TTL shortfall was already reported for this set of values
 }
 
-// capsPayload only takes the fields needed to validate the TTL; the rest (mode/network/langs/environment)
+// capsPayload only interprets the fields needed to validate the TTL; the rest (mode/network/langs/environment)
 // does not concern the gateway.
 type capsPayload struct {
 	Interactive struct {
@@ -70,41 +74,45 @@ type capsPayload struct {
 		EphemeralIdleSec int `json:"ephemeral_idle_sec"`
 		JanitorSec       int `json:"janitor_sec"`
 	} `json:"interactive"`
+	// Config is the deployment's static policy, carried for the platform console's per-instance config view. It is
+	// not interpreted here: forwarding the raw JSON means a field added by a newer sandboxd reaches the console
+	// without a gateway release.
+	Config json.RawMessage `json:"config"`
 }
 
 // fetchInteractiveCaps pulls /v1/capabilities once and takes the interactive section from sandboxd.
 //
 // An older sandboxd has no such section: everything decodes as 0 and the caller treats it as "unknown"
 // (no validation, no warning).
-func (b *Backend) fetchInteractiveCaps(ctx context.Context) (interactiveCaps, error) {
+func (b *Backend) fetchInteractiveCaps(ctx context.Context) (interactiveCaps, json.RawMessage, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, b.capabilitiesURL(), nil)
 	if err != nil {
-		return interactiveCaps{}, err
+		return interactiveCaps{}, nil, err
 	}
 	if b.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+b.Token)
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return interactiveCaps{}, err
+		return interactiveCaps{}, nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return interactiveCaps{}, fmt.Errorf("capabilities: http %d", resp.StatusCode)
+		return interactiveCaps{}, nil, fmt.Errorf("capabilities: http %d", resp.StatusCode)
 	}
 	var p capsPayload
 	if err := json.NewDecoder(resp.Body).Decode(&p); err != nil {
-		return interactiveCaps{}, err
+		return interactiveCaps{}, nil, err
 	}
 	return interactiveCaps{
 		IdleSec:    p.Interactive.IdleSec,
 		EphSec:     p.Interactive.EphemeralIdleSec,
 		JanitorSec: p.Interactive.JanitorSec,
 		known:      true,
-	}, nil
+	}, p.Config, nil
 }
 
 // setCaps records the peer's capabilities.
@@ -112,7 +120,7 @@ func (b *Backend) fetchInteractiveCaps(ctx context.Context) (interactiveCaps, er
 // Unchanged values keep the old warning flag (so the same line is not repeated); changed values clear it —
 // the peer was restarted with a different config, so the verdict must be re-evaluated even if it was
 // reported last time.
-func (b *Backend) setCaps(c interactiveCaps) {
+func (b *Backend) setCaps(c interactiveCaps, raw json.RawMessage) {
 	b.capsMu.Lock()
 	defer b.capsMu.Unlock()
 	c.at = time.Now()
@@ -120,6 +128,16 @@ func (b *Backend) setCaps(c interactiveCaps) {
 		c.ttlWarned = b.caps.ttlWarned
 	}
 	b.caps = c
+	// A copy, so the caller's buffer cannot be reused underneath a concurrent /metrics read.
+	b.cfgRaw = append(json.RawMessage(nil), raw...)
+}
+
+// config returns the config section of the last successful capabilities pull; nil means it was never pulled or the
+// peer predates the field.
+func (b *Backend) config() json.RawMessage {
+	b.capsMu.Lock()
+	defer b.capsMu.Unlock()
+	return b.cfgRaw
 }
 
 // capsSnapshot returns the currently known long-interaction parameters; known=false means it has not been
@@ -147,11 +165,11 @@ func (b *Backend) refreshCapsIfStale(ctx context.Context) {
 	if fresh {
 		return
 	}
-	got, err := b.fetchInteractiveCaps(ctx)
+	got, raw, err := b.fetchInteractiveCaps(ctx)
 	if err != nil {
 		return
 	}
-	b.setCaps(got)
+	b.setCaps(got, raw)
 }
 
 // markTTLWarned marks "the TTL shortfall was already reported" and returns whether this is the first time.
@@ -165,13 +183,28 @@ func (b *Backend) markTTLWarned() bool {
 	return true
 }
 
+// codePool is one language's pool state as sandboxd reports it: what the pool may hold and run, and what is in use.
+// The gateway passes it through untouched — its load score still comes from Σ code_busy, because "how many of how many"
+// is an operator question, not a routing one.
+type codePool struct {
+	Busy          int `json:"busy"`
+	Idle          int `json:"idle"`
+	Initial       int `json:"initial"`
+	IdleMax       int `json:"idle_max"`
+	MaxConcurrent int `json:"max_concurrent"`
+	// AcquireTimeoutSec is the slot-wait budget, already resolved by sandboxd (per-language override or the
+	// code.acquire_timeout_sec default). Passed through for the console, never used for routing.
+	AcquireTimeoutSec int `json:"acquire_timeout_sec"`
+}
+
 // metricsPayload matches the JSON of sandboxd /v1/metrics.
 type metricsPayload struct {
-	ExecInFlight        int64            `json:"exec_inflight"`
-	CodeBusy            map[string]int64 `json:"code_busy"`
-	InteractiveSessions int64            `json:"interactive_sessions"`
-	InteractiveProcess  int64            `json:"interactive_processes"`
-	InteractiveActive   int64            `json:"interactive_active"`
+	ExecInFlight        int64               `json:"exec_inflight"`
+	CodeBusy            map[string]int64    `json:"code_busy"`
+	CodePools           map[string]codePool `json:"code_pools"`
+	InteractiveSessions int64               `json:"interactive_sessions"`
+	InteractiveProcess  int64               `json:"interactive_processes"`
+	InteractiveActive   int64               `json:"interactive_active"`
 }
 
 // score is the load score: the three kinds of occupancy are summed because they share the same source.
@@ -214,6 +247,7 @@ func (b *Backend) refresh(ctx context.Context) {
 	b.mu.Lock()
 	b.exec = m.ExecInFlight
 	b.code = code
+	b.pools = m.CodePools
 	b.active = m.InteractiveActive
 	b.sessions = m.InteractiveSessions
 	b.procs = m.InteractiveProcess
@@ -230,16 +264,20 @@ func (b *Backend) setErr(err error) {
 
 // backendSnapshot is the read-only load snapshot of one backend (for the gateway /metrics output).
 type backendSnapshot struct {
-	URL       string    `json:"url"`
-	Healthy   bool      `json:"healthy"`
-	Score     int64     `json:"score"`
-	Exec      int64     `json:"exec_inflight"`
-	Code      int64     `json:"code_busy"`
-	Active    int64     `json:"interactive_active"`
-	Sessions  int64     `json:"interactive_sessions"`
-	Processes int64     `json:"interactive_processes"`
-	LastSeen  time.Time `json:"last_seen"`
-	Error     string    `json:"error,omitempty"`
+	URL       string              `json:"url"`
+	Healthy   bool                `json:"healthy"`
+	Score     int64               `json:"score"`
+	Exec      int64               `json:"exec_inflight"`
+	Code      int64               `json:"code_busy"`
+	CodePools map[string]codePool `json:"code_pools,omitempty"`
+	Active    int64               `json:"interactive_active"`
+	Sessions  int64               `json:"interactive_sessions"`
+	Processes int64               `json:"interactive_processes"`
+	// Config is the peer's static policy from its last capabilities pull (nil until the first pull, or when the
+	// peer predates the field). Forwarded verbatim for the console's per-instance config view.
+	Config   json.RawMessage `json:"config,omitempty"`
+	LastSeen time.Time       `json:"last_seen"`
+	Error    string          `json:"error,omitempty"`
 }
 
 // snapshot returns the backend's current load snapshot (a read-only copy).
@@ -247,14 +285,18 @@ func (b *Backend) snapshot() backendSnapshot {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	s := backendSnapshot{
-		URL:       b.URL,
-		Healthy:   b.healthy.Load(),
-		Score:     b.exec + b.code + b.active,
-		Exec:      b.exec,
-		Code:      b.code,
+		URL:     b.URL,
+		Healthy: b.healthy.Load(),
+		Score:   b.exec + b.code + b.active,
+		Exec:    b.exec,
+		Code:    b.code,
+		// The map is replaced wholesale on every refresh and never mutated in place, so handing the reference out is safe
+		// without copying it under the lock.
+		CodePools: b.pools,
 		Active:    b.active,
 		Sessions:  b.sessions,
 		Processes: b.procs,
+		Config:    b.config(),
 		LastSeen:  b.lastSeen,
 	}
 	if b.err != nil {

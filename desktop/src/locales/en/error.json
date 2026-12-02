@@ -184,8 +184,8 @@
       "invalid_ref": "The ref {ref} is not valid.",
       "name_required": "Fill in a tool group name.",
       "ref_required": "A ref is required.",
-      "ref_not_found": "No tools available under this ref",
-      "item_not_found": "No tools available under this item"
+      "ref_not_found": "No tools available under {ref} (the endpoint / connection behind it may have been deleted); remove that grant first",
+      "item_not_found": "No tools available under {ref} (the endpoint / connection behind it may have been deleted); remove that item first"
     },
     "plugin": {
       "invalid_selection": "The selected implementation / fallback / config combination is not valid.",

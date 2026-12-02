@@ -560,18 +560,26 @@ func endpointOrderBy(req *ListSvcEndpointsRequest) string {
 	return " ORDER BY " + strings.Join(sortClauses, ", ")
 }
 
-// endpointSelectSQL builds the body of the query: a LEFT JOIN onto the target entity for its name (empty when the entity
-// is gone). An empty whereClause means no WHERE; the caller appends ordering and paging itself.
+// endpointSelectSQL builds the body of the query: a LEFT JOIN onto the target entity for its name / status (empty / 0 when
+// the entity is gone). An empty whereClause means no WHERE; the caller appends ordering and paging itself.
+//
+// target_released answers "can the target run right now" without a second query: a flow needs a released version
+// (flow_versions.is_current — a partial unique index makes this an index lookup), while an agent endpoint is always
+// callable in that sense. A missing target row reads as true, so an orphan does not get blamed for a missing release.
 func endpointSelectSQL(schema, whereClause string) string {
 	return fmt.Sprintf(`SELECT %s, COALESCE(a.name, f.name, '') AS target_name,
-			COALESCE(a.is_supervisor, false) AS target_supervisor
+			COALESCE(a.is_supervisor, false) AS target_supervisor,
+			COALESCE(a.status, f.status, 0) AS target_status,
+			(f.id IS NULL OR EXISTS (
+				SELECT 1 FROM %s.flow_versions fv WHERE fv.flow_id = f.id AND fv.is_current
+			)) AS target_released
 		FROM %s.svc_endpoints e
 		LEFT JOIN %s.agents a ON e.target_type = 'agent' AND a.id = e.target_id
 		LEFT JOIN %s.flows f ON e.target_type = 'flow' AND f.id = e.target_id`,
-		listColumns, schema, schema, schema) + whereClause
+		listColumns, schema, schema, schema, schema) + whereClause
 }
 
-// scanEndpointRows scans the "endpoint + target_name" result set.
+// scanEndpointRows scans the "endpoint + the target's display facts" result set (name / supervisor / status / released).
 func scanEndpointRows(rows *sql.Rows) ([]models.SvcEndpoint, error) {
 	var results []models.SvcEndpoint
 	for rows.Next() {
@@ -579,7 +587,8 @@ func scanEndpointRows(rows *sql.Rows) ([]models.SvcEndpoint, error) {
 		if err := rows.Scan(&svcEndpoint.ID, &svcEndpoint.Name, &svcEndpoint.Description,
 			&svcEndpoint.CreatedAt, &svcEndpoint.UpdatedAt, &svcEndpoint.TargetID, &svcEndpoint.TargetType,
 			&svcEndpoint.Protocol, &svcEndpoint.InputSchema, &svcEndpoint.Exposed,
-			&svcEndpoint.TargetName, &svcEndpoint.TargetSupervisor); err != nil {
+			&svcEndpoint.TargetName, &svcEndpoint.TargetSupervisor,
+			&svcEndpoint.TargetStatus, &svcEndpoint.TargetReleased); err != nil {
 			return nil, err
 		}
 		results = append(results, svcEndpoint)

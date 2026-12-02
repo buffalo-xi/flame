@@ -60,6 +60,7 @@
             class="agent-select"
             style="flex: 1"
             @change="handleAgentChange"
+            @visible-change="onAgentSelectVisible"
           >
             <!-- 选中态：名字 + 小一号的说明。label 仍带后缀（filterable 按它匹配，
                  搜「超级」能直接筛出超级智能体），显示由这个 slot 接管 -->
@@ -761,6 +762,16 @@ const fetchAgents = async () => {
     console.error('load agents failed:', e)
     reportLoadError(t('chat.loadAgentsFailed'), e)
   }
+}
+
+// The agent list is fetched once on mount, but agents are created / renamed / deleted in the right-hand
+// panel (Agents.vue) while Chat stays mounted behind v-show — a new agent would only appear after a full
+// reload. Refetching whenever the dropdown opens keeps the two in sync without a shared store.
+let agentsRefreshing = false
+const onAgentSelectVisible = async (visible) => {
+  if (!visible || agentsRefreshing) return
+  agentsRefreshing = true
+  try { await fetchAgents() } finally { agentsRefreshing = false }
 }
 
 const fetchSessions = async (keyword = '') => {

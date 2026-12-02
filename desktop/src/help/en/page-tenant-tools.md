@@ -22,8 +22,22 @@ The tools screen answers "what do we have and can it be used", not "which agent 
 ## There are six reasons a tool is unavailable
 
 Platform has not opened the capability, platform disabled it, the plugin is not enabled, the connection
-is not enabled, the endpoint is not exposed, the tenant does not allow it. The tool is still listed,
-greyed out; "Details" shows which one applies.
+is not enabled, the tenant does not allow it, or the target cannot run. The tool is still listed, greyed
+out; "Details" shows which one applies.
+
+"Target cannot run" only occurs on local workflow endpoints, and only means a **deprecated** workflow: no
+entry point can call it (not even a debug run), while the endpoint row survives — switch the workflow back
+to normal in the workflow list. The agent grant panel drops it and states the reason instead of handing a dead
+tool to the model.
+
+"Never released" is **not** this reason: a draft run (the debug chat, the supervisor) reads the draft and
+calls it fine, so it only carries a blue "draft runs only" mark, with the explanation in Details. A production
+run drops the tool and states the reason — release a version before going live.
+
+Endpoint exposure is **not** one of them: that switch only governs callers from outside the tenant. An agent
+of this tenant calls a workflow endpoint (`local__<name>`) either way — an internal-only endpoint can be
+granted to an agent. On screen, "exposed / internal only" and "available / unavailable" are two separate
+marks; neither stands in for the other.
 
 **Platform policy wins**: tenant-side grants, and even the "unrestricted tools" switch, cannot override a
 platform capability that was never opened or was disabled.

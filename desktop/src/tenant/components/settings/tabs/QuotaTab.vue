@@ -216,8 +216,11 @@ watch(() => props.active, (active) => {
   margin-bottom: 14px;
 }
 
-/* ===== 配额表（配置项 / 当前用量 / 系统顶 / 本租户配置） =====
-   升格为整页主内容后自带边框，行距比原来那块嵌套小卡片放宽一档 */
+/* ===== Quota table (setting / usage / system cap / tenant value) =====
+   Now the whole page's main content, so it carries its own border and a looser row rhythm.
+   Widths: the setting column is the longest text (the session labels run ~180px at 13px) and
+   the usage column holds two numbers ("agents N · workflows M"), so both get room; the tenant
+   value only holds an integer, hence the wider input is not needed. */
 .tq-table {
   border: 1px solid #ebeef5;
   border-radius: 8px;
@@ -227,7 +230,7 @@ watch(() => props.active, (active) => {
 .tq-row,
 .tq-row-head {
   display: grid;
-  grid-template-columns: 168px 132px 96px 1fr;
+  grid-template-columns: 200px 168px 96px 1fr;
   align-items: center;
   gap: 10px;
   padding: 10px 12px;
@@ -247,8 +250,9 @@ watch(() => props.active, (active) => {
 
 .tq-name {
   font-size: 13px;
+  line-height: 1.35;
   color: #303133;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .tq-used,
@@ -261,9 +265,9 @@ watch(() => props.active, (active) => {
   color: #606266;
 }
 
-/* 整页宽度下别让输入框拉成一条 */
+/* The column stretches with the page; the box does not — it only ever holds an integer */
 .tq-input {
-  max-width: 220px;
+  max-width: 168px;
 }
 
 .tq-tip {

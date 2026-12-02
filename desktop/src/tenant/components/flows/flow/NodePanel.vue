@@ -131,13 +131,19 @@
           <div v-if="visibleEndpoints.length" class="node-group">
             <div class="group-title">{{ t('flow.nodePanel.groupEndpoints') }}</div>
             <div class="tool-list">
-              <div v-for="ep in visibleEndpoints" :key="ep.id" class="tool-card" @click="pickEndpoint(ep)">
+              <div v-for="ep in visibleEndpoints" :key="ep.id" class="tool-card"
+                   :class="{ 'tool-card-unusable': endpointTargetState(ep) === 'deprecated' }" @click="pickEndpoint(ep)">
                 <el-icon class="tool-icon"><Link /></el-icon>
                 <div class="tool-text">
                   <div class="tool-name">{{ ep.name }}</div>
                   <div class="tool-desc">{{ ep.description || '' }}</div>
                 </div>
-                <span v-if="endpointKind(ep)" class="tool-kind">{{ endpointKind(ep) }}</span>
+                <!-- 目标已废弃：点不动（建出来必然跑不通）；未发布：调试可跑，标黄提醒 -->
+                <span v-if="endpointTargetState(ep)" class="tool-kind"
+                      :class="endpointTargetState(ep) === 'deprecated' ? 'tool-kind-warn' : 'tool-kind-tip'">
+                  {{ endpointTargetStateText(endpointTargetState(ep)) }}
+                </span>
+                <span v-else-if="endpointKind(ep)" class="tool-kind">{{ endpointKind(ep) }}</span>
               </div>
             </div>
           </div>
@@ -341,10 +347,27 @@ const endpointKind = (ep) => {
 
 const emitPick = (nodeType, preset) => emit('node-select', nodeType, preset)
 
+// 端点目标自身能不能跑：列表接口已经带出 target_status / target_released（与属性面板同一份数据）。
+//
+// 已废弃的连调试都跑不通（状态在"选草稿/发布版本"之前就判），建节点只会得到必然失败的节点 -> 点不动；
+// 未发布的在调试运行里读草稿能跑，只有正式运行会失败 -> 照常可建，只标黄提醒。
+const endpointTargetState = (ep) => {
+  if (!ep) return ''
+  if (ep.target_status === 3) return 'deprecated'
+  if (ep.target_type === 'flow' && ep.target_released === false) return 'unreleased'
+  return ''
+}
+const endpointTargetStateText = (state) => (state === 'deprecated'
+  ? t('flow.rpcNode.targetDeprecated')
+  : state === 'unreleased' ? t('flow.rpcNode.targetUnreleased') : '')
+
 // 预填的是属性面板写的那几个字段本身，所以建出来就是「已选好连接和工具、参数有样本」的节点
-const pickEndpoint = (ep) => emitPick('rpc', {
-  rpc: { target_type: 'endpoint', endpoint: ep.name, arguments: sampleArguments(ep) }
-})
+const pickEndpoint = (ep) => {
+  if (endpointTargetState(ep) === 'deprecated') return
+  emitPick('rpc', {
+    rpc: { target_type: 'endpoint', endpoint: ep.name, arguments: sampleArguments(ep) }
+  })
+}
 
 const pickTool = (kind, conn, tool) => {
   const args = sampleArguments(tool)
@@ -450,6 +473,21 @@ const pickTool = (kind, conn, tool) => {
   background-color: #e6f0f8;
 }
 
+/* 目标不能调用的端点：列出来但点不动（建出来的节点必然跑不通） */
+.tool-card-unusable {
+  cursor: not-allowed;
+  opacity: 0.7;
+}
+
+.tool-card-unusable:hover {
+  background-color: transparent;
+}
+
+.tool-card-unusable:hover .tool-icon,
+.tool-card-unusable:hover .tool-name {
+  color: inherit;
+}
+
 .tool-icon {
   flex: none;
   font-size: 14px;
@@ -492,6 +530,16 @@ const pickTool = (kind, conn, tool) => {
   color: #909399;
   background-color: #f2f3f5;
   border-radius: 4px;
+}
+
+.tool-kind-warn {
+  color: #f56c6c;
+  background-color: #fef0f0;
+}
+
+.tool-kind-tip {
+  color: #e6a23c;
+  background-color: #fdf6ec;
 }
 
 .tool-empty {

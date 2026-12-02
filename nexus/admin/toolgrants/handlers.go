@@ -167,7 +167,9 @@ func SetAgentToolGrants(c *gin.Context) {
 			return
 		}
 		if len(list) == 0 {
-			xhttp.ErrCode(c, "toolgrant.ref_not_found", nil, "ref not found or has no tools: "+g.Ref, "")
+			// The ref travels as a param: without it the operator only reads "no tools under this ref" and has to guess
+			// which row of a long list is the dangling one (typically: the endpoint behind it was deleted).
+			xhttp.ErrCode(c, "toolgrant.ref_not_found", gin.H{"ref": g.Ref}, "ref not found or has no tools: "+g.Ref, "")
 			return
 		}
 		if g.GrantKind == models.GrantKindRequired {
@@ -388,7 +390,7 @@ func SetSkillToolGrants(c *gin.Context) {
 			return
 		}
 		if len(list) == 0 {
-			xhttp.ErrCode(c, "toolgrant.ref_not_found", nil, "ref not found or has no tools: "+it.Ref, "")
+			xhttp.ErrCode(c, "toolgrant.ref_not_found", gin.H{"ref": it.Ref}, "ref not found or has no tools: "+it.Ref, "")
 			return
 		}
 		seen[it.Ref] = true
@@ -465,7 +467,7 @@ func UpsertToolGroup(c *gin.Context) {
 			return
 		}
 		if len(list) == 0 {
-			xhttp.ErrCode(c, "toolgrant.item_not_found", nil, "item not found or has no tools: "+it.Ref, "")
+			xhttp.ErrCode(c, "toolgrant.item_not_found", gin.H{"ref": it.Ref}, "item not found or has no tools: "+it.Ref, "")
 			return
 		}
 		items = append(items, models.ToolGroupItem{ItemType: toolgrant.ItemTypeOfRef(it.Ref), Ref: it.Ref})

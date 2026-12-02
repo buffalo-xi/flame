@@ -58,6 +58,15 @@ type Info struct {
 
 	Environment Environment `json:"environment"`
 
+	// Config is the deployment's static policy (isolation mode, resource caps, code-channel timeouts, long-interaction
+	// lifecycle), reported as a raw section by sandboxd.
+	//
+	// It exists for the platform console's read-only "what is this sandbox configured with" view. It is deliberately
+	// NOT part of the prompt: the agent decides from the capability and the probed environment, never from a resource
+	// cap, and a cap that changed nothing in the text would only cost context. Raw rather than a struct because nexus
+	// does not interpret it — a field added by a newer sandboxd must reach the console without a nexus release.
+	Config json.RawMessage `json:"config,omitempty"`
+
 	// The browser is deliberately absent: it is not part of the sandbox any more, so it is described by its own service
 	// and its own snapshot (shared/browserinfo). Keeping a "browser" field here would make "this sandbox did not report a
 	// browser" and "the browser pool is down" indistinguishable.

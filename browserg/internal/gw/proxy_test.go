@@ -247,3 +247,60 @@ func TestProxyQuota(t *testing.T) {
 	}
 	_ = g
 }
+
+// The console's per-instance config rides on the gateway's /metrics: the section the peer reports is forwarded
+// verbatim, so a field added by a newer browserd needs no gateway release.
+//
+// The per-tenant lease counts ride there too: they are what answers "who is taking this capacity" once the pool
+// reports itself full, and a session without a tenant must not be attributed to one.
+func TestMetricsForwardsConfigAndTenants(t *testing.T) {
+	f := newFakeInstance(t)
+	f.mu.Lock()
+	f.caps = `{"enabled":true,"available":true,"workers":4,"sessions":4,"busy":1,"queue":0,` +
+		`"idle_sec":300,"janitor_sec":60,"mode":"process",` +
+		`"config":{"mode":"process","workers":4,"max_per_tenant":2}}`
+	f.sessions = `{"sessions":[{"session":"s1","tenant":"t0","busy":true},` +
+		`{"session":"s2","tenant":"t0","busy":false},` +
+		`{"session":"s3","tenant":"t1","busy":false},` +
+		`{"session":"s4","tenant":"","busy":false}]}`
+	f.mu.Unlock()
+
+	_, srv := newTestGateway(t, &Config{}, f)
+
+	resp, err := http.Get(srv.URL + "/v1/metrics")
+	if err != nil {
+		t.Fatalf("get /metrics: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var body struct {
+		Backends []struct {
+			Sessions  int            `json:"sessions"`
+			PerTenant map[string]int `json:"per_tenant"`
+			Config    struct {
+				Mode         string `json:"mode"`
+				Workers      int    `json:"workers"`
+				MaxPerTenant int    `json:"max_per_tenant"`
+			} `json:"config"`
+		} `json:"backends"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatalf("decode /metrics: %v", err)
+	}
+	if len(body.Backends) != 1 {
+		t.Fatalf("backends = %d, want 1", len(body.Backends))
+	}
+	row := body.Backends[0]
+	if row.Config.Mode != "process" || row.Config.Workers != 4 || row.Config.MaxPerTenant != 2 {
+		t.Errorf("config not forwarded: %+v", row.Config)
+	}
+	if row.PerTenant["t0"] != 2 || row.PerTenant["t1"] != 1 {
+		t.Errorf("per_tenant = %v, want t0:2 t1:1", row.PerTenant)
+	}
+	if _, ok := row.PerTenant[""]; ok || len(row.PerTenant) != 2 {
+		t.Errorf("a session without a tenant must not be counted: %v", row.PerTenant)
+	}
+	// The console derives "untagged" from this difference, so the two numbers must both be present.
+	if row.Sessions != 4 {
+		t.Errorf("sessions = %d, want 4", row.Sessions)
+	}
+}

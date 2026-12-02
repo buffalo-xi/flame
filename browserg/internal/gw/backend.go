@@ -38,8 +38,10 @@ type Backend struct {
 	headless  bool
 	idleSec   int
 	janitor   int
-	lastSeen  time.Time
-	err       error
+	// cfgRaw is the config section of the last successful capabilities pull, forwarded as-is to the console.
+	cfgRaw   json.RawMessage
+	lastSeen time.Time
+	err      error
 
 	// healthy is the health state (atomic, updated by the health-check loop). It starts true and turns false once
 	// consecutive failures reach the threshold, then back to true on recovery.
@@ -65,6 +67,10 @@ type capsPayload struct {
 	IdleSec         int    `json:"idle_sec"`
 	JanitorSec      int    `json:"janitor_sec"`
 	Error           string `json:"error"`
+	// Config is the instance's static policy (mode, capacity, queue/reclaim), forwarded verbatim for the platform
+	// console's per-instance config view. Not interpreted here: a field added by a newer browserd must reach the
+	// console without a gateway release.
+	Config json.RawMessage `json:"config"`
 }
 
 // sessionsPayload is the body of browserd /v1/sessions.
@@ -100,6 +106,8 @@ func (b *Backend) refreshCaps(ctx context.Context) {
 	b.headless = p.HeadlessDefault
 	b.idleSec = p.IdleSec
 	b.janitor = p.JanitorSec
+	// A copy, so the decoded buffer cannot be reused underneath a concurrent /metrics read.
+	b.cfgRaw = append(json.RawMessage(nil), p.Config...)
 	b.lastSeen = time.Now()
 	b.err = nil
 	b.mu.Unlock()
@@ -182,22 +190,30 @@ func (b *Backend) tenantCount(tenant string) int {
 
 // backendSnapshot is the read-only load snapshot of one instance (for the gateway /metrics and /v1/capabilities).
 type backendSnapshot struct {
-	URL       string    `json:"url"`
-	Healthy   bool      `json:"healthy"`
-	Score     int64     `json:"score"`
-	Available bool      `json:"available"`
-	Engine    string    `json:"engine,omitempty"`
-	Version   string    `json:"version,omitempty"`
-	Headed    bool      `json:"headed_available"`
-	Headless  bool      `json:"headless_default"`
-	Workers   int       `json:"workers"`
-	Sessions  int       `json:"sessions"`
-	Busy      int       `json:"busy"`
-	Queue     int       `json:"queue"`
-	IdleSec   int       `json:"idle_sec"`
-	Janitor   int       `json:"janitor_sec"`
-	LastSeen  time.Time `json:"last_seen"`
-	Error     string    `json:"error,omitempty"`
+	URL       string `json:"url"`
+	Healthy   bool   `json:"healthy"`
+	Score     int64  `json:"score"`
+	Available bool   `json:"available"`
+	Engine    string `json:"engine,omitempty"`
+	Version   string `json:"version,omitempty"`
+	Headed    bool   `json:"headed_available"`
+	Headless  bool   `json:"headless_default"`
+	Workers   int    `json:"workers"`
+	Sessions  int    `json:"sessions"`
+	Busy      int    `json:"busy"`
+	Queue     int    `json:"queue"`
+	IdleSec   int    `json:"idle_sec"`
+	Janitor   int    `json:"janitor_sec"`
+	// Config is the peer's static policy from its last capabilities pull (nil until the first pull, or when the
+	// peer predates the field). Forwarded verbatim for the console's per-instance config view.
+	Config json.RawMessage `json:"config,omitempty"`
+	// PerTenant is the live lease count per tenant on this instance. It answers "who is taking this capacity", which
+	// is the question left once the pool reports itself full; sessions without a tenant are not counted (the console
+	// derives the remainder from Sessions - Σ PerTenant). The map is replaced wholesale on every refresh and never
+	// mutated in place, so handing the reference out is safe without copying it under the lock.
+	PerTenant map[string]int `json:"per_tenant,omitempty"`
+	LastSeen  time.Time      `json:"last_seen"`
+	Error     string         `json:"error,omitempty"`
 }
 
 func (b *Backend) snapshot() backendSnapshot {
@@ -218,6 +234,8 @@ func (b *Backend) snapshot() backendSnapshot {
 		Queue:     b.queue,
 		IdleSec:   b.idleSec,
 		Janitor:   b.janitor,
+		Config:    b.cfgRaw,
+		PerTenant: b.perTenant,
 		LastSeen:  b.lastSeen,
 	}
 	if b.err != nil {

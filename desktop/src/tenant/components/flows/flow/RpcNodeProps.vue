@@ -85,13 +85,23 @@
               <div class="config-row">
                 <label class="config-label">{{ t('flow.rpcNode.endpoint') }}</label>
                 <el-select v-model="endpointId" class="config-select" size="small" :placeholder="t('flow.rpcNode.endpointPlaceholder')" filterable @change="handleEndpointChange">
-                  <!-- 存端点名而不是 id：名字租户内唯一、改名同步，导出导入后也不会变 -->
-                  <el-option v-for="ep in endpoints" :key="ep.id" :label="ep.name" :value="ep.name" />
+                  <!-- 存端点名而不是 id：名字租户内唯一、改名同步，导出导入后也不会变。
+                       目标已废弃（智能体或流程）的端点不再作为候选：它在任何运行里都调不通；
+                       只有"当前已选中的那一条"仍列出来并禁用，否则旧配置里的值会变成看不见的空选项。
+                       未发布只标黄：调试读草稿能跑，正式运行才会失败。 -->
+                  <el-option v-for="ep in selectableEndpoints" :key="ep.id" :label="endpointLabel(ep)" :value="ep.name"
+                             :disabled="endpointDisabled(ep)" />
                 </el-select>
                 <button class="config-info-btn" :disabled="!selectedEndpoint"
                   :title="t('flow.toolDetail.openEndpoint')" @click="endpointInfoVisible = true">
                   <el-icon><Help /></el-icon>
                 </button>
+              </div>
+              <div v-if="selectedState === 'deprecated'" class="config-hint config-hint-warn">
+                {{ t('flow.rpcNode.targetDeprecatedWarn') }}
+              </div>
+              <div v-else-if="selectedState === 'unreleased'" class="config-hint config-hint-tip">
+                {{ t('flow.rpcNode.targetUnreleasedWarn') }}
               </div>
             </template>
             <div class="config-row">
@@ -317,6 +327,31 @@ const fetchEndpoints = async () => {
   }
 }
 
+// 端点目标自身能不能跑：后端列表已经带出 target_status / target_released（同一条 SELECT 的 JOIN，不额外请求）。
+//
+// 两种状态在编辑器里的含义**不同**，不能一起禁用：
+//   - 已废弃：调试运行也拦（runFlowEndpoint 在选草稿/发布版本之前就判状态），任何情况下都跑不通 -> 禁用；
+//   - 未发布：调试运行读草稿，能跑；只有正式运行（智能体 / MCP / RPC）才因为"必须已发布"被拒 -> 只标黄，仍可建节点。
+const targetStateOf = (ep) => {
+  if (!ep) return ''
+  if (ep.target_status === 3) return 'deprecated'
+  if (ep.target_type === 'flow' && ep.target_released === false) return 'unreleased'
+  return ''
+}
+const targetStateText = (state) => (state === 'deprecated'
+  ? t('flow.rpcNode.targetDeprecated')
+  : state === 'unreleased' ? t('flow.rpcNode.targetUnreleased') : '')
+// 「name · 已废弃」：文案走语言包，分隔符用中性的间隔号（两种语言都读得通）
+const endpointLabel = (ep) => {
+  const state = targetStateOf(ep)
+  return state ? `${ep.name} · ${targetStateText(state)}` : ep.name
+}
+// 已废弃的端点不再作为候选（智能体或流程被废弃都会走到这里：target_status 是 agents / flows 合并出来的状态）。
+// 例外只有"当前已保存的那一条"，否则旧配置会显示成一个看不见的空选项；它照样禁用，所以选不回去。
+const selectableEndpoints = computed(() => endpoints.value.filter(
+  ep => targetStateOf(ep) !== 'deprecated' || ep.name === endpointId.value))
+const endpointDisabled = (ep) => targetStateOf(ep) === 'deprecated'
+
 const handleTargetTypeChange = () => {
   saveRpcConfig()
 }
@@ -366,10 +401,12 @@ const selectedToolMeta = computed(() => {
 // Endpoint details: an exposed endpoint declares the same input_schema, so the same dialog serves it.
 const endpointInfoVisible = ref(false)
 const selectedEndpoint = computed(() => endpoints.value.find(it => it.name === endpointId.value) || null)
+// 所选端点的目标状态键（'' / 'deprecated' / 'unreleased'）：选择列表标注与下方提示都读它
+const selectedState = computed(() => targetStateOf(selectedEndpoint.value))
 const selectedEndpointMeta = computed(() => {
   const ep = selectedEndpoint.value
   if (!ep) return []
-  return [
+  const meta = [
     {
       label: t('flow.rpcNode.targetType'),
       value: ep.target_type === 'agent' ? t('flow.nodePanel.targetAgent') : t('flow.nodePanel.targetFlow')
@@ -379,6 +416,10 @@ const selectedEndpointMeta = computed(() => {
       value: ep.exposed ? t('flow.toolDetail.exposed') : t('flow.toolDetail.retracted')
     }
   ]
+  // 目标不能调用时把它放在最前面：这比"对外/仅内部"更能解释"为什么这个节点跑不起来"
+  return selectedState.value
+    ? [{ label: t('flow.rpcNode.targetState'), value: targetStateText(selectedState.value) }, ...meta]
+    : meta
 })
 
 
@@ -557,6 +598,10 @@ onMounted(() => {
 .config-row-col { flex-direction: column; align-items: stretch; }
 .config-label { font-size: 12px; color: #666; min-width: 70px; flex-shrink: 0; }
 .config-hint { font-size: 11px; line-height: 1.5; color: #909399; }
+/* 选中的端点目标不可调用：这条是"一定会失败"的警告，不能和普通说明同色 */
+.config-hint-warn { color: #f56c6c; }
+/* 只在正式运行失败（调试可跑）：提醒，不是错误 */
+.config-hint-tip { color: #e6a23c; }
 .config-hint code { font-family: Monaco, Menlo, monospace; color: #b8860b; }
 .config-select { flex: 1; min-width: 0; }
 .config-select :deep(.el-select__wrapper) { background: #eee; box-shadow: none; border-radius: 4px; }

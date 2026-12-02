@@ -26,7 +26,7 @@ handle on an existing node → pick a type, and the new node is created to its r
 do not count against the node limit.
 
 The "+" panel has two tabs. **Nodes** builds an empty node of a type; **Tools** lists what is already wired up —
-the RPC endpoints this tenant exposes and the tools under its MCP / RPC connections. Picking one drops a node
+this tenant's RPC endpoints (exposed or not) and the tools under its MCP / RPC connections. Picking one drops a node
 with the connection and tool already chosen, plus a sample of the arguments built from the interface's declared
 input schema (required fields only, values are type placeholders — replace them and it runs). The new node is
 selected and its properties panel opens on its own, with the sample already in the arguments box. Switching the tool in
@@ -35,7 +35,12 @@ Anything already in the box is overwritten — copy what you want to keep first;
 leaves an empty `{}`. The "?" next to the tool dropdown opens the selected tool's details: its description, every
 argument with type, required flag and meaning, and the raw schema. It is greyed out until a tool is chosen. In endpoint
 mode an RPC node's endpoint dropdown carries the same "?", showing the endpoint's target type, exposure state and the
-same argument table. Connections stay
+same argument table. An endpoint whose target is deprecated (a deprecated agent or workflow alike) is not offered in the endpoint picker at
+all — it fails in every case. A node that already points at one still shows the saved value, disabled, with a red note.
+The tools tab still lists such endpoints with a "deprecated" mark, but clicking one creates nothing. An endpoint whose
+target has no released version is marked "not released" and stays selectable: a debug run reads the draft and works,
+while a production run (agent / external call) fails, so the properties panel shows an amber note — release a version of
+the target before going live. Connections stay
 collapsed in that list and load their tools on expand; an endpoint that points back at the flow you are editing
 is never listed (calling itself cannot work). When the list is empty, add a connection under Settings → Tools, or
 expose a flow as an endpoint.
@@ -66,7 +71,7 @@ Before referencing one in a node's inputs, pick the right source — only then i
 
 ## Trying it out
 
-"Run" **saves first**, then runs. Results show up in three places: the run panel (this run / history),
+"Test run" in the header only opens the run panel - it does not start a run. The "Run" button inside that panel **saves first**, then runs. Results show up in three places: the run panel (this run / history),
 the "execution result" sub-page of the variables panel, and the debug highlight on each node (running /
 done / skipped / error / breakpoint).
 

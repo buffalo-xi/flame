@@ -158,6 +158,21 @@ func (s *Server) handleCapabilities(c *gin.Context) {
 		"headed_available": s.cfg.HeadedAllowed(),
 		"headless_default": s.cfg.HeadlessDefault(),
 		"mode":             s.cfg.Mode,
+		// The static policy, grouped for the platform console's per-instance config view.
+		//
+		// It repeats the flat fields above on purpose: those are the contract with nexus and browserg and must not
+		// change shape, while this section is what a per-instance reader behind a gateway receives — the gateway keeps
+		// only this section, so a partial copy here would leave the console guessing.
+		"config": gin.H{
+			"mode":             s.cfg.Mode,
+			"workers":          s.cfg.Workers,
+			"max_per_tenant":   s.cfg.MaxPerTenant,
+			"queue_timeout":    s.cfg.QueueTimeoutSec,
+			"idle_sec":         s.cfg.IdleTimeoutSec,
+			"janitor_sec":      s.cfg.JanitorSec,
+			"headed_available": s.cfg.HeadedAllowed(),
+			"headless_default": s.cfg.HeadlessDefault(),
+		},
 	}
 	if st == nil {
 		body["available"] = false

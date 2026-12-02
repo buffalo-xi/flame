@@ -188,7 +188,51 @@ func (s *Server) handleCapabilities(c *gin.Context) {
 			"ephemeral_idle_sec": s.cfg.InteractiveEphemeralIdleSec,
 			"janitor_sec":        s.cfg.InteractiveJanitorSec,
 		},
+		// The whole static picture, grouped for the platform console's per-sandbox config view.
+		"config": s.configSnapshot(),
 	})
+}
+
+// configSnapshot is the complete static policy of this deployment, grouped for one read-only view: the platform
+// console answers "why does this instance behave differently" with it.
+//
+// It repeats mode / network / langs / code_langs / interactive, which also exist at the top level. The repetition is
+// deliberate: those flat fields are contracts with existing readers (the agent prompt, the gateway's sticky-TTL
+// check) and must not change shape, while this section is what a per-instance reader behind a gateway receives —
+// the gateway only keeps this one section, so a partial copy here would leave the console guessing.
+//
+// The code pools are deliberately absent: /v1/metrics already reports each pool's bounds, and a second copy of a
+// number that can change with the config would only drift from it.
+//
+// Only policy is published — no token, no log / tmp paths, no binary or image names. None of those answer a question
+// the console asks, and a read-only page is the wrong place to widen what a service exposes.
+func (s *Server) configSnapshot() gin.H {
+	return gin.H{
+		"mode": s.cfg.Mode,
+		"network": gin.H{
+			"exec": s.cfg.EffectiveNetwork(),
+			"code": s.cfg.EffectiveCodeNetwork(),
+		},
+		"langs":      sortedNames(s.cfg.Langs),
+		"code_langs": s.codeLangs(),
+		"limits": gin.H{
+			"memory_mb":        s.cfg.Limits.MemoryMB,
+			"cpu_count":        s.cfg.Limits.CPUCount,
+			"max_pids":         s.cfg.Limits.MaxPIDs,
+			"max_file_mb":      s.cfg.Limits.MaxFileMB,
+			"timeout_sec":      s.cfg.Limits.TimeoutSec,
+			"max_output_bytes": s.cfg.Limits.MaxOutputBytes,
+		},
+		"code": gin.H{
+			"acquire_timeout_sec": s.cfg.Code.AcquireTimeoutSec,
+			"max_sec":             s.cfg.CodeMaxSec,
+		},
+		"interactive": gin.H{
+			"idle_sec":           s.cfg.InteractiveIdleSec,
+			"ephemeral_idle_sec": s.cfg.InteractiveEphemeralIdleSec,
+			"janitor_sec":        s.cfg.InteractiveJanitorSec,
+		},
+	}
 }
 
 // handleMetrics returns the load snapshot: pulled periodically by the gateway for load balancing.
@@ -203,13 +247,28 @@ func (s *Server) handleCapabilities(c *gin.Context) {
 // ledger: snapshots may drift momentarily, but it is enough to drive load balancing.
 func (s *Server) handleMetrics(c *gin.Context) {
 	busy := make(map[string]int, len(s.pools))
+	// code_pools carries the same busy number plus the bounds it is measured against. code_busy stays as the flat map the
+	// gateway sums into its load score; this one exists so a human can answer "how many of how many" without reading
+	// the sandbox's config file, which usually lives on another machine.
+	pools := make(map[string]gin.H, len(s.pools))
 	for lang, p := range s.pools {
-		busy[lang] = len(p.sem) // occupied concurrency quota = workers currently lent out
+		b, idle := p.stats()
+		busy[lang] = b // occupied concurrency quota = workers currently lent out
+		pools[lang] = gin.H{
+			"busy":           b,
+			"idle":           idle,
+			"initial":        p.cfg.Idle.Initial,
+			"idle_max":       p.cfg.Idle.Max,
+			"max_concurrent": p.cfg.MaxConcurrent,
+			// Already resolved against code.acquire_timeout_sec, so a reader does not have to fall back again.
+			"acquire_timeout_sec": p.cfg.AcquireTimeoutSec,
+		}
 	}
 	sessions, processes, active := s.interactive.stats()
 	c.JSON(http.StatusOK, gin.H{
 		"exec_inflight":         s.execInFlight.Load(),
 		"code_busy":             busy,
+		"code_pools":            pools,
 		"interactive_sessions":  sessions,
 		"interactive_processes": processes,
 		"interactive_active":    active,

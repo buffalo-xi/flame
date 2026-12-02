@@ -152,6 +152,8 @@
                               <span v-if="isExternalTool(t.name)" class="ref-tag warn">{{ $t('agentSettings.notExecuted') }}</span>
                               <span v-else-if="t.available === false" class="ref-tag warn"
                                     :title="unavailableTitle(t) || $t('agentSettings.unavailableTip')">{{ unavailableLabel(t.unavailable_kind) }}</span>
+                              <span v-else-if="t.hint_code" class="ref-tag info"
+                                    :title="hintTitle(t)">{{ $t('agentSettings.draftOnly') }}</span>
                             </div>
                             <div class="tool-desc" :title="t.description">{{ shortDesc(t) }}</div>
                           </div>
@@ -338,6 +340,8 @@
                     <span v-if="shortDesc(t)" class="picker-tool-desc">{{ shortDesc(t) }}</span>
                     <span v-if="t.available === false" class="ref-tag warn"
                           :title="unavailableTitle(t) || $t('agentSettings.unavailableTip')">{{ unavailableLabel(t.unavailable_kind) }}</span>
+                    <span v-else-if="t.hint_code" class="ref-tag info"
+                          :title="hintTitle(t)">{{ $t('agentSettings.draftOnly') }}</span>
                     <span v-if="kindOfRef(t.ref) && !inActiveKind(t.ref)" class="ref-tag warn">{{ $t('agentSettings.alreadyIn', { kind: grantKindLabel(kindOfRef(t.ref)) }) }}</span>
                     <span v-if="isCovered(t.ref)" class="ref-tag">{{ $t('agentSettings.coveredByGroup') }}</span>
                     <span class="picker-tool-mark">{{ inActiveKind(t.ref) || isCovered(t.ref) ? '✓' : '+' }}</span>
@@ -451,7 +455,7 @@ import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Folder, Tools, Delete } from '@element-plus/icons-vue'
 import adminApi from '../../config/admin.js'
-import { unavailableText } from '../../utils/unavailable'
+import { hintText, unavailableText } from '../../utils/unavailable'
 import { groupName, groupDesc } from '../../utils/groupText.js'
 import { useEscClose } from '../../composables/useEscClose'
 import { api } from '../../config/api.js'
@@ -635,6 +639,9 @@ const settingsTab = ref('relations')
 // ===== 工具授权（工具授权体系） =====
 const toolCatalog = ref([])     // 可引用组目录（含展开成员）
 let toolCatalogAgentId = null   // 目录对应的 agent 视角（换 agent / 进编辑器时失效）
+// 目录是否成功加载过：只有这时"目录里找不到某个 ref"才能解释成"它已被删除"。
+// 加载失败时目录为空，若据此判断会把整页授权都标成失效。
+const toolCatalogReady = ref(false)
 const toolsLoading = ref(false)
 const grantsLoaded = ref(false)
 const grantsAgentId = ref('')   // 已加载授权的 agent id（切换 agent 时重新拉取）
@@ -759,10 +766,17 @@ const kindLabel = (k) => (KIND_LABEL_KEYS[k] ? t(`agentSettings.${KIND_LABEL_KEY
 // while this panel stays mounted (keep-alive), and this catalog is what decides whether a tool looks grantable.
 const loadToolCatalog = async (agentId = '', { force = false } = {}) => {
   if (!force && toolCatalog.value.length && toolCatalogAgentId === agentId) return
+  // 目录是按 agent 视角生成的：换 agent 时先丢掉上一份，否则拉取失败会把旧目录当成新视角的依据，
+  // ref 会被误判成"已失效"（见 describeRef），比"没加载"更误导。
+  if (toolCatalogAgentId !== agentId) {
+    toolCatalog.value = []
+    toolCatalogReady.value = false
+  }
   try {
     const body = await api.request(adminApi.toolCatalog.list(agentId))
     toolCatalog.value = body.data?.groups || []
     toolCatalogAgentId = agentId
+    toolCatalogReady.value = true
   } catch (e) {
     ElMessage.warning(e.message || t('agentSettings.catalogLoadFailed'))
   }
@@ -783,14 +797,21 @@ const UNAVAILABLE_LABEL_KEYS = {
   plugin_policy: 'unavailablePluginPolicy',
   plugin_inactive: 'unavailablePluginInactive',
   connection: 'unavailableConnection',
-  endpoint: 'unavailableEndpoint',
-  tenant_policy: 'unavailableTenantPolicy'
+  tenant_policy: 'unavailableTenantPolicy',
+  // 目标实体自身不能跑（流程已废弃 / 未发布）：修的地方在流程那边，不在授权面板
+  target_state: 'unavailableTargetState',
+  // 悬空引用：这条授权指向的端点 / 连接 / 工具组已经不存在，保存时会被后端拒绝，只能移除
+  ref_missing: 'unavailableRefMissing'
 }
 const unavailableLabel = (kind) => t(`agentSettings.${UNAVAILABLE_LABEL_KEYS[kind] || 'unavailableGeneric'}`)
 
 // 不可用原因（可翻译）：徽标只说「归到哪一层」，具体问题在原因里。
 // 后端给了 unavailable_code 就本地化，没有（旧后端）才显示它那句中文。
 const unavailableTitle = (item) => unavailableText(t, te, item, '')
+
+// 非阻断提醒（hint_code）：工具仍然可用，只是有一条要说明的事实 —— 今天是"目标没发布，只有草稿运行能调"。
+// 它绝不能渲染成 warning 徽标：那会重演"面板说不可运行"的谎。
+const hintTitle = (item) => hintText(t, te, item, '')
 
 // 原因三件套要一起搬：只搬 kind / reason 会让 tooltip 在英文界面里退回中文，
 // 所以下面所有「从目录拷一份展示信息」的地方都用这个展开，别再逐字段手写。
@@ -827,6 +848,15 @@ const describeRef = (ref, itemType) => {
       }
     }
   }
+  // 目录确实加载过却查不到这个 ref：端点 / 连接 / 工具组已被删除，这条授权已经悬空。
+  // 标出来并给原因，否则列表里只是一行"名字就是 ref"的普通授权，用户既看不出问题，也不知道保存为什么被拒。
+  if (toolCatalogReady.value) {
+    return { ref, item_type: itemType || 'tool', label: ref, kind: '', available: false,
+             count: 0, description: '',
+             unavailable_kind: 'ref_missing', unavailable_code: 'ref_missing',
+             unavailable_params: null, unavailable_reason: 'ref no longer resolves: what it pointed at was deleted' }
+  }
+  // 目录还没加载成功：此时"找不到"不代表不存在，不能标失效
   return { ref, item_type: itemType || 'tool', label: ref, kind: '', available: null, count: 0, description: '',
            ...unavailableFields(null) }
 }
@@ -908,6 +938,12 @@ const activeGroupMembers = computed(() => {
 })
 const isCovered = (ref) => activeGroupMembers.value.has(ref)
 
+// 目标已废弃（智能体 / 工作流）的叶子不进候选：任何入口都调不通，授权它没有意义。
+//
+// 只影响**候选**。已经保存的授权仍要显示（用户据此知道那条还在、需要撤掉），所以 describeRef / groupBlockedHint
+// 继续读原始目录，不做这个过滤 —— 否则「工具配置」里那条授权会凭空消失，正是会让人误解的情况。
+const grantable = (t) => t?.unavailable_kind !== 'target_state'
+
 // 候选：按「组卡片 + 组内工具」组织（组可整组加入，工具可单个加入）
 const pickerCards = computed(() => {
   const kw = grantSearch.value.trim().toLowerCase()
@@ -923,7 +959,7 @@ const pickerCards = computed(() => {
       ? g.kind
       : (['plugin', 'script'].includes(g.kind) ? 'ext' : 'conn')
     if (pickerFilterKind.value && bucket !== pickerFilterKind.value) continue
-    const items = (g.items || []).map((t) => ({
+    const items = (g.items || []).filter(grantable).map((t) => ({
       ref: t.ref, item_type: 'tool', label: t.label || t.name, kind: g.kind,
       available: t.available, description: t.description || '',
       // 不可用原因原样透传（平台未开通 / 租户未启用 / 连接未启用 要能分开看）
@@ -932,10 +968,11 @@ const pickerCards = computed(() => {
     // 译名也要能搜到：英文界面下搜 built-in 应该命中「Built-in · file」
     const groupHit = !kw || hit(groupName(t, te, g)) || hit(g.name) || hit(g.ref)
     const matched = groupHit ? items : items.filter((t) => hit(t.label) || hit(t.ref))
-    if (kw && !groupHit && !matched.length) continue
+    // 过滤后为空的卡片整张去掉（例如本地端点全部已废弃的租户，卡片不该留个空壳）
+    if (!matched.length) continue
     cards.push({
       ref: g.ref, item_type: 'group', label: g.name, kind: g.kind,
-      available: g.available, count: (g.items || []).length,
+      available: g.available, count: items.length,
       description: g.description || '', items,
       // 类别容器（插件 / 自定义工具）：不可整组授权，勾选落到成员的工具 ref 上
       synthetic: !!g.synthetic,
@@ -1577,6 +1614,11 @@ watch(() => props.refreshToken, async (token) => {
 .ref-tag.warn {
   color: #e6a23c;
   background: #fdf6ec;
+}
+/* 可用但有注意事项（hint），与 warn 分开上色：别让"能用"看起来像"不能用" */
+.ref-tag.info {
+  color: #409eff;
+  background: #ecf5ff;
 }
 /* muted = 列出来但不可绑定（私有 / 已废弃）：压到最弱，不与可选项抢注意力 */
 .ref-tag.muted {

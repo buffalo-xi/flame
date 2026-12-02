@@ -177,6 +177,13 @@ func SetupRoutes(r *gin.RouterGroup) {
 		admin.PUT("/system/llm-provider-presets/:id", handler.UpdateLLMProviderPreset)
 		admin.DELETE("/system/llm-provider-presets/:id", handler.DeleteLLMProviderPreset)
 
+		// Runtime (read-only): what the sandbox / browser pools are doing right now, and which tenant runs occupy
+		// them. The pools' own /v1/metrics is the source; the run ledger supplies the per-tenant breakdown. Nothing
+		// here writes, and an unreachable pool answers 200 with reachable=false (see handler/runtime.go).
+		admin.GET("/runtime/sandbox", handler.RuntimeSandbox)
+		admin.GET("/runtime/browser", handler.RuntimeBrowser)
+		admin.GET("/runtime/runs", handler.RuntimeRuns)
+
 		admin.GET("/users", handler.ListUsers)
 		// The tenants under one user (the "tenants under this name" block of the detail card; the static segment has a password
 		// precedent under :id, so there is no conflict)

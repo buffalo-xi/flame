@@ -19,9 +19,13 @@
       <div v-if="tool" class="td">
         <div class="td-head">
           <div class="td-name">{{ tool.label || tool.name }}</div>
+          <!-- 本地端点会同时亮两枚：对外状态（exposed，只管外部调用方）与可用性（available，决定能不能调） -->
+          <span v-if="isLocal" class="td-tag" :class="tool.exposed ? 'ok' : ''">{{ exposureText }}</span>
           <span class="td-tag" :class="tool.available === false ? 'warn' : 'ok'">
             {{ availableText }}
           </span>
+          <!-- 非阻断提醒：可用，但有一条值得知道的事实（今天是"目标未发布，仅草稿运行可用"） -->
+          <span v-if="tool.hint_code" class="td-tag info">{{ t('toolDetail.draftOnly') }}</span>
         </div>
         <div class="td-desc">{{ tool.description || t('customTools.noDescription') }}</div>
 
@@ -44,6 +48,11 @@
         <div v-if="reasonText" class="td-section">
           <div class="td-title">{{ t('toolDetail.whyUnavailable') }}</div>
           <div class="td-reason">{{ reasonText }}</div>
+        </div>
+
+        <div v-if="hintLine" class="td-section">
+          <div class="td-title">{{ t('toolDetail.note') }}</div>
+          <div class="td-note">{{ hintLine }}</div>
         </div>
 
         <div class="td-section">
@@ -75,7 +84,7 @@
 <script setup>
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { unavailableText } from '../../utils/unavailable'
+import { hintText, unavailableText } from '../../utils/unavailable'
 
 const { t, te } = useI18n()
 
@@ -87,18 +96,17 @@ const groupLabel = ref('')
 const panelRef = ref(null)
 const panelWidth = ref(520)
 
-// 可用性文案按来源区分：本地端点用「对外开放 / 仅内部」，其余用「可用 / 不可用」
-// 不可用原因：后端给了 unavailable_code 就本地化，没有（旧后端 / 未翻译的编码）才显示中文原文
+// 不可用原因：后端给了 unavailable_code 就本地化，没有（旧后端 / 未翻译的编码）才显示原文
 const reasonText = computed(() => unavailableText(t, te, tool.value, ''))
 
-const availableText = computed(() => {
-  if (!tool.value) return ''
-  const isLocal = String(tool.value.ref || '').startsWith('local:')
-  if (isLocal) {
-    return tool.value.available === false ? t('toolsTab.localInternal') : t('toolsTab.localExposed')
-  }
-  return tool.value.available === false ? t('toolDetail.unavailable') : t('toolDetail.available')
-})
+// 非阻断提醒（hint_code）：工具可用，只是有一条要说明的事实
+const hintLine = computed(() => hintText(t, te, tool.value, ''))
+
+// 本地端点的对外状态（后端 ToolInfo.exposed）：它只管外部调用方，与「能不能调」无关
+const isLocal = computed(() => String(tool.value?.ref || '').startsWith('local:'))
+const exposureText = computed(() => (tool.value?.exposed ? t('toolsTab.localExposed') : t('toolsTab.localInternal')))
+
+const availableText = computed(() => (tool.value?.available === false ? t('toolDetail.unavailable') : t('toolDetail.available')))
 
 // 类型展示：enum 直接列可选值，数组带出元素类型
 const typeOf = (def) => {
@@ -346,6 +354,20 @@ defineExpose({ open })
 .td-tag.warn {
   background: #fef0f0;
   color: #f56c6c;
+}
+
+/* 非阻断提醒：琥珀而不是红，别把"能用但要知道"读成"不能用" */
+.td-tag.info {
+  background: #fdf6ec;
+  color: #e6a23c;
+}
+
+.td-note {
+  color: #606266;
+  background: #fdf6ec;
+  border-radius: 4px;
+  padding: 8px 10px;
+  line-height: 1.6;
 }
 
 .td-desc {

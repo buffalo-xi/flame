@@ -110,3 +110,41 @@ func TestBrowserConfigYAMLKey(t *testing.T) {
 		t.Errorf("Browser.Token = %q, want %q", c.Browser.Token, "tok")
 	}
 }
+
+// The load snapshot is a plain-HTTP route on both pools, derived the same way as the capability snapshot: ws:// must
+// become http(s):// and a full endpoint written into the base address must not be doubled.
+func TestMetricsEndpoints(t *testing.T) {
+	sandbox := []struct {
+		url  string
+		want string
+	}{
+		{"ws://127.0.0.1:27080", "http://127.0.0.1:27080/v1/metrics"},
+		{"wss://sandboxd:443/", "https://sandboxd:443/v1/metrics"},
+		// A gateway base written as the full metrics endpoint: stripped, then appended once.
+		{"ws://h:27080/v1/metrics", "http://h:27080/v1/metrics"},
+		// The capabilities endpoint in the same slot is stripped too, so the two never fight over the path.
+		{"ws://h:27080/v1/capabilities", "http://h:27080/v1/metrics"},
+		{"", ""},
+	}
+	for _, tc := range sandbox {
+		if got := (SandboxConfig{URL: tc.url}).MetricsEndpoint(); got != tc.want {
+			t.Errorf("SandboxConfig{%q}.MetricsEndpoint() = %q, want %q", tc.url, got, tc.want)
+		}
+	}
+
+	browser := []struct {
+		url  string
+		want string
+	}{
+		{"ws://127.0.0.1:27090", "http://127.0.0.1:27090/v1/metrics"},
+		{"wss://browserg:443", "https://browserg:443/v1/metrics"},
+		{"ws://h:27090/v1/metrics", "http://h:27090/v1/metrics"},
+		{"http://h:27090", "http://h:27090/v1/metrics"},
+		{"", ""},
+	}
+	for _, tc := range browser {
+		if got := (BrowserConfig{URL: tc.url}).MetricsEndpoint(); got != tc.want {
+			t.Errorf("BrowserConfig{%q}.MetricsEndpoint() = %q, want %q", tc.url, got, tc.want)
+		}
+	}
+}

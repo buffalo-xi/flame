@@ -1,8 +1,8 @@
 {
   "error": {
     "endpoint": {
-      "not_found": "服务端点不存在：{name}",
-      "not_exposed": "服务端点未对外开放：{name}",
+      "not_found": "端点不存在：{name}",
+      "not_exposed": "端点未对外开放：{name}",
       "not_released": "端点所属的智能体或工作流尚未发布正式版本，请先在编辑页发布，再对外开放"
     },
     "asset": {
@@ -184,8 +184,8 @@
       "invalid_ref": "ref {ref} 不合法。",
       "name_required": "请填写工具组名称。",
       "ref_required": "缺少 ref。",
-      "ref_not_found": "该 ref 下没有可用工具",
-      "item_not_found": "该项下没有可用工具"
+      "ref_not_found": "ref {ref} 下没有可用工具（对应的端点 / 连接可能已被删除），请先移除这条授权",
+      "item_not_found": "该项 {ref} 下没有可用工具（对应的端点 / 连接可能已被删除），请先移除它"
     },
     "plugin": {
       "invalid_selection": "所选实现 / 兜底 / 配置组合不合法。",

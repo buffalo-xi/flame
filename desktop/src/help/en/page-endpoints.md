@@ -1,7 +1,7 @@
 # The Endpoints screen
 
-An endpoint exposes an agent or a flow as an entry point callable from outside. This screen is the list of
-those entry points.
+An endpoint is the call entry an agent or flow is exposed as. "Exposed" is a state of that entry, not what makes it
+one — internal-only endpoints are listed here too.
 
 ## Two protocols
 

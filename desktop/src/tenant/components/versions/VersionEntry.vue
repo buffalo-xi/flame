@@ -281,8 +281,13 @@ const release = async () => {
       method: 'POST',
       body: { note }
     })
-    ElMessage.success(t('version.released', { v: body.data?.version ?? '' }))
-    // 发布不动草稿：父级只需重读版本状态，别重挂载文件树
+    // Release responses differ by kind: agent / skill / tool wrap the frozen row as {version:{version:n}},
+    // while rollback / unrelease / delete send the plain number. Read the number, so the toast stays
+    // "Released v3" instead of interpolating the whole row (the flow panel reads it the same way).
+    const released = body.data?.version
+    const releasedNo = released && typeof released === 'object' ? released.version : released
+    ElMessage.success(t('version.released', { v: releasedNo ?? '' }))
+    // Releasing leaves the draft alone: the parent only has to re-read the version state, not remount the file tree.
     emit('changed')
     await load()
   } catch (e) {

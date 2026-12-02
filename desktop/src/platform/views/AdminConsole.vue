@@ -25,6 +25,7 @@
       @session-expired="emit('session-expired')"
     />
     <AdminSystemView v-else-if="tab === 'system'" />
+    <AdminRuntimeView v-else-if="tab === 'runtime'" />
   </div>
 </template>
 
@@ -35,9 +36,10 @@ import AdminMarketView from './AdminMarketView.vue'
 import AdminPluginsView from './AdminPluginsView.vue'
 import AdminUsersView from './AdminUsersView.vue'
 import AdminSystemView from './AdminSystemView.vue'
+import AdminRuntimeView from './AdminRuntimeView.vue'
 
 defineProps({
-  // 由 PlatformApp 的顶栏导航驱动：'tenants' | 'assets' | 'plugins' | 'users' | 'system'
+  // 由 PlatformApp 的顶栏导航驱动：'tenants' | 'assets' | 'plugins' | 'users' | 'system' | 'runtime'
   tab: { type: String, default: 'tenants' }
 })
 

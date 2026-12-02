@@ -132,7 +132,14 @@
                 </div>
                 <div v-for="row in quotaEditRows" :key="row.key" class="quota-grid-row">
                   <span class="flow-name">{{ row.label }}</span>
-                  <span class="q-usage" :class="{ over: row.over }">{{ row.usedText }}</span>
+                  <!-- Session usage is two buckets (agent / workflow): on one line it needs ~110px and squeezes the input
+                       column, so each bucket gets its own short line and turns red on its own. -->
+                  <span v-if="row.usedParts" class="q-usage q-usage--stack" :title="row.usedText">
+                    <span v-for="p in row.usedParts" :key="p.label" class="q-usage-line" :class="{ over: p.over }">
+                      <span class="q-usage-label">{{ p.label }}</span>{{ p.value }}
+                    </span>
+                  </span>
+                  <span v-else class="q-usage" :class="{ over: row.over }">{{ row.usedText }}</span>
                   <span class="flow-sys">{{ row.systemText }}</span>
                   <el-input v-model="tenantQuota[row.key]" size="small" :placeholder="t('platform.myTenants.phFallbackSystem')" />
                 </div>
@@ -637,12 +644,18 @@ const quotaEditRows = computed(() => {
     const limit = effectiveQuota.value?.[f.key]
     const limited = typeof limit === 'number' && limit >= 0
     let usedText = '—'
+    let usedParts = null
     let over = false
     if (raw && typeof raw === 'object') {
       const agent = raw.agent ?? 0
       const flow = raw.flow ?? 0
-      usedText = t('platform.myTenants.usageByType', { agent, flow })
-      over = limited && (agent > limit || flow > limit)
+      // One line per bucket: the label is what makes "3" mean something, and each bucket is over on its own.
+      usedParts = [
+        { label: t('platform.myTenants.quotaBucketAgent'), value: agent, over: limited && agent > limit },
+        { label: t('platform.myTenants.quotaBucketFlow'), value: flow, over: limited && flow > limit }
+      ]
+      over = usedParts.some((p) => p.over)
+      usedText = t('platform.myTenants.usageByType', { agent, flow }) // hover: the same numbers on one line
     } else if (raw !== null && raw !== undefined) {
       usedText = String(raw)
       over = limited && raw > limit
@@ -650,6 +663,7 @@ const quotaEditRows = computed(() => {
     return {
       ...f,
       usedText,
+      usedParts,
       over,
       systemText: systemLimitText(f)
     }
@@ -1138,14 +1152,25 @@ onMounted(load)
 }
 
 /* 用量与配额：名称 / 用量 / 进度（只读，没有输入框） */
-/* 配额：名称 150px（比租户管理的 132px 宽一点 —— 这里的标签多带了「上限」二字） */
+/* 配额：每一行**各自**是一条 grid（不是一张 table），所以列宽只能用固定值/1fr —— 用 auto 会按行内文字
+   取值，短标签的行（「技能（个）」）比长标签的行（「单用户会话数上限（每类，个）」）窄一截，
+   于是「当前用量」「系统顶」每一行都从不同的 x 起步，看着就是没对齐。
+   190px = 最长那条标签一行的宽度；用量列 120px（两行小字 + 四位数也放得下，同时把「系统顶」往右推）；
+   系统顶吃剩余（每行容器等宽，故 1fr 各行一致）；
+   本租户配置固定 96px：输入 2~5 位数足够，再宽只是把别的列挤扁。 */
 .quota-head,
 .quota-grid-row {
   display: grid;
-  grid-template-columns: 150px 64px 92px 1fr;
+  grid-template-columns: 190px 120px minmax(0, 1fr) 96px;
   align-items: center;
   gap: 10px;
   padding: 8px 12px;
+}
+
+/* 窄轨里的文字先能收窄，实在放不下再换行 —— 否则长名字会把整条 grid 撑出卡片 */
+.quota-grid-row .flow-name,
+.quota-grid-row .flow-sys {
+  min-width: 0;
 }
 
 .quota-head {
@@ -1166,6 +1191,33 @@ onMounted(load)
 
 .q-usage.over {
   color: #f56c6c;
+}
+
+/* 两个桶各占一行：标签灰、数值常色，超了整行（含标签）变红 */
+.q-usage--stack {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.q-usage-line {
+  font-size: 12px;
+  line-height: 1.4;
+  color: #303133;
+  white-space: nowrap;
+  /* 四位数以上时宁可省略也不要顶出列外（整行的 title 里还有完整数字） */
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.q-usage-line.over,
+.q-usage-line.over .q-usage-label {
+  color: #f56c6c;
+}
+
+.q-usage-label {
+  margin-right: 4px;
+  color: #909399;
 }
 
 /* 租户信息：左标签 + 右值（纯阅读，不是输入框） */

@@ -154,7 +154,7 @@
       "colUsage": "In use",
       "colSystem": "System cap",
       "colTenant": "Tenant setting",
-      "inputPlaceholder": "Empty falls back to the system cap",
+      "inputPlaceholder": "Empty = system cap",
       "tip1": "Empty = fall back to the system cap; -1 = unlimited; ",
       "tipBold": "cannot exceed the system cap",
       "tip2": ". Storage is in MiB and takes effect as soon as you save.",

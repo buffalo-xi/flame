@@ -148,12 +148,13 @@
     "unavailable": "Unavailable",
     "detail": "Details",
     "localTitle": "Local workflows ({n})",
-    "localHint": "RPC endpoints that this tenant's workflows expose as tools for other agents; agent-to-agent calls go through call_agent. Expose / retract them on the Endpoints page",
+    "localHint": "RPC endpoints of this tenant's workflows (exposed or not), usable as tools by other agents; agent-to-agent calls go through call_agent. Expose / retract them on the Endpoints page",
     "localGoEndpoints": "Go to endpoints",
-    "localEmpty": "No local workflow endpoints yet — a workflow shows up here once it exposes an RPC endpoint.",
+    "localEmpty": "No local workflow endpoints yet — a workflow shows up here as soon as it is created.",
     "localLabel": "local workflow",
     "localExposed": "Exposed",
     "localInternal": "Internal only",
+    "draftOnly": "Draft runs only",
     "kindBuiltin": "Built-in",
     "kindLocal": "Local endpoint",
     "kindGroup": "Tool group",
@@ -201,6 +202,8 @@
     "titleConn": "Connection details",
     "available": "Available",
     "unavailable": "Unavailable",
+    "draftOnly": "Draft runs only",
+    "note": "Note",
     "identity": "Identity",
     "ref": "Grant ref",
     "modelName": "Model-side tool name",
@@ -219,8 +222,13 @@
     "policy_read_failed": "Failed to read the platform plugin policy; showing it as disabled for now, please retry later",
     "mcp_conn_disabled": "MCP connection {connection} is not enabled; enable it under Settings → MCP connections",
     "rpc_conn_disabled": "RPC connection {connection} is not enabled; enable it under Settings → RPC connections",
-    "endpoint_not_exposed": "Endpoint {endpoint} is not exposed; turn on \"exposed\" for it on the Endpoints page",
-    "tenant_policy_off": "This tenant has switched this class of write operations off; only a person can turn it back on under Settings → Agent permissions - no tool changes it"
+    "tenant_policy_off": "This tenant has switched this class of write operations off; only a person can turn it back on under Settings → Agent permissions - no tool changes it",
+    "ref_missing": "What this grant pointed at (an endpoint / connection / tool group) has been deleted, so saving grants will be refused; remove this row",
+    "flow_deprecated": "Workflow {flow} is deprecated, so no entry point can call it; switch it back to normal in the workflow list, or drop this grant",
+    "flow_not_released": "Workflow {flow} has no released version and this run is a production entry that never reads the draft; release a version, or let this run follow drafts"
+  },
+  "toolHint": {
+    "flow_unreleased": "Workflow {flow} has no released version: this run reads the draft, so the tool works here; a production run (an agent's external entry) will not be offered it — release a version before going live"
   },
   "groupPanel": {
     "titleEdit": "Edit tool group · {name}",

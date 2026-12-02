@@ -240,6 +240,12 @@ export const api = {
   updateLlmPreset: (id, body) => request(`/system/llm-provider-presets/${seg(id)}`, { method: 'PUT', body }),
   deleteLlmPreset: (id) => request(`/system/llm-provider-presets/${seg(id)}`, { method: 'DELETE' }),
 
+  // Runtime (read-only): the sandbox / browser pools' live load plus the cross-tenant run ledger. An unreachable pool
+  // answers 200 with reachable=false, so a rejection here is a real error (session, network, server).
+  getRuntimeSandbox: () => request('/runtime/sandbox'),
+  getRuntimeBrowser: () => request('/runtime/browser'),
+  getRuntimeRuns: (params) => request(`/runtime/runs${qs(params)}`),
+
   // 平台用户管理（管理员）
   listUsers: (params) => request(`/users${qs(params)}`),
   // 某用户名下的租户（详情卡「名下租户」块）

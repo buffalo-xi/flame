@@ -206,6 +206,45 @@ func TestGatewayMetrics(t *testing.T) {
 	}
 }
 
+// The console's per-instance config rides on the gateway's own /metrics: the section the peer reports is forwarded
+// verbatim, so a field added by a newer sandboxd needs no gateway release.
+func TestGatewayMetricsForwardsConfig(t *testing.T) {
+	srv := newCapsBackend(t, `{"mode":"nsjail","interactive":{"idle_sec":300,"janitor_sec":60},`+
+		`"config":{"mode":"nsjail","limits":{"memory_mb":1024}}}`)
+	g, err := New(&Config{StickyTTLSec: 1000, Backends: []BackendConfig{{URL: srv.URL}}})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	// The config is pulled together with the interactive section: the sticky-TTL check is what triggers the pull.
+	g.stickyTTLProblems(context.Background())
+
+	gin.SetMode(gin.TestMode)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	g.handleMetrics(c)
+
+	var body struct {
+		Backends []struct {
+			Config struct {
+				Mode   string `json:"mode"`
+				Limits struct {
+					MemoryMB int `json:"memory_mb"`
+				} `json:"limits"`
+			} `json:"config"`
+		} `json:"backends"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode /metrics: %v", err)
+	}
+	if len(body.Backends) != 1 {
+		t.Fatalf("backends = %d, want 1", len(body.Backends))
+	}
+	cfg := body.Backends[0].Config
+	if cfg.Mode != "nsjail" || cfg.Limits.MemoryMB != 1024 {
+		t.Errorf("config not forwarded: %+v (body %s)", cfg, w.Body.String())
+	}
+}
+
 // TestGatewayCapabilitiesProxy: /v1/capabilities passes through to the first healthy backend and the response
 // comes back unchanged.
 func TestGatewayCapabilitiesProxy(t *testing.T) {

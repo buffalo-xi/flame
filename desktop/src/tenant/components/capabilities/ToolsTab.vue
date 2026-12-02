@@ -150,10 +150,15 @@
               <div class="tt-name">
                 {{ tool.label || tool.name }}
                 <span class="ref-tag">{{ tool.ref }}</span>
-                <!-- 本地端点：可用性即对外状态（Available = exposed），显示「对外开放 / 仅内部」更直观 -->
-                <span class="ref-tag" :class="{ ok: tool.available !== false, warn: tool.available === false }">
-                  {{ tool.available === false ? t('toolsTab.localInternal') : t('toolsTab.localExposed') }}
+                <!-- 对外状态与可用性是两件事：exposed 只管外部调用方，available 才决定能不能调 -->
+                <span class="ref-tag" :class="{ ok: tool.exposed }">
+                  {{ tool.exposed ? t('toolsTab.localExposed') : t('toolsTab.localInternal') }}
                 </span>
+                <span v-if="tool.available === false" class="ref-tag warn"
+                      :title="unavailableTitle(tool) || t('toolsTab.unavailable')">{{ t('toolsTab.unavailable') }}</span>
+                <!-- 非阻断提醒：可用，但只在这个运行模式里可用（如目标还没发布） -->
+                <span v-else-if="tool.hint_code" class="ref-tag info"
+                      :title="hintTitle(tool)">{{ t('toolsTab.draftOnly') }}</span>
               </div>
               <div class="tt-desc" :title="tool.description">{{ tool.description }}</div>
             </div>
@@ -184,6 +189,7 @@ import GroupPanel from './GroupPanel.vue'
 import ToolDetailPanel from './ToolDetailPanel.vue'
 import UsageView from './UsageView.vue'
 import { groupName, groupDesc } from '../../utils/groupText.js'
+import { hintText, unavailableText } from '../../utils/unavailable.js'
 
 const emit = defineEmits(['count', 'nav'])
 
@@ -210,6 +216,11 @@ const detailRef = ref(null)
 const KIND_LABEL_KEYS = { builtin: 'kindBuiltin', local: 'kindLocal', group: 'kindGroup', preset: 'kindPreset' }
 const kindLabel = (k) => (KIND_LABEL_KEYS[k] ? t(`toolsTab.${KIND_LABEL_KEYS[k]}`) : k)
 
+// 不可用原因（可翻译）：后端给了 unavailable_code 就查语言包，没有才退回它那句诊断文本
+const unavailableTitle = (item) => unavailableText(t, te, item, '')
+// 非阻断提醒（hint_code）：可用但有注意事项，如"目标未发布，仅草稿运行可用"
+const hintTitle = (item) => hintText(t, te, item, '')
+
 // synthetic = 类别容器（插件 / 自定义工具）。它们各有独立 tab，一律不在工具目录里渲染 ——
 // 除了 kind 白名单，再加一道 synthetic 兜底：即使后端某天把容器的 kind 写错，
 // 也不会让 custom__xxx 这种模型侧名字漏到「内置工具」列表里。
@@ -217,7 +228,7 @@ const builtinGroups = computed(() => (catalog.value.groups || [])
   .filter((g) => g.kind === 'builtin' && !g.synthetic))
 // 远程连接 = 远程 MCP / RPC 服务，我们连出去用它的工具
 const connGroups = computed(() => (catalog.value.groups || []).filter((g) => ['mcp', 'rpc'].includes(g.kind)))
-// 本地工作流 = 本地 RPC 服务端点，我们发出去、被别的 agent 当工具用
+// Local workflows = local RPC endpoints: we expose them out, other agents use them as tools
 const localGroups = computed(() => (catalog.value.groups || []).filter((g) => g.kind === 'local'))
 // 后端只产出一个 local:rpc 组（成员就是全部 rpc 端点），所以直接摊平成员，
 // 段标题里的数字数的是「端点数」而不是「组数」（后者恒为 1，没有意义）。
@@ -521,6 +532,12 @@ onMounted(load)
 .ref-tag.ok {
   color: #67c23a;
   background: #f0f9eb;
+}
+
+/* 可用但有注意事项（区别于实时不可用的琥珀色 warn） */
+.ref-tag.info {
+  color: #409eff;
+  background: #ecf5ff;
 }
 
 .editor-tip {

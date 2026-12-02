@@ -41,9 +41,23 @@ const (
 	UnavailablePluginPolicy   = "plugin_policy"   // the platform has disabled this plugin for this tenant
 	UnavailablePluginInactive = "plugin_inactive" // the platform did not disable it; the tenant has not enabled it
 	UnavailableConnection     = "connection"      // the MCP / RPC connection is not enabled
-	UnavailableEndpoint       = "endpoint"        // the local rpc endpoint is not exposed
 	UnavailableTenantPolicy   = "tenant_policy"   // the tenant switched this class of write tools off (shared/tenantpolicy)
+	// UnavailableTargetState is the **target entity's own** lifecycle: a deprecated workflow, or (in a production run only) one
+	// with no released version. It is a separate layer because the fix entry point is neither the platform nor the grant panel -
+	// it is the workflow's own screen (switch it back to editing / release a version). Collapsed into `connection`, the user
+	// would go looking for a disabled connection that does not exist.
+	UnavailableTargetState = "target_state"
 )
+
+// There is deliberately no "endpoint not exposed" attribution: `exposed` governs outside callers only, and a local rpc
+// endpoint is callable from inside the tenant either way (see nexus/docs/design-highlights.md, "exposed only governs the
+// outside"). Marking it unavailable here would grey out exactly the internal sub-flow the grant system exists for - and
+// Resolve would then drop the grant. A draft-era workflow cannot be exposed at all (exposing needs a released version),
+// so the old attribution also made every draft endpoint permanently un-grantable.
+//
+// UnavailableTargetState is **not** that attribution coming back: it reads the target's own state (deprecated / never
+// released), which the run path refuses regardless of `exposed`, not the outside switch. And "never released" is read per run
+// mode: a draft run follows drafts and can call it (see Catalog.localTargetIssue).
 
 // The **codes** for unavailable reasons (ToolInfo.UnavailableCode / GroupInfo.UnavailableCode).
 //
@@ -54,15 +68,25 @@ const (
 // The values are an API contract (the frontend resolves copy via toolUnavailable.<code>); changing one blank the UI - like kind,
 // this is the "change it and the UI silently breaks" category, so search the frontend first.
 const (
-	UnavailableCodeCapability     = "capability"           // param: key
-	UnavailableCodePluginBlocked  = "plugin_blocked"       // param: plugin (disabled globally by the platform)
-	UnavailableCodePluginDisabled = "plugin_disabled"      // param: plugin (disabled for this tenant by the platform)
-	UnavailableCodePluginInactive = "plugin_inactive"      // param: plugin (not enabled by the tenant)
-	UnavailableCodePolicyReadFail = "policy_read_failed"   // no params
-	UnavailableCodeMcpConnection  = "mcp_conn_disabled"    // param: connection
-	UnavailableCodeRpcConnection  = "rpc_conn_disabled"    // param: connection
-	UnavailableCodeEndpoint       = "endpoint_not_exposed" // param: endpoint
-	UnavailableCodeTenantPolicy   = "tenant_policy_off"    // param: switch
+	UnavailableCodeCapability     = "capability"         // param: key
+	UnavailableCodePluginBlocked  = "plugin_blocked"     // param: plugin (disabled globally by the platform)
+	UnavailableCodePluginDisabled = "plugin_disabled"    // param: plugin (disabled for this tenant by the platform)
+	UnavailableCodePluginInactive = "plugin_inactive"    // param: plugin (not enabled by the tenant)
+	UnavailableCodePolicyReadFail = "policy_read_failed" // no params
+	UnavailableCodeMcpConnection  = "mcp_conn_disabled"  // param: connection
+	UnavailableCodeRpcConnection  = "rpc_conn_disabled"  // param: connection
+	UnavailableCodeTenantPolicy   = "tenant_policy_off"  // param: switch
+	UnavailableCodeFlowDeprecated = "flow_deprecated"    // param: flow
+	UnavailableCodeFlowUnreleased = "flow_not_released"  // param: flow
+)
+
+// Hint codes (ToolInfo.HintCode): notes on a tool that stays available.
+//
+// Separate namespace from the Unavailable* codes because the frontend looks them up in a different bundle section
+// (toolHint.* vs toolUnavailable.*), and because the same fact ("no released version") means two different things per run
+// mode: a refusal in a production run, a note in a draft run.
+const (
+	HintCodeFlowUnreleased = "flow_unreleased" // param: flow
 )
 
 // unavail is one "unavailable reason": a code plus params for frontend localisation, and a short reason for diagnostics.
@@ -90,7 +114,7 @@ type ToolInfo struct {
 	Name           string `json:"name"` // LLM tool name: read_file / mcp__fs__read_file / web_search
 	Label          string `json:"label"`
 	Description    string `json:"description"`
-	Available      bool   `json:"available"`       // whether the owning connection / endpoint is usable (connection off / endpoint retracted / plugin inactive / capability not granted -> false)
+	Available      bool   `json:"available"`       // whether the tool can actually be used (connection off / plugin inactive / capability not granted / the target flow deprecated or unreleased -> false). Endpoint exposure is NOT part of it
 	Source         string `json:"source"`          // source group: builtin:file / mcp:fs / local:rpc / plugin:web_search / group:xxx
 	SupervisorOnly bool   `json:"supervisor_only"` // bindable / runnable by the supervisor only
 	// UnavailableReason is why it is unavailable (human readable, shown directly).
@@ -107,12 +131,28 @@ type ToolInfo struct {
 	UnavailableCode string `json:"unavailable_code,omitempty"`
 	// UnavailableParams are the interpolation params of UnavailableCode (e.g. {"plugin": "web_search"}).
 	UnavailableParams map[string]string `json:"unavailable_params,omitempty"`
+	// HintCode / HintParams / HintReason are a **non-blocking** note: the tool is available and usable in this run, but one
+	// fact about it is worth telling the operator. Today that is a target workflow with no released version in a draft run,
+	// which works here and will be dropped by a production run.
+	//
+	// Kept apart from Unavailable* on purpose. Reusing an Unavailable code would be a lie in one of the two directions: it
+	// would either drop a working tool from Resolve, or make the panel claim "cannot run" about something that runs. A hint
+	// never changes Available.
+	HintCode   string            `json:"hint_code,omitempty"`
+	HintParams map[string]string `json:"hint_params,omitempty"`
+	HintReason string            `json:"hint_reason,omitempty"`
 	// Parameters is the input schema (JSON Schema object).
 	//
 	// Built-in tools may omit it (the agent side takes Meta().Parameters from tools.List() on the fly),
 	// but external tools (mcp / plugin) have no such fallback - a plugin tool must carry its schema,
 	// otherwise the model is declared an empty input.
 	Parameters map[string]any `json:"parameters,omitempty"`
+	// Exposed is a local endpoint's outside switch (nil for every other scope: only a local rpc endpoint has one).
+	//
+	// It is a **display fact** for the tools page, never an availability input: an unexposed endpoint is still callable
+	// inside the tenant, and correcting a workflow's lifecycle must not be confused with exposing it. Keeping the two apart
+	// is why the page can show "internal only" next to "unavailable (deprecated)" instead of one badge doing both jobs.
+	Exposed *bool `json:"exposed,omitempty"`
 	// TenantPolicy is the tenant policy switch that governs this tool (keys in shared/tenantpolicy), empty = the
 	// tenant has no say over it. Filled for built-in tools by tools.TenantPolicyOf; mcp / rpc / custom tools are
 	// tenant-owned already, so no switch applies. Resolve reads it to report `policy_off`; the switch itself is
@@ -155,6 +195,14 @@ func (t *ToolInfo) markUnavailable(kind string, u unavail) {
 	t.UnavailableCode = u.code
 	t.UnavailableParams = u.params
 	t.UnavailableReason = u.reason
+}
+
+// markHint writes a non-blocking note onto a leaf. Available is deliberately left alone: the tool works in this run, and
+// Resolve must keep it (a drop here would be the "the panel says available, the model never gets it" contradiction).
+func (t *ToolInfo) markHint(u unavail) {
+	t.HintCode = u.code
+	t.HintParams = u.params
+	t.HintReason = u.reason
 }
 
 // markUnavailable is the ToolInfo counterpart for groups: the group-level reason is copied up from the leaf, and the fields must
@@ -493,6 +541,86 @@ func (c *Catalog) localRPCConns() ([]models.SvcEndpoint, error) {
 	})
 }
 
+// localEndpointTool turns one local rpc endpoint into a tool leaf.
+//
+// The availability rule lives here so ToolsOfRef / AllTools / Groups cannot drift - a mark that exists on one path but not another
+// produces either "the group is greyed out, the tool is lit" or "the panel is lit, the model never receives it".
+//
+// Two facts decide it, and they are different facts:
+//   - `exposed` is outside-only and never makes the tool unavailable: an internal sub-flow is exactly what the grant system
+//     exists for (see the note above UnavailableCapability). It is carried out for display only;
+//   - the target flow's lifecycle does, but only as far as this run's mode allows: a deprecated flow is refused in every mode,
+//     while a flow with no released version still runs from a draft run (localendpoint.go passes followDrafts when this run
+//     reads drafts, and runFlowEndpoint then reads the working copy). Marking it dead there would drop the exact tool the
+//     supervisor / debug chat is meant to use.
+func (c *Catalog) localEndpointTool(ep models.SvcEndpoint) ToolInfo {
+	exposed := bool(ep.Exposed)
+	ti := ToolInfo{
+		Ref:         ScopeLocal + ":" + LocalProtocolRPC + ":" + ep.Name,
+		Name:        "local__" + ep.Name,
+		Label:       ep.Name,
+		Description: ep.Description,
+		Available:   true,
+		Source:      ScopeLocal + ":" + LocalProtocolRPC,
+		Exposed:     &exposed,
+		// A flow's input parameters are the tool's parameters: without them the model sees a "parameterless tool" and either
+		// dares not call it or invents arguments (same convention as the mcp / rpc branches).
+		Parameters: toolSchema(ep.InputSchema),
+	}
+	if blocked, why := c.localTargetIssue(ep); blocked {
+		ti.markUnavailable(UnavailableTargetState, why)
+	} else if hinted, why := c.localTargetHint(ep); hinted {
+		ti.markHint(why)
+	}
+	return ti
+}
+
+// localTargetIssue reports why a local endpoint's target cannot be called (false = it can).
+//
+// The endpoint row outlives the state that decides callability: every flow owns an rpc endpoint from the moment it is created,
+// deprecating only retracts `exposed` (the record stays), and a workflow that never released a version keeps its endpoint too.
+//
+// Deprecated is unconditional - the status check sits before the "draft or released version" fork, so even a debug run refuses
+// it. "No released version" is not: a draft run tells the endpoint runner to follow drafts (localendpoint.go) and executes the
+// working copy, so the tool works there. Only a production run (ModeCurrent: MCP / RPC / an endpoint, or an agent run started
+// from one) reads the released version and therefore cannot call it.
+//
+// Both fields come from the same LEFT JOIN as the row (see svcendpoints.endpointSelectSQL); 0 / false there means "not filled",
+// which only happens on the point lookups this catalog never uses.
+func (c *Catalog) localTargetIssue(ep models.SvcEndpoint) (bool, unavail) {
+	if !models.IsRunnable(ep.TargetStatus) {
+		return true, unavail{
+			code:   UnavailableCodeFlowDeprecated,
+			params: map[string]string{"flow": ep.Name},
+			reason: "workflow " + ep.Name + " is deprecated, so it cannot be called; switch it back to the editing state or drop this grant",
+		}
+	}
+	if c.mode.IsCurrent() && !ep.TargetReleased {
+		return true, unavail{
+			code:   UnavailableCodeFlowUnreleased,
+			params: map[string]string{"flow": ep.Name},
+			reason: "workflow " + ep.Name + " has no released version and this run is a production entry, which never reads the draft; release a version or drop this grant",
+		}
+	}
+	return false, unavail{}
+}
+
+// localTargetHint is the note a draft run carries: the target has no released version, so this run reads the working copy and
+// a production run would not be offered the tool at all.
+//
+// It is a hint, not a refusal - the call works right now (localendpoint.go passes followDrafts, rpc_target.go then reads the
+// draft). Deprecated targets never get here: they are blocked first, and a tool must not carry both a block and a note.
+func (c *Catalog) localTargetHint(ep models.SvcEndpoint) (bool, unavail) {
+	if c.mode.IsCurrent() || ep.TargetReleased || !models.IsRunnable(ep.TargetStatus) {
+		return false, unavail{}
+	}
+	return true, unavail{
+		code:   HintCodeFlowUnreleased,
+		params: map[string]string{"flow": ep.Name},
+		reason: "workflow " + ep.Name + " has no released version: this run follows the draft, so it works here; a production run will not be offered this tool",
+	}
+}
+
 // ===== Disk plugins =====
 
 // pluginTool turns one discovered disk plugin into a tool leaf.
@@ -808,21 +936,7 @@ func (c *Catalog) ToolsOfRef(ref string) ([]ToolInfo, error) {
 			if p.Member != "" && !strings.EqualFold(ep.Name, p.Member) {
 				continue
 			}
-			ti := ToolInfo{
-				Ref:         ScopeLocal + ":" + LocalProtocolRPC + ":" + ep.Name,
-				Name:        "local__" + ep.Name,
-				Label:       ep.Name,
-				Description: ep.Description,
-				Available:   bool(ep.Exposed),
-				Source:      ScopeLocal + ":" + LocalProtocolRPC,
-				// A flow's input parameters are the tool's parameters: without them the model sees a "parameterless tool" and either
-				// dares not call it or invents arguments (same convention as the mcp / rpc branches).
-				Parameters: toolSchema(ep.InputSchema),
-			}
-			if !ti.Available {
-				ti.markUnavailable(endpointIssue(ep.Name))
-			}
-			out = append(out, ti)
+			out = append(out, c.localEndpointTool(ep))
 		}
 		return out, nil
 
@@ -1018,16 +1132,8 @@ func (c *Catalog) AllTools() (map[string]ToolInfo, error) {
 		return nil, err
 	}
 	for _, ep := range eps {
-		ref := ScopeLocal + ":" + LocalProtocolRPC + ":" + ep.Name
-		ti := ToolInfo{
-			Ref: ref, Name: "local__" + ep.Name, Label: ep.Name,
-			Description: ep.Description, Available: bool(ep.Exposed), Source: ScopeLocal + ":" + LocalProtocolRPC,
-			Parameters: toolSchema(ep.InputSchema),
-		}
-		if !ti.Available {
-			ti.markUnavailable(endpointIssue(ep.Name))
-		}
-		out[ref] = ti
+		ti := c.localEndpointTool(ep)
+		out[ti.Ref] = ti
 	}
 	return out, nil
 }
@@ -1165,19 +1271,22 @@ func (c *Catalog) Groups() ([]GroupInfo, error) {
 		return nil, err
 	}
 	if len(eps) > 0 {
-		items, err := c.ToolsOfRef(ScopeLocal + ":" + LocalProtocolRPC)
-		if err != nil {
-			return nil, err
-		}
+		// Built from the rows already in hand (ToolsOfRef would list the same endpoints a second time): the leaf mark is the
+		// single place the rule lives, and the group only lifts it.
+		items := make([]ToolInfo, 0, len(eps))
 		times := make([]xsql.Time, 0, len(eps))
 		for _, ep := range eps {
+			items = append(items, c.localEndpointTool(ep))
 			times = append(times, ep.UpdatedAt)
 		}
-		out = append(out, GroupInfo{
+		g := GroupInfo{
 			Ref: ScopeLocal + ":" + LocalProtocolRPC, Name: "Local RPC endpoints", Kind: ScopeLocal,
 			Description: "rpc-protocol endpoints of this tenant's flows (use call_agent for agent-to-agent calls)",
 			Available:   true, Items: items, RefreshedAt: maxTime(times),
-		})
+		}
+		// Same rule as the built-in / preset cards: a card whose every member is dead must not look grantable.
+		g.liftBlockedMembers(items)
+		out = append(out, g)
 	}
 
 	// Tool groups (tenant-defined)
@@ -1308,13 +1417,5 @@ func rpcConnIssue(name string) (kind string, u unavail) {
 		code:   UnavailableCodeRpcConnection,
 		params: map[string]string{"connection": name},
 		reason: "RPC connection " + name + " is not enabled; enable it under Settings -> RPC connections",
-	}
-}
-
-func endpointIssue(name string) (kind string, u unavail) {
-	return UnavailableEndpoint, unavail{
-		code:   UnavailableCodeEndpoint,
-		params: map[string]string{"endpoint": name},
-		reason: "endpoint " + name + " is not exposed; turn on its \"exposed\" switch on the Endpoints page",
 	}
 }

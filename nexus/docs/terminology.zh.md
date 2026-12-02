@@ -32,7 +32,7 @@
 **别用**：`publish` / `published` / `offline` / `publisher`；资产侧的 `version`
 （旧的 `shared_assets.version` 已改名 `build`，见 `nexus/platform/sql/asset_build_rename.sql`）。
 
-## 2. 端点（对外接口）
+## 2. 端点（调用入口）
 
 | 概念 | 界面 | 代码 | 数据库 |
 |---|---|---|---|
@@ -45,6 +45,10 @@
 
 **别用**：`publish` / `published` / `unpublish`（端点域已全部改掉）；
 `revoke`（留给第 4 节的授权撤销）；`hide`（那是可见性，端点是可调用性）。
+
+**别借词**：端点 ≠ 工具（工作流 RPC 端点只有进了工具目录才叫「工具」，`local:rpc:<name>`）、
+端点 ≠ 接口（本产品自己的 HTTP API 叫「接口」）、端点 ≠ 服务 /「对外服务」（要区分就加定语：「对外端点 / 仅内部端点」）。
+端点先是一个入口对象，「对外开放」只是它的状态 —— 仅内部的端点同样叫端点。
 
 ## 3. 版本 / 部署（部分落地）
 

@@ -48,6 +48,14 @@ type Info struct {
 	// Error is the reason the pool reported itself unavailable.
 	Error string `json:"error,omitempty"`
 
+	// Config is the instance's static policy (isolation mode, capacity, queue/reclaim windows), reported as a raw
+	// section by browserd.
+	//
+	// It exists for the platform console's read-only "what is this browser instance configured with" view and is
+	// never read by the browser tool. Raw rather than a struct because nexus does not interpret it — a field added by
+	// a newer browserd must reach the console without a nexus release.
+	Config json.RawMessage `json:"config,omitempty"`
+
 	// FetchedAt is when the last **successful** fetch happened.
 	FetchedAt time.Time `json:"-"`
 	// Err is why the last fetch failed. When non-empty, the fields above are the last successful snapshot (possibly

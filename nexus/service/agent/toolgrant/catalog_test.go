@@ -2,6 +2,7 @@ package toolgrant
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"flame/nexus/service/agent/tools"
@@ -269,7 +270,8 @@ func TestBuiltinGroupCategoriesCoverTools(t *testing.T) {
 // Assertions 2/3 use a faithful fake repository to cover the results of both paths (group expansion / single ref).
 func TestLocalRPCToolsOnlyFlowEndpoints(t *testing.T) {
 	repo := &fakeEndpointRepo{list: []models.SvcEndpoint{
-		{ID: "e1", Name: "daily-report", Protocol: LocalProtocolRPC, TargetType: LocalTargetFlow},
+		{ID: "e1", Name: "daily-report", Protocol: LocalProtocolRPC, TargetType: LocalTargetFlow,
+			TargetStatus: models.StatusNormal, TargetReleased: true},
 		{ID: "e2", Name: "poet", Protocol: LocalProtocolRPC, TargetType: "agent"},
 		{ID: "e3", Name: "poet-other", Protocol: "mcp", TargetType: "agent"},
 	}}
@@ -314,7 +316,7 @@ func TestLocalRPCToolCarriesInputSchema(t *testing.T) {
 	repo := &fakeEndpointRepo{list: []models.SvcEndpoint{
 		{
 			ID: "e1", Name: "daily-report", Protocol: LocalProtocolRPC, TargetType: LocalTargetFlow,
-			Exposed: xsql.Bool(true),
+			Exposed: xsql.Bool(true), TargetStatus: models.StatusNormal, TargetReleased: true,
 			InputSchema: xsql.JSONB{Data: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -338,6 +340,297 @@ func TestLocalRPCToolCarriesInputSchema(t *testing.T) {
 	}
 	if list[0].Parameters["type"] != "object" {
 		t.Errorf("Parameters.type = %v, want object", list[0].Parameters["type"])
+	}
+}
+
+// `exposed` governs outside callers only: an internal sub-flow stays available (and therefore grantable) without being
+// exposed, and a draft-era workflow cannot be exposed at all because exposing needs a released version.
+//
+// The switch is still carried out (`Exposed`) so the tools page can say "internal only" without mistaking it for
+// unavailability -- that page used to read `available` for both facts.
+func TestLocalEndpointAvailableWithoutExposure(t *testing.T) {
+	repo := &fakeEndpointRepo{list: []models.SvcEndpoint{{
+		ID: "e1", Name: "daily-report", Protocol: LocalProtocolRPC, TargetType: LocalTargetFlow,
+		Exposed: xsql.Bool(false), TargetStatus: models.StatusNormal, TargetReleased: true,
+	}}}
+	// AllTools walks connections / plugins / custom tools as well, so it gets empty repositories: only the local
+	// endpoint is under test here.
+	c := &Catalog{
+		schema: "t0", isSupervisor: true,
+		grants: emptyGrantsRepo{}, mcp: emptyMcpRepo{}, rpc: emptyRpcRepo{},
+		eps: repo, policies: func(string) (map[string]pluginpolicy.Policy, error) { return nil, nil },
+	}
+
+	hits, err := c.ToolsOfRef("local:rpc:daily-report")
+	if err != nil {
+		t.Fatalf("ToolsOfRef = %v", err)
+	}
+	if len(hits) != 1 || !hits[0].Available {
+		t.Fatalf("a non-exposed local endpoint must stay available: %+v", hits)
+	}
+	if hits[0].UnavailableKind != "" || hits[0].UnavailableCode != "" {
+		t.Errorf("an available tool must carry no reason: %+v", hits[0])
+	}
+	if hits[0].Exposed == nil || *hits[0].Exposed {
+		t.Errorf("Exposed = %v, want an explicit false carried out for display", hits[0].Exposed)
+	}
+
+	all, err := c.AllTools()
+	if err != nil {
+		t.Fatalf("AllTools = %v", err)
+	}
+	if ti, ok := all["local:rpc:daily-report"]; !ok || !ti.Available {
+		t.Fatalf("AllTools must index it as available: %+v", ti)
+	}
+}
+
+// A local endpoint whose target cannot run must be marked, not offered: the endpoint row survives deprecation (only
+// `exposed` is retracted) and exists from the moment a flow is created, so "the row exists" says nothing about
+// callability. Every real entry point refuses these calls (service/flow/executors/rpc_target.go and the mcp / rpc
+// servers), hence the mark and the matching code.
+func TestLocalEndpointTargetState(t *testing.T) {
+	cases := []struct {
+		name    string
+		mode    tools.DefinitionMode
+		ep      models.SvcEndpoint
+		want     string // expected UnavailableCode ("" = available)
+		wantSub  string // substring of the diagnostic reason
+		wantHint string // expected HintCode ("" = no note)
+	}{
+		{
+			name: "normal and released, draft run",
+			mode: tools.ModeDraft,
+			ep: models.SvcEndpoint{
+				ID: "e1", Name: "daily-report", Protocol: LocalProtocolRPC, TargetType: LocalTargetFlow,
+				TargetStatus: models.StatusNormal, TargetReleased: true,
+			},
+			want: "",
+		},
+		{
+			name: "normal and released, production run",
+			mode: tools.ModeCurrent,
+			ep: models.SvcEndpoint{
+				ID: "e1", Name: "daily-report", Protocol: LocalProtocolRPC, TargetType: LocalTargetFlow,
+				TargetStatus: models.StatusNormal, TargetReleased: true,
+			},
+			want: "",
+		},
+		{
+			// Deprecated is refused before the draft/release fork, so the run mode does not save it.
+			name: "deprecated, draft run",
+			mode: tools.ModeDraft,
+			ep: models.SvcEndpoint{
+				ID: "e1", Name: "daily-report", Protocol: LocalProtocolRPC, TargetType: LocalTargetFlow,
+				TargetStatus: models.StatusDeprecated, TargetReleased: true,
+			},
+			want: UnavailableCodeFlowDeprecated, wantSub: "is deprecated",
+		},
+		{
+			name: "deprecated, production run",
+			mode: tools.ModeCurrent,
+			ep: models.SvcEndpoint{
+				ID: "e1", Name: "daily-report", Protocol: LocalProtocolRPC, TargetType: LocalTargetFlow,
+				TargetStatus: models.StatusDeprecated, TargetReleased: true,
+			},
+			want: UnavailableCodeFlowDeprecated, wantSub: "is deprecated",
+		},
+		{
+			// A draft run tells the endpoint runner to follow drafts (localendpoint.go), so it reads the working copy:
+			// the supervisor / debug chat must keep this tool instead of having it dropped.
+			name: "never released, draft run follows the draft",
+			mode: tools.ModeDraft,
+			ep: models.SvcEndpoint{
+				ID: "e1", Name: "daily-report", Protocol: LocalProtocolRPC, TargetType: LocalTargetFlow,
+				TargetStatus: models.StatusNormal, TargetReleased: false,
+			},
+			want: "", wantHint: HintCodeFlowUnreleased,
+		},
+		{
+			name: "never released / taken offline, production run",
+			mode: tools.ModeCurrent,
+			ep: models.SvcEndpoint{
+				ID: "e1", Name: "daily-report", Protocol: LocalProtocolRPC, TargetType: LocalTargetFlow,
+				TargetStatus: models.StatusNormal, TargetReleased: false,
+			},
+			want: UnavailableCodeFlowUnreleased, wantSub: "no released version",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &Catalog{
+				schema: "t0", isSupervisor: true, mode: tc.mode,
+				grants: emptyGrantsRepo{}, mcp: emptyMcpRepo{}, rpc: emptyRpcRepo{},
+				eps: &fakeEndpointRepo{list: []models.SvcEndpoint{tc.ep}},
+				policies: func(string) (map[string]pluginpolicy.Policy, error) { return nil, nil },
+			}
+
+			// Both paths must agree: the panel renders ToolsOfRef, the runtime gets AllTools.
+			for _, list := range mustBothLocalRefs(t, c) {
+				if len(list) != 1 {
+					t.Fatalf("local endpoint count = %d, want 1", len(list))
+				}
+				ti := list[0]
+				if tc.want == "" {
+					if !ti.Available || ti.UnavailableCode != "" || ti.UnavailableKind != "" {
+						t.Fatalf("want available, got %+v", ti)
+					}
+					if ti.HintCode != tc.wantHint {
+						t.Errorf("HintCode = %q, want %q", ti.HintCode, tc.wantHint)
+					}
+					if tc.wantHint != "" {
+						if ti.HintParams["flow"] != "daily-report" {
+							t.Errorf("hint params.flow = %q, want the workflow name", ti.HintParams["flow"])
+						}
+						if !strings.Contains(ti.HintReason, "production run") {
+							t.Errorf("hint reason = %q, want it to name the production run", ti.HintReason)
+						}
+					}
+					continue
+				}
+				if ti.Available {
+					t.Fatalf("a dead target must not stay available: %+v", ti)
+				}
+				if ti.HintCode != "" {
+					t.Errorf("a blocked tool must not also carry a hint: %+v", ti)
+				}
+				if ti.UnavailableKind != UnavailableTargetState {
+					t.Errorf("UnavailableKind = %q, want %q", ti.UnavailableKind, UnavailableTargetState)
+				}
+				if ti.UnavailableCode != tc.want {
+					t.Errorf("UnavailableCode = %q, want %q", ti.UnavailableCode, tc.want)
+				}
+				if ti.UnavailableParams["flow"] != "daily-report" {
+					t.Errorf("params.flow = %q, want the workflow name", ti.UnavailableParams["flow"])
+				}
+				if !strings.Contains(ti.UnavailableReason, tc.wantSub) {
+					t.Errorf("reason = %q, want it to mention %q", ti.UnavailableReason, tc.wantSub)
+				}
+			}
+
+			// The group card duplicates the leaves for the frontend: with a single member it must go grey as well, and a
+			// member that still works keeps it grantable.
+			groups, err := c.Groups()
+			if err != nil {
+				t.Fatalf("Groups = %v", err)
+			}
+			g := localGroup(t, groups)
+			if tc.want == "" {
+				if !g.Available {
+					t.Errorf("the local group must stay available: %+v", g)
+				}
+			} else if g.Available || g.UnavailableCode != tc.want {
+				t.Errorf("the local group must lift the member's reason, got %+v", g)
+			}
+		})
+	}
+}
+
+// mustBothLocalRefs returns the single endpoint through ToolsOfRef and through AllTools, so a mark that exists on only
+// one of the two paths fails the test (that drift is the whole reason the rule lives in one helper).
+func mustBothLocalRefs(t *testing.T, c *Catalog) [][]ToolInfo {
+	t.Helper()
+	byRef, err := c.ToolsOfRef("local:rpc:daily-report")
+	if err != nil {
+		t.Fatalf("ToolsOfRef = %v", err)
+	}
+	all, err := c.AllTools()
+	if err != nil {
+		t.Fatalf("AllTools = %v", err)
+	}
+	return [][]ToolInfo{byRef, {all["local:rpc:daily-report"]}}
+}
+
+// localGroup returns the local:rpc card.
+func localGroup(t *testing.T, groups []GroupInfo) GroupInfo {
+	t.Helper()
+	for _, g := range groups {
+		if g.Ref == ScopeLocal+":"+LocalProtocolRPC {
+			return g
+		}
+	}
+	t.Fatal("Groups() has no local:rpc card")
+	return GroupInfo{}
+}
+
+// The runtime half: Resolve must drop a granted local endpoint whose target is dead, and say why. Without it the mark is
+// decoration - the model would still receive local__<name>.
+func TestResolveDropsLocalEndpointWithDeadTarget(t *testing.T) {
+	ref := "local:rpc:daily-report"
+	c := &Catalog{
+		schema: "t0", isSupervisor: true,
+		grants: &stubGrants{agentGrants: []models.AgentToolGrant{{
+			GrantKind: models.GrantKindRequired, ItemType: models.GrantItemTool, Ref: ref,
+		}}},
+		mcp: emptyMcpRepo{}, rpc: emptyRpcRepo{},
+		eps: &fakeEndpointRepo{list: []models.SvcEndpoint{{
+			ID: "e1", Name: "daily-report", Protocol: LocalProtocolRPC, TargetType: LocalTargetFlow,
+			TargetStatus: models.StatusDeprecated, TargetReleased: true,
+		}}},
+		policies: func(string) (map[string]pluginpolicy.Policy, error) { return nil, nil },
+	}
+
+	res, err := NewResolver(c, "t0", nil, false).Resolve("a1")
+	if err != nil {
+		t.Fatalf("Resolve = %v", err)
+	}
+	if len(res.FinalTools) != 0 {
+		t.Fatalf("a dead target must not reach the model: %+v", res.FinalTools)
+	}
+	warned := ""
+	for _, w := range res.Warnings {
+		if strings.Contains(w, ref) {
+			warned = w
+		}
+	}
+	if !strings.Contains(warned, "deprecated") {
+		t.Fatalf("the warning must carry the reason, got %q", warned)
+	}
+}
+
+// The counterpart that must NOT be dropped: a workflow with no released version is callable from a draft run, because
+// localendpoint.go passes followDrafts for that mode and the endpoint runner then reads the working copy. Dropping it here
+// would take the tool away from the supervisor / debug chat, which is exactly where an unreleased workflow is being tried out.
+func TestResolveKeepsUnreleasedLocalEndpointInDraftRun(t *testing.T) {
+	ref := "local:rpc:daily-report"
+	build := func(mode tools.DefinitionMode) *Catalog {
+		return &Catalog{
+			schema: "t0", isSupervisor: true, mode: mode,
+			grants: &stubGrants{agentGrants: []models.AgentToolGrant{{
+				GrantKind: models.GrantKindRequired, ItemType: models.GrantItemTool, Ref: ref,
+			}}},
+			mcp: emptyMcpRepo{}, rpc: emptyRpcRepo{},
+			eps: &fakeEndpointRepo{list: []models.SvcEndpoint{{
+				ID: "e1", Name: "daily-report", Protocol: LocalProtocolRPC, TargetType: LocalTargetFlow,
+				TargetStatus: models.StatusNormal, TargetReleased: false,
+			}}},
+			policies: func(string) (map[string]pluginpolicy.Policy, error) { return nil, nil },
+		}
+	}
+
+	draft, err := NewResolver(build(tools.ModeDraft), "t0", nil, false).Resolve("a1")
+	if err != nil {
+		t.Fatalf("Resolve (draft) = %v", err)
+	}
+	if !refSet(draft.FinalTools)["local__daily-report"] {
+		t.Fatalf("a draft run reads the working copy, so the tool must stay: %+v", draft.FinalTools)
+	}
+
+	prod, err := NewResolver(build(tools.ModeCurrent), "t0", nil, false).Resolve("a1")
+	if err != nil {
+		t.Fatalf("Resolve (production) = %v", err)
+	}
+	if len(prod.FinalTools) != 0 {
+		t.Fatalf("a production run never reads the draft, so the tool must be dropped: %+v", prod.FinalTools)
+	}
+	warned := ""
+	for _, w := range prod.Warnings {
+		if strings.Contains(w, ref) {
+			warned = w
+		}
+	}
+	if !strings.Contains(warned, "no released version") {
+		t.Fatalf("the warning must carry the reason, got %q", warned)
 	}
 }
 

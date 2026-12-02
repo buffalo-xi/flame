@@ -148,12 +148,13 @@
     "unavailable": "不可用",
     "detail": "详情",
     "localTitle": "本地工作流（{n}）",
-    "localHint": "本租户工作流对外开放的 rpc 端点，给别的 agent 当工具用；agent 之间的调用请走 call_agent。对外开放 / 收回在「端点」页",
+    "localHint": "本租户工作流的 rpc 端点（不论是否对外开放），给别的 agent 当工具用；agent 之间的调用请走 call_agent。对外开放 / 收回在「端点」页",
     "localGoEndpoints": "去端点页",
-    "localEmpty": "还没有本地工作流端点 —— 工作流对外开放 RPC 端点后会出现在这里。",
+    "localEmpty": "还没有本地工作流端点 —— 工作流创建后就会自动出现在这里。",
     "localLabel": "本地工作流",
     "localExposed": "对外开放",
     "localInternal": "仅内部",
+    "draftOnly": "仅草稿可用",
     "kindBuiltin": "内置",
     "kindLocal": "本地端点",
     "kindGroup": "工具组",
@@ -201,6 +202,8 @@
     "titleConn": "连接详情",
     "available": "可用",
     "unavailable": "不可用",
+    "draftOnly": "仅草稿可用",
+    "note": "说明",
     "identity": "标识",
     "ref": "授权 ref",
     "modelName": "模型侧工具名",
@@ -219,8 +222,13 @@
     "policy_read_failed": "平台插件策略读取失败，暂按停用展示，请稍后重试",
     "mcp_conn_disabled": "MCP 连接 {connection} 未启用，请在「设置 → MCP 连接」中启用",
     "rpc_conn_disabled": "RPC 连接 {connection} 未启用，请在「设置 → RPC 连接」中启用",
-    "endpoint_not_exposed": "端点 {endpoint} 未对外开放，请在「端点」页把它的「对外」打开",
-    "tenant_policy_off": "本租户关闭了这类写操作的开关，只能由人在「设置 → 智能体权限」中重新打开；智能体没有能改它的工具"
+    "tenant_policy_off": "本租户关闭了这类写操作的开关，只能由人在「设置 → 智能体权限」中重新打开；智能体没有能改它的工具",
+    "ref_missing": "这条授权指向的端点 / 连接 / 工具组已经被删除，保存授权会因此被拒绝；移除这一条即可",
+    "flow_deprecated": "流程 {flow} 已废弃，任何入口都不能调用；在工作流列表把它切回正常，或撤销这条授权",
+    "flow_not_released": "流程 {flow} 没有发布版本，而本次运行是正式入口（不读草稿）；先发布一个版本，或让本次运行跟随草稿"
+  },
+  "toolHint": {
+    "flow_unreleased": "流程 {flow} 还没有发布版本：本次运行读草稿，所以能用；正式运行（智能体对外入口）不会拿到这个工具，上线前先发布一个版本"
   },
   "groupPanel": {
     "titleEdit": "编辑工具组 · {name}",

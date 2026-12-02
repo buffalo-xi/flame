@@ -60,6 +60,7 @@ export const HELP_GROUPS = [
       'page-platform-users',
       'page-platform-plugins',
       'page-platform-system',
+      'page-platform-runtime',
       'page-platform-assets',
       'page-platform-market',
       'page-my-tenants',

@@ -504,6 +504,20 @@ type SvcEndpoint struct {
 	// A credential's "everyone except the super agent" scope is decided by it — the decision point only has target_type +
 	// target_id, and querying agents again would turn the hot path (every tool call) into two queries.
 	TargetSupervisor bool `json:"target_supervisor"`
+
+	// TargetStatus is the target entity's lifecycle state (models.StatusNormal / StatusDeprecated), carried by the query
+	// from the same LEFT JOIN that provides TargetName.
+	//
+	// 0 = not filled: only the list queries select it, the point lookups (GetByID / FindByName) do not — the same rule as
+	// TargetName. Real entities never have status 0, so 0 also reads as "unknown, do not judge".
+	TargetStatus int `json:"target_status"`
+
+	// TargetReleased is whether the target can actually run right now: for a flow that means a released version exists
+	// (flow_versions.is_current), because every production entry point refuses to fall back to the draft. Agent targets
+	// are always true — an agent has no "must be released to be called" rule.
+	//
+	// false with TargetStatus 0 means "not filled", not "not released".
+	TargetReleased bool `json:"target_released"`
 }
 
 // EndpointProtocol is endpoint protocol information (an element of the endpoints jsonb array on agents / flows).

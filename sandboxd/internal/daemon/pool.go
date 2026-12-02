@@ -103,6 +103,13 @@ func (p *slotPool) idleWhat() string { return "idle" }
 // idleCount is the number of idle objects.
 func (p *slotPool) idleCount() int { return len(p.idle) }
 
+// stats reports the pool's live occupancy for /v1/metrics: how many concurrency slots are lent out (busy) and how many
+// idle hosts are ready to be reused. Neither read blocks or takes a lock, so a snapshot may lag a concurrent
+// acquire / release by one — that is fine for observation, and it must never be used to decide a quota.
+func (p *slotPool) stats() (busy, idle int) {
+	return len(p.sem), len(p.idle)
+}
+
 // refill tops the idle objects up to idle.initial (created synchronously: this function only runs in the refiller
 // goroutine, so the cold-start cost never lands on a request path).
 func (p *slotPool) refill() {

@@ -218,8 +218,12 @@
                 <div v-for="row in quotaExtraRows" :key="row.key" class="quota-row">
                   <span class="q-name">{{ row.label }}</span>
                   <span class="q-text" :title="row.title">{{ row.effectiveText }}</span>
-                  <div class="q-bar-wrap">
-                    <span v-if="row.usedText" class="q-none">{{ row.usedText }} · </span>
+                  <!-- Two facts on separate lines: gluing "uses N · system cap M" into one sentence is what made this
+                       row unreadable next to the progress bars above it, and the usage needs a label of its own. -->
+                  <div class="q-bar-wrap q-bar-wrap--stack" :title="row.usedText ? `${row.usedText}  ${row.hint}` : row.hint">
+                    <span v-if="row.usedText" class="q-usage-line">
+                      <span class="q-usage-label">{{ t('platform.myTenants.quotaColUsed') }}</span>{{ row.usedText }}
+                    </span>
                     <span class="q-none">{{ row.hint }}</span>
                   </div>
                   <el-input v-model="quotaForm[row.key]" size="small" class="q-input" :placeholder="t('platform.tenants.phTenantValue')" />
@@ -1721,12 +1725,13 @@ async function submitCreate() {
   color: #606266;
 }
 
-/* 配额：两类各一行 —— 名称 / 用量 / 进度 / 输入框
-   名称列 132px：会话那两行的标签是「单会话空间（MiB）」「单用户会话数（个）」，
-   56px 会折成两行；前三行的短名称留白多一点也无妨。 */
+/* Quota rows — four columns: name / usage or effective value / bar or hint / input.
+   The name column is 168px because the two session labels are the longest and the
+   session-count one measures ~156px at 13px; a narrower column used to let that text
+   spill over the neighbour. Longer labels (other locales) wrap instead of overflowing. */
 .quota-row {
   display: grid;
-  grid-template-columns: 132px 84px 1fr 96px;
+  grid-template-columns: 168px 84px 1fr 96px;
   align-items: center;
   gap: 10px;
   padding: 6px 0;
@@ -1734,8 +1739,9 @@ async function submitCreate() {
 
 .q-name {
   font-size: 13px;
+  line-height: 1.35;
   color: #606266;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .q-text {
@@ -1751,9 +1757,31 @@ async function submitCreate() {
   min-width: 60px;
 }
 
+/* Extra quota rows have no bar: usage and the cap hint stack instead of being
+   glued into one run-on line, so the row reads the same column-wise as the
+   bar rows above it. */
+.q-bar-wrap--stack {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.q-usage-line {
+  font-size: 12px;
+  color: #606266;
+  line-height: 1.4;
+}
+
+.q-usage-label {
+  margin-right: 4px;
+  color: #909399;
+}
+
 .q-none {
   font-size: 12px;
   color: #a8abb2;
+  line-height: 1.4;
 }
 
 .q-input {

@@ -43,7 +43,7 @@ type depItem struct {
 const (
 	depOK         = "ok"         // present and usable in this tenant
 	depBundled    = "bundled"    // shipped with the bundle, installed alongside it
-	depDisabled   = "disabled"   // present but currently unusable (connection disabled / endpoint not exposed / capability not enabled / tool disabled)
+	depDisabled   = "disabled"   // present but currently unusable (connection disabled / capability not enabled / tool disabled)
 	depDeprecated = "deprecated" // present but deprecated
 	depMissing    = "missing"    // not present in this tenant
 )
@@ -545,7 +545,7 @@ func missingRefHint(scope, subject string) string {
 	case toolgrant.ScopeRPC:
 		return "RPC connection \"" + subject + "\" does not exist (never configured / deleted): this grant will not take effect after install"
 	case toolgrant.ScopeLocal:
-		return "this tenant has no rpc endpoint named \"" + subject + "\" (a workflow must expose the rpc protocol first)"
+		return "this tenant has no rpc endpoint named \"" + subject + "\": the workflow was deleted or renamed (every flow owns an rpc endpoint row from the moment it is created, exposed or not)"
 	case toolgrant.ScopeCustom:
 		return "this tenant does not have this custom tool: create a same-named tool, or delete this grant"
 	case toolgrant.ScopePlugin:

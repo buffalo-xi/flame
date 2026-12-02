@@ -268,9 +268,9 @@ func (r *Resolver) Resolve(agentID string) (*ResolveResult, error) {
 			continue
 		}
 		if !info.Available {
-			// The reason is split by attribution (the platform has not enabled the capability / the plugin is disabled / the connection
-			// is disabled / the endpoint is not exposed): one blanket "connection / endpoint not enabled" would also misreport a
-			// platform gate as the tenant's own configuration problem.
+			// The reason is split by attribution (the platform has not enabled the capability / the plugin is disabled / the
+			// connection is disabled): one blanket "connection not enabled" would also misreport a platform gate as the
+			// tenant's own configuration problem.
 			why := info.UnavailableReason
 			if why == "" {
 				why = "the connection or endpoint that owns this tool is not enabled"

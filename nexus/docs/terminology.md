@@ -34,7 +34,7 @@ and increments the number, regardless of how many times the entity content chang
 **Do not use**: `publish` / `published` / `offline` / `publisher`; `version` on the asset side (the old `shared_assets.version`
 was renamed to `build`, see `nexus/platform/sql/asset_build_rename.sql`).
 
-## 2. Endpoints (external interface)
+## 2. Endpoints (call entry)
 
 | Concept | UI | Code | Database |
 |---|---|---|---|
@@ -48,6 +48,11 @@ The mirror column is a derived copy of `svc_endpoints`; renaming the key require
 
 **Do not use**: `publish` / `published` / `unpublish` (the endpoint domain has been fully converted); `revoke` (reserved for
 grant revocation, section 4); `hide` (that is visibility — an endpoint is about callability).
+
+**Do not borrow**: an endpoint is not a *tool* (a workflow's RPC endpoint becomes a tool only once it enters the tool
+catalog, `local:rpc:<name>`), not an *API* (this product's own HTTP API is an API), and not a *service / external service*
+— narrow it with a modifier instead: "exposed endpoint" / "internal-only endpoint". An endpoint is a call entry first;
+"exposed" is only its state, and an internal-only endpoint is still an endpoint.
 
 ## 3. Version / deployment (partially shipped)
 

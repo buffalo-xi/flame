@@ -507,8 +507,9 @@ type ToolSearchItem struct {
 	// Only the first few are listed (Count still reports the real total); use a query match to expand the full list.
 	Members   []string `json:"members,omitempty"`
 	Available bool     `json:"available"`
-	// UnavailableKind/Reason attributes unavailability (values in toolgrant.Unavailable*):
-	// platform capability not enabled / connection disabled / endpoint not exposed - each has a different fix.
+	// UnavailableKind/Reason attributes unavailability (values in toolgrant.Unavailable*): platform capability not
+	// enabled / plugin disabled / connection disabled / the tenant's own policy switch - each has a different fix.
+	// Endpoint exposure is deliberately absent: it governs callers outside the tenant only, never an internal call.
 	UnavailableKind   string `json:"unavailable_kind,omitempty"`
 	UnavailableReason string `json:"unavailable_reason,omitempty"`
 	// SupervisorOnly means only the super agent may bind / run it.

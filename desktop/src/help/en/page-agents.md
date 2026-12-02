@@ -42,6 +42,14 @@ Leaving with unsaved files asks first — the header Save only writes the file y
 Required / usable / denied. "Add tool / group" slides in a sidebar from the left: pick the section first,
 then click a group card or a single tool.
 
+The candidates never include a local endpoint whose target is deprecated (a deprecated agent or workflow
+alike) — no entry point can call it, so granting it is useless. One granted earlier stays in its section
+with a "Target cannot run" badge; remove it there.
+
+Deleting an endpoint does not delete the grant that points at it (a ref is a name, not a foreign key): the
+row stays and is marked "Missing". It also **blocks saving** — the error names the ref; remove that row and
+save again.
+
 **Changes take effect only when you press Save in the configuration panel** — they are not applied
 immediately.
 

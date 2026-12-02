@@ -65,7 +65,7 @@ func TestPluginUnavailable(t *testing.T) {
 	}
 }
 
-// External tools (connections / endpoints) need attribution too: that layer is what the tenant can fix itself.
+// External connections need attribution too: that layer is what the tenant can fix itself.
 func TestExternalIssueKinds(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -77,7 +77,6 @@ func TestExternalIssueKinds(t *testing.T) {
 	}{
 		{"mcp", UnavailableConnection, UnavailableCodeMcpConnection, "connection", mcpConnIssue, []string{"MCP connection", "Settings"}},
 		{"rpc", UnavailableConnection, UnavailableCodeRpcConnection, "connection", rpcConnIssue, []string{"RPC connection", "Settings"}},
-		{"endpoint", UnavailableEndpoint, UnavailableCodeEndpoint, "endpoint", endpointIssue, []string{"endpoint", "exposed"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -111,7 +110,6 @@ func TestUnavailableKindValues(t *testing.T) {
 		"plugin_policy":   UnavailablePluginPolicy,
 		"plugin_inactive": UnavailablePluginInactive,
 		"connection":      UnavailableConnection,
-		"endpoint":        UnavailableEndpoint,
 	}
 	for k, v := range want {
 		if k != v {
@@ -124,14 +122,13 @@ func TestUnavailableKindValues(t *testing.T) {
 // changing one here without the locale bundle makes that reason vanish from the UI - pin them down.
 func TestUnavailableCodeValues(t *testing.T) {
 	want := map[string]string{
-		"capability":           UnavailableCodeCapability,
-		"plugin_blocked":       UnavailableCodePluginBlocked,
-		"plugin_disabled":      UnavailableCodePluginDisabled,
-		"plugin_inactive":      UnavailableCodePluginInactive,
-		"policy_read_failed":   UnavailableCodePolicyReadFail,
-		"mcp_conn_disabled":    UnavailableCodeMcpConnection,
-		"rpc_conn_disabled":    UnavailableCodeRpcConnection,
-		"endpoint_not_exposed": UnavailableCodeEndpoint,
+		"capability":         UnavailableCodeCapability,
+		"plugin_blocked":     UnavailableCodePluginBlocked,
+		"plugin_disabled":    UnavailableCodePluginDisabled,
+		"plugin_inactive":    UnavailableCodePluginInactive,
+		"policy_read_failed": UnavailableCodePolicyReadFail,
+		"mcp_conn_disabled":  UnavailableCodeMcpConnection,
+		"rpc_conn_disabled":  UnavailableCodeRpcConnection,
 	}
 	for k, v := range want {
 		if k != v {

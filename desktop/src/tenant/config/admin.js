@@ -187,7 +187,7 @@ const adminApi = {
     list: `${apiBase}/admin/llmproviderpresets/`
   },
 
-  // 服务端点API
+  // Endpoint domain API (svc_endpoints)
   svcEndpoints: {
     base: `${apiBase}/admin/svcendpoints/`,
     create: `${apiBase}/admin/svcendpoints/create`,
