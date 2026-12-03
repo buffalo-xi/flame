@@ -172,7 +172,7 @@
             </el-tooltip>
             <el-tooltip :content="$t('agent.actEndpoints')" placement="top">
               <button class="card-action-btn" @click="emit('expose', instance)">
-                <el-icon><Connection /></el-icon>
+                <el-icon><EndpointIcon /></el-icon>
               </button>
             </el-tooltip>
             <el-tooltip :content="$t('agent.actExport')" placement="top">
@@ -212,7 +212,8 @@
 <script setup>
 import { ref, computed, watch, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Plus, Search, Delete, CircleCheck, CircleClose, Connection, ArrowDown, Close, Refresh, Upload, Download } from '@element-plus/icons-vue'
+import { Plus, Search, Delete, CircleCheck, CircleClose, ArrowDown, Close, Refresh, Upload, Download } from '@element-plus/icons-vue'
+import EndpointIcon from '../icons/EndpointIcon.vue'
 import { useHeaderCompact } from '../../utils/useHeaderCompact.js'
 import HelpButton from '../../../help/HelpButton.vue'
 import EmptyGuide from '../EmptyGuide.vue'

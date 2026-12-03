@@ -296,7 +296,7 @@
                 </el-tooltip>
                 <el-tooltip :content="t('flow.list.endpoints')" placement="top">
                   <button class="card-action-btn" @click="handleExposeWF(instance)">
-                    <el-icon><Connection /></el-icon>
+                    <el-icon><EndpointIcon /></el-icon>
                   </button>
                 </el-tooltip>
                 <el-tooltip :content="t('flow.list.exportTip')" placement="top">
@@ -534,7 +534,8 @@
 import { ref, computed, onMounted, onActivated, onUnmounted, onDeactivated, nextTick, watch, provide } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElButton, ElInput, ElIcon, ElMessage, ElMessageBox, ElDialog } from 'element-plus'
-import { Plus, Search, Refresh, Delete, Grape, Magnet, Management, Paperclip, Connection, Link, HotWater, Share, ArrowLeft, ChromeFilled, Notification, CircleCheck, CircleClose, CircleCloseFilled, WarningFilled, ArrowDown, Close, Upload, Download, Key, Fold, Expand } from '@element-plus/icons-vue'
+import { Plus, Search, Refresh, Delete, Grape, Magnet, Management, Paperclip, HotWater, Share, ArrowLeft, ChromeFilled, Notification, CircleCheck, CircleClose, CircleCloseFilled, WarningFilled, ArrowDown, Close, Upload, Download, Key, Fold, Expand } from '@element-plus/icons-vue'
+import EndpointIcon from './icons/EndpointIcon.vue'
 import adminApi from '../config/admin.js'
 import { api } from '../config/api.js'
 import { getToken } from '../utils/auth.js'

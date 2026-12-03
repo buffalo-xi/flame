@@ -14,6 +14,12 @@
         <el-option :label="t('assetImport.kindAgent')" value="agent" />
         <el-option :label="t('assetImport.kindWorkflow')" value="flow" />
       </el-select>
+      <!-- The target's own state (an endpoint has none): a deprecated target can never be called, so keep it filterable -->
+      <el-select v-model="q.target_status" size="small" :placeholder="t('endpointsTab.targetState')" clearable
+                 style="width:120px" @change="reload">
+        <el-option :label="t('endpointsTab.targetNormal')" :value="1" />
+        <el-option :label="t('endpointsTab.targetDeprecated')" :value="3" />
+      </el-select>
       <el-select v-model="q.exposed" size="small" :placeholder="t('endpointsTab.exposedState')" clearable
                  style="width:110px" @change="reload">
         <el-option :label="t('endpointsTab.exposed')" :value="true" />
@@ -65,6 +71,10 @@
           <template #default="{ row }">
             <div class="et-name">
               {{ row.name }}<span class="et-kind">（<el-icon v-if="targetIcon(row)" class="et-kind-icon" :class="'is-' + row.target_type"><component :is="targetIcon(row)" /></el-icon>{{ targetKind(row) }}）</span>
+              <el-tag v-if="isTargetDeprecated(row)" size="small" type="danger" effect="plain"
+                      class="et-deprecated-tag" :title="t('endpointsTab.targetDeprecatedTip')">
+                {{ t('endpointsTab.targetDeprecatedTag') }}
+              </el-tag>
             </div>
             <div class="et-sub" :title="row.description">{{ row.description || row.id }}</div>
           </template>
@@ -89,6 +99,8 @@
         <el-table-column :label="t('endpointsTab.colExposed')" width="80" align="center">
           <template #default="{ row }">
             <el-switch :model-value="!!row.exposed" :loading="row.__busy"
+                       :disabled="exposeLocked(row)"
+                       :title="exposeLocked(row) ? t('endpointsTab.exposeBlockedDeprecated') : ''"
                        @change="(v) => toggleExpose(row, v)" />
           </template>
         </el-table-column>
@@ -113,7 +125,13 @@
         </el-table-column>
 
         <template #empty>
-          <div class="et-empty">
+          <!-- An empty page caused by a filter must not read as "there are no endpoints": the onboarding copy would send
+               the user off to create something that already exists. -->
+          <div v-if="filtered" class="et-empty">
+            <div class="et-empty-title">{{ t('endpointsTab.emptyFilteredTitle') }}</div>
+            <div class="editor-tip">{{ t('endpointsTab.emptyFilteredTip') }}</div>
+          </div>
+          <div v-else class="et-empty">
             <div class="et-empty-title">{{ t('endpointsTab.emptyTitle') }}</div>
             <div class="editor-tip">{{ t('endpointsTab.emptyTip') }}</div>
             <div class="et-empty-actions">
@@ -137,6 +155,7 @@
       <div v-if="detailRow" class="et-detail">
         <div class="et-d-row"><span class="et-d-label">{{ t('endpointsTab.dProtocol') }}</span><span>{{ (detailRow.protocol || '').toUpperCase() }}</span></div>
         <div class="et-d-row"><span class="et-d-label">{{ t('endpointsTab.dTarget') }}</span><span>{{ targetKind(detailRow) }} · {{ targetName(detailRow) }}</span></div>
+        <div class="et-d-row"><span class="et-d-label">{{ t('endpointsTab.dTargetState') }}</span><span>{{ targetStateText(detailRow) }}</span></div>
         <div class="et-d-row"><span class="et-d-label">{{ t('endpointsTab.dExposed') }}</span><span>{{ detailRow.exposed ? t('endpointsTab.exposedLong') : t('endpointsTab.internalLong') }}</span></div>
         <div class="et-d-row"><span class="et-d-label">{{ t('endpointsTab.dTimes') }}</span><span>{{ formatTime(detailRow.created_at) }} / {{ formatTime(detailRow.updated_at) }}</span></div>
         <div class="et-d-block">
@@ -191,8 +210,13 @@ const q = reactive({
   name: '',
   protocol: '',
   target_type: '',
+  target_status: undefined, // 0 / undefined = any state; the select sends 1 (normal) or 3 (deprecated)
   exposed: undefined // undefined 时不出现在请求体里（= 不过滤）
 })
+
+// Whether any filter is on: the empty state branches on it, so a filtered-out list does not read as "nothing exists yet".
+const filtered = computed(() => !!(q.name || q.protocol || q.target_type || q.target_status ||
+  q.exposed === true || q.exposed === false))
 
 const protocolType = (p) => ({ mcp: 'primary', rpc: 'success', http: 'info', llm: 'warning' }[p] || 'info')
 
@@ -208,6 +232,19 @@ const targetKind = (row) => (row.target_type === 'agent'
 
 // 目标类型图标（与主窗口导航一致：智能体 = Cpu，工作流 = Share）
 const targetIcon = (row) => (row.target_type === 'agent' ? Cpu : row.target_type === 'flow' ? Share : null)
+
+// The target's state comes from the joined entity (target_status), never from the endpoint. 0 means the join found
+// nothing (an orphan), which is not the same as deprecated and must not be reported as normal either.
+const isTargetDeprecated = (row) => row.target_status === 3
+
+// Turning "exposed" on for a deprecated target only publishes failures; retracting an already exposed one stays
+// possible, because that is how a stale endpoint gets cleaned up before the delete.
+const exposeLocked = (row) => isTargetDeprecated(row) && !row.exposed
+
+const targetStateText = (row) => {
+  if (!row || !row.target_status) return t('endpointsTab.emptyValue')
+  return isTargetDeprecated(row) ? t('endpointsTab.targetDeprecated') : t('endpointsTab.targetNormal')
+}
 
 // ===== 同名端点合并展示 =====
 // 合并要求同名行相邻，所以先把同一页内同名的端点聚到一起（按名字首次出现的顺序分组）。
@@ -248,7 +285,11 @@ const spanMethod = ({ row, columnIndex }) => {
 }
 
 // 端点组首行（nameRowSpan > 0）：组内协议之间留细缝，组与组之间留大缝
-const rowClassName = ({ row }) => (nameRowSpan.value.get(row) > 0 ? 'et-group-start' : '')
+// A deprecated target is dimmed rather than hidden: the record still has to be retracted and deleted from here.
+const rowClassName = ({ row }) => [
+  nameRowSpan.value.get(row) > 0 ? 'et-group-start' : '',
+  isTargetDeprecated(row) ? 'et-row-deprecated' : ''
+].filter(Boolean).join(' ')
 
 
 
@@ -260,6 +301,8 @@ const load = async () => {
     if (q.name) body.name = q.name
     if (q.protocol) body.protocol = q.protocol
     if (q.target_type) body.target_type = q.target_type
+    // Clearing the select leaves '' behind, and 0 is "any state": only 1 / 3 actually narrow the query.
+    if (q.target_status) body.target_status = q.target_status
     if (q.exposed !== undefined && q.exposed !== null) body.exposed = q.exposed
 
     const data = await api.request(adminApi.svcEndpoints.base, { method: 'POST', body })
@@ -581,6 +624,22 @@ onUnmounted(() => {
 /* 悬停整行提亮：操作按钮都在这行，鼠标扫过要能确认落在哪一条 */
 .et-table :deep(.el-table__body .el-table__row:hover > td.el-table__cell) {
   background-color: #f0f6ff;
+}
+
+/* A deprecated target can never be called, yet its row stays actionable (retract, delete): dim the card instead of
+   hiding it, and let the tag next to the name say why. */
+.et-table :deep(.el-table__body .el-table__row.et-row-deprecated > td.el-table__cell) {
+  background-color: #fbfbfc;
+  color: #b1b3b8;
+}
+
+.et-table :deep(.el-table__body .el-table__row.et-row-deprecated .et-name),
+.et-table :deep(.el-table__body .el-table__row.et-row-deprecated .et-tool-rpc) {
+  color: #b1b3b8;
+}
+
+.et-deprecated-tag {
+  margin-left: 6px;
 }
 
 .et-name {

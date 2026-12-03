@@ -171,4 +171,32 @@ func TestEndpointListCarriesTargetState(t *testing.T) {
 			t.Errorf("%s: TargetStatus = %d, want %d", ep.Name, ep.TargetStatus, wantStatus)
 		}
 	}
+
+	// The list page filters by the target's state, and the pager's total comes from the same WHERE: two probes have a
+	// deprecated target (one flow, one agent), so filtering in the browser after the page would report a wrong count.
+	deprecatedEps, deprecatedTotal, err := repo.List(ai, &ListSvcEndpointsRequest{
+		TargetStatus: models.StatusDeprecated, Page: 1, Limit: 10,
+	})
+	if err != nil {
+		t.Fatalf("List(target_status=deprecated) = %v", err)
+	}
+	if len(deprecatedEps) != 2 || deprecatedTotal != 2 {
+		t.Fatalf("deprecated target endpoints = %d (total %d), want 2", len(deprecatedEps), deprecatedTotal)
+	}
+	for _, ep := range deprecatedEps {
+		if ep.TargetStatus != models.StatusDeprecated {
+			t.Errorf("%s: TargetStatus = %d, the filter returned a live target", ep.Name, ep.TargetStatus)
+		}
+	}
+	// A live target is the complementary filter; the draft flow is live even though it cannot run, because the filter
+	// reads the entity's state and not its release.
+	liveEps, liveTotal, err := repo.List(ai, &ListSvcEndpointsRequest{
+		TargetStatus: models.StatusNormal, Page: 1, Limit: 10,
+	})
+	if err != nil {
+		t.Fatalf("List(target_status=normal) = %v", err)
+	}
+	if len(liveEps) != 3 || liveTotal != 3 {
+		t.Fatalf("live target endpoints = %d (total %d), want 3", len(liveEps), liveTotal)
+	}
 }

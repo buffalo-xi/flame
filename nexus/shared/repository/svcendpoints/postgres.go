@@ -540,6 +540,11 @@ func endpointWhere(req *ListSvcEndpointsRequest) (string, []interface{}) {
 	if req.Exposed != nil {
 		addCond("e.exposed = $%d", *req.Exposed)
 	}
+	if req.TargetStatus != 0 {
+		// The same COALESCE as the SELECT: agents and flows share one status scale, and what the filter selects must agree
+		// with the target_status the table renders - otherwise a row would show a state the filter asked not to see.
+		addCond("COALESCE(a.status, f.status, 0) = $%d", req.TargetStatus)
+	}
 	return whereClause, args
 }
 
@@ -560,6 +565,18 @@ func endpointOrderBy(req *ListSvcEndpointsRequest) string {
 	return " ORDER BY " + strings.Join(sortClauses, ", ")
 }
 
+// endpointFromSQL is the FROM clause both the page query and its count need. A filter on the target's state (or name)
+// lives in the WHERE, so the count must join exactly like the page: counting from svc_endpoints alone would leave `a` /
+// `f` unresolved, and counting with a different FROM would let total and page disagree. The joins are one-to-one (an
+// agent / flow id is unique), so they cannot multiply the rows being counted.
+func endpointFromSQL(schema string) string {
+	return fmt.Sprintf(`
+		FROM %s.svc_endpoints e
+		LEFT JOIN %s.agents a ON e.target_type = 'agent' AND a.id = e.target_id
+		LEFT JOIN %s.flows f ON e.target_type = 'flow' AND f.id = e.target_id`,
+		schema, schema, schema)
+}
+
 // endpointSelectSQL builds the body of the query: a LEFT JOIN onto the target entity for its name / status (empty / 0 when
 // the entity is gone). An empty whereClause means no WHERE; the caller appends ordering and paging itself.
 //
@@ -572,11 +589,8 @@ func endpointSelectSQL(schema, whereClause string) string {
 			COALESCE(a.status, f.status, 0) AS target_status,
 			(f.id IS NULL OR EXISTS (
 				SELECT 1 FROM %s.flow_versions fv WHERE fv.flow_id = f.id AND fv.is_current
-			)) AS target_released
-		FROM %s.svc_endpoints e
-		LEFT JOIN %s.agents a ON e.target_type = 'agent' AND a.id = e.target_id
-		LEFT JOIN %s.flows f ON e.target_type = 'flow' AND f.id = e.target_id`,
-		listColumns, schema, schema, schema, schema) + whereClause
+			)) AS target_released`,
+		listColumns, schema) + endpointFromSQL(schema) + whereClause
 }
 
 // scanEndpointRows scans the "endpoint + the target's display facts" result set (name / supervisor / status / released).
@@ -600,8 +614,8 @@ func scanEndpointRows(rows *sql.Rows) ([]models.SvcEndpoint, error) {
 func (r *PostgresRepository) List(authInfo *auth.AuthInfo, req *ListSvcEndpointsRequest) ([]models.SvcEndpoint, int, error) {
 	whereClause, args := endpointWhere(req)
 
-	// Total
-	countQuery := fmt.Sprintf("SELECT COUNT(*) FROM %s.svc_endpoints e", authInfo.Schema) + whereClause
+	// Total: same FROM / JOIN as the page, because the WHERE may filter on the joined target.
+	countQuery := "SELECT COUNT(*)" + endpointFromSQL(authInfo.Schema) + whereClause
 	var total int
 	err := db.DB.QueryRow(countQuery, args...).Scan(&total)
 	if err != nil {

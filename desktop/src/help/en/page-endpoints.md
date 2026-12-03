@@ -36,6 +36,14 @@ Retracting is not deleting, and it is not "internal only" — it decides **wheth
 An exposed endpoint cannot be deleted; retract it first. Deprecating the agent or flow **retracts all of its
 endpoints automatically**, so callers in production fail at once.
 
+**An endpoint whose target is deprecated is not hidden**: the record stays (you need to see it in order to retract
+or delete it), but the row is dimmed, the name carries a "target deprecated" tag, and the exposed switch only has one
+direction left — retract. A deprecated target can never be called, so exposing it again would only publish failures.
+
+To see just those rows, use the **target state** filter (active / deprecated). It filters on the **target entity's**
+state: an endpoint has no state of its own, so one may be uncallable because its flow was deprecated while the record
+itself still exists. When the filter matches nothing, the page says so instead of offering to create an endpoint.
+
 An RPC endpoint is managed by the flow and cannot be deleted separately.
 
 ## Credential scope decides who can call

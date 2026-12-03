@@ -7,15 +7,19 @@ import (
 
 // ListSvcEndpointsRequest holds the service endpoint list request parameters.
 type ListSvcEndpointsRequest struct {
-	Page       int      `json:"page" form:"page"`
-	Limit      int      `json:"limit" form:"limit"`
-	Name       string   `json:"name" form:"name"`
-	TargetType string   `json:"target_type" form:"target_type"`
-	TargetID   string   `json:"target_id" form:"target_id"`
-	Protocol   string   `json:"protocol" form:"protocol"`
-	Exposed    *bool    `json:"exposed" form:"exposed"`
-	SortBy     []string `json:"sort_by" form:"sort_by"`
-	SortOrder  []string `json:"sort_order" form:"sort_order"`
+	Page       int    `json:"page" form:"page"`
+	Limit      int    `json:"limit" form:"limit"`
+	Name       string `json:"name" form:"name"`
+	TargetType string `json:"target_type" form:"target_type"`
+	TargetID   string `json:"target_id" form:"target_id"`
+	Protocol   string `json:"protocol" form:"protocol"`
+	Exposed    *bool  `json:"exposed" form:"exposed"`
+	// TargetStatus filters by the target entity's own lifecycle state (models.StatusNormal / models.StatusDeprecated),
+	// not by anything on the endpoint: an endpoint has no state of its own, it only belongs to an agent or a flow.
+	// 0 = no filter.
+	TargetStatus int      `json:"target_status" form:"target_status"`
+	SortBy       []string `json:"sort_by" form:"sort_by"`
+	SortOrder    []string `json:"sort_order" form:"sort_order"`
 }
 
 // SvcEndpointRepository is the service endpoint repository interface.

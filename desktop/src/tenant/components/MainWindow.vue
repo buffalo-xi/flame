@@ -102,7 +102,7 @@
               <li :class="{ active: activeNav === 'endpoints' }" @click="setActiveNav('endpoints')">
                 <a href="#">
                   <span class="nav-icon">
-                    <el-icon><Promotion /></el-icon>
+                    <el-icon><EndpointIcon /></el-icon>
                   </span>
                   <span class="nav-text">{{ $t('nav.endpoints') }}</span>
                 </a>
@@ -234,7 +234,8 @@
 <script setup>
 import { ref, computed, nextTick, watch, onMounted, onUnmounted, provide } from 'vue'
 import { ElIcon, ElMessage } from 'element-plus'
-import { Document, Cpu, ChatRound, Setting, SwitchButton, Share, Collection, Tools, Promotion, Lock, Grid, Shop, Odometer } from '@element-plus/icons-vue'
+import { Document, Cpu, ChatRound, Setting, SwitchButton, Share, Collection, Tools, Lock, Grid, Shop, Odometer } from '@element-plus/icons-vue'
+import EndpointIcon from './icons/EndpointIcon.vue'
 import apiConfig, { api } from '../config/api.js'
 import { getUser } from '../utils/auth.js'
 import LocaleMenu from '../../LocaleMenu.vue'
