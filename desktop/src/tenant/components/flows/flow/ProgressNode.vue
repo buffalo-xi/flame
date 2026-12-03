@@ -1,7 +1,7 @@
 <template>
   <div class="progress-node" :class="{ 'selected': isSelected }" ref="nodeRef" @click="handleNodeClick">
     <div class="node-header">
-      <div class="icon-wrapper icon-progress"><el-icon><RefreshRight /></el-icon></div>
+      <div class="icon-wrapper icon-progress"><el-icon><ProgressBarIcon /></el-icon></div>
       <div class="node-label">{{ data.label || t('flow.node.defaultLabel.progress') }}</div>
       <NodeBadges :id="id" />
       <el-dropdown trigger="hover" placement="right">
@@ -26,9 +26,10 @@
 
 <script setup>
 import { ref, watch, inject } from 'vue'
-import { RefreshRight, MoreFilled, Delete } from '@element-plus/icons-vue'
+import { MoreFilled, Delete } from '@element-plus/icons-vue'
 import { Handle } from '@vue-flow/core'
 import { useI18n } from 'vue-i18n'
+import ProgressBarIcon from './ProgressBarIcon.vue'
 import NodeBadges from './NodeBadges.vue'
 
 const { t } = useI18n()

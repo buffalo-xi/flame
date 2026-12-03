@@ -10,7 +10,7 @@
       ></textarea>
     </div>
     <el-dropdown trigger="hover" placement="right-start">
-      <div class="icon-wrapper icon-comment"><el-icon><ChatLineSquare /></el-icon></div>
+      <div class="icon-wrapper icon-comment"><el-icon><CommentNoteIcon /></el-icon></div>
       <template #dropdown>
         <el-dropdown-menu>
           <!-- 断点菜单不给：comment 没有执行器、永远不会被跑到 -->
@@ -27,9 +27,10 @@
 
 <script setup>
 import { ref, onMounted, nextTick } from 'vue'
-import { ChatLineSquare, Delete } from '@element-plus/icons-vue'
+import { Delete } from '@element-plus/icons-vue'
 import { useVueFlow } from '@vue-flow/core'
 import { useI18n } from 'vue-i18n'
+import CommentNoteIcon from './CommentNoteIcon.vue'
 
 const { t } = useI18n()
 

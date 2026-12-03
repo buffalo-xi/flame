@@ -30,31 +30,31 @@
               <span class="node-label">{{ nodeLabel('memory') }}</span>
             </div>
             <div class="node-card" @click="handleNodeClick('code')">
-              <span class="icon-wrapper icon-code"><el-icon><MagicStick /></el-icon></span>
+              <span class="icon-wrapper icon-code"><el-icon><CodeTagsIcon /></el-icon></span>
               <span class="node-label">{{ nodeLabel('code') }}</span>
             </div>
             <div class="node-card" @click="handleNodeClick('assign')">
-              <span class="icon-wrapper icon-assign"><el-icon><Coin /></el-icon></span>
+              <span class="icon-wrapper icon-assign"><el-icon><AssignIcon /></el-icon></span>
               <span class="node-label">{{ nodeLabel('assign') }}</span>
             </div>            
             <div class="node-card" @click="handleNodeClick('http')">
-              <span class="icon-wrapper icon-http"><el-icon><Lightning /></el-icon></span>
+              <span class="icon-wrapper icon-http"><el-icon><HttpIcon /></el-icon></span>
               <span class="node-label">{{ nodeLabel('http') }}</span>
             </div>
             <div class="node-card" @click="handleNodeClick('mcp')">
-              <span class="icon-wrapper icon-mcp"><el-icon><Tools /></el-icon></span>
+              <span class="icon-wrapper icon-mcp"><el-icon><McpIcon /></el-icon></span>
               <span class="node-label">{{ nodeLabel('mcp') }}</span>
             </div>
             <div class="node-card" @click="handleNodeClick('rpc')">
-              <span class="icon-wrapper icon-rpc"><el-icon><Mouse /></el-icon></span>
+              <span class="icon-wrapper icon-rpc"><el-icon><RpcCallIcon /></el-icon></span>
               <span class="node-label">{{ nodeLabel('rpc') }}</span>
             </div>
             <div class="node-card" @click="handleNodeClick('result')">
-              <span class="icon-wrapper icon-result"><el-icon><Promotion /></el-icon></span>    
+              <span class="icon-wrapper icon-result"><el-icon><ResultOutIcon /></el-icon></span>    
               <span class="node-label">{{ nodeLabel('result') }}</span>
             </div>
             <div class="node-card" @click="handleNodeClick('progress')">
-              <span class="icon-wrapper icon-progress"><el-icon><RefreshRight /></el-icon></span>
+              <span class="icon-wrapper icon-progress"><el-icon><ProgressBarIcon /></el-icon></span>
               <span class="node-label">{{ nodeLabel('progress') }}</span>
             </div>
             
@@ -64,7 +64,7 @@
           <div class="group-title">{{ t('flow.nodePanel.groupLogic') }}</div>
           <div class="group-items">
             <div class="node-card" @click="handleNodeClick('branch')">
-              <span class="icon-wrapper icon-branch"><el-icon><Connection /></el-icon></span>
+              <span class="icon-wrapper icon-branch"><el-icon><BranchIcon /></el-icon></span>
               <span class="node-label">{{ nodeLabel('branch') }}</span>
             </div>
             <div class="node-card" @click="handleNodeClick('intent')">
@@ -76,15 +76,15 @@
               <span class="node-label">{{ nodeLabel('raise') }}</span>
             </div>
             <div class="node-card" @click="handleNodeClick('break')">
-              <span class="icon-wrapper icon-break"><el-icon><Minus /></el-icon></span>
+              <span class="icon-wrapper icon-break"><el-icon><BreakOutIcon /></el-icon></span>
               <span class="node-label">{{ nodeLabel('break') }}</span>
             </div>
             <div class="node-card" @click="handleNodeClick('continue')">
-              <span class="icon-wrapper icon-continue"><el-icon><Upload /></el-icon></span>
+              <span class="icon-wrapper icon-continue"><el-icon><StepOverIcon /></el-icon></span>
               <span class="node-label">{{ nodeLabel('continue') }}</span>
             </div>
             <div class="node-card" @click="handleNodeClick('return')">
-              <span class="icon-wrapper icon-return"><el-icon><CircleCheck /></el-icon></span>
+              <span class="icon-wrapper icon-return"><el-icon><ReturnIcon /></el-icon></span>
               <span class="node-label">{{ nodeLabel('return') }}</span>
             </div>
             <div class="node-card" @click="handleNodeClick('exit')">
@@ -92,7 +92,7 @@
               <span class="node-label">{{ nodeLabel('exit') }}</span>
             </div>
             <div class="node-card" @click="handleNodeClick('process')">
-              <span class="icon-wrapper icon-process"><el-icon><Help /></el-icon></span>
+              <span class="icon-wrapper icon-process"><el-icon><ProcessBlockIcon /></el-icon></span>
               <span class="node-label">{{ nodeLabel('process') }}</span>
             </div>
             <div class="node-card" @click="handleNodeClick('function')">
@@ -113,11 +113,11 @@
           <div class="group-title">{{ t('flow.nodePanel.groupOther') }}</div>
           <div class="group-items">            
             <div class="node-card" @click="handleNodeClick('layout')">
-              <span class="icon-wrapper icon-layout"><el-icon><CircleClose /></el-icon></span>
+              <span class="icon-wrapper icon-layout"><el-icon><LayoutPanelsIcon /></el-icon></span>
               <span class="node-label">{{ nodeLabel('layout') }}</span>
             </div>
             <div class="node-card" @click="handleNodeClick('comment')">
-              <span class="icon-wrapper icon-comment"><el-icon><ChatLineSquare /></el-icon></span>
+              <span class="icon-wrapper icon-comment"><el-icon><CommentNoteIcon /></el-icon></span>
               <span class="node-label">{{ nodeLabel('comment') }}</span>
             </div>
           </div>
@@ -133,7 +133,7 @@
             <div class="tool-list">
               <div v-for="ep in visibleEndpoints" :key="ep.id" class="tool-card"
                    :class="{ 'tool-card-unusable': endpointTargetState(ep) === 'deprecated' }" @click="pickEndpoint(ep)">
-                <el-icon class="tool-icon"><Link /></el-icon>
+                <el-icon class="tool-icon"><EndpointIcon /></el-icon>
                 <div class="tool-text">
                   <div class="tool-name">{{ ep.name }}</div>
                   <div class="tool-desc">{{ ep.description || '' }}</div>
@@ -188,7 +188,22 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ChatLineSquare, Clock, Promotion, RefreshRight, Connection, Help, MagicStick, Lightning, SwitchButton, CircleClose, Minus, Upload, CircleCheck, ScaleToOriginal, Mouse, Coin, RefreshLeft, Tools, Aim, CaretRight, Link, WarnTriangleFilled } from '@element-plus/icons-vue'
+import { ChatLineSquare, Clock, SwitchButton, ScaleToOriginal, Mouse, RefreshLeft, Tools, Aim, CaretRight, WarnTriangleFilled } from '@element-plus/icons-vue'
+import BranchIcon from './BranchIcon.vue'
+import StepOverIcon from './StepOverIcon.vue'
+import BreakOutIcon from './BreakOutIcon.vue'
+import ReturnIcon from './ReturnIcon.vue'
+import ProcessBlockIcon from './ProcessBlockIcon.vue'
+import AssignIcon from './AssignIcon.vue'
+import HttpIcon from './HttpIcon.vue'
+import McpIcon from './McpIcon.vue'
+import RpcCallIcon from './RpcCallIcon.vue'
+import ResultOutIcon from './ResultOutIcon.vue'
+import ProgressBarIcon from './ProgressBarIcon.vue'
+import CodeTagsIcon from './CodeTagsIcon.vue'
+import LayoutPanelsIcon from './LayoutPanelsIcon.vue'
+import CommentNoteIcon from './CommentNoteIcon.vue'
+import EndpointIcon from '../../icons/EndpointIcon.vue'
 import { useEscClose } from '../../../composables/useEscClose'
 import apiConfig, { api } from '../../../config/api.js'
 import { getAuthHeader } from '../../../utils/auth.js'

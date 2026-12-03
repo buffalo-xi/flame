@@ -1,7 +1,7 @@
 <template>
   <div class="http-node" :class="{ 'selected': isSelected }" ref="nodeRef" @click="handleNodeClick">
     <div class="node-header">
-      <div class="icon-wrapper icon-http"><el-icon><Lightning /></el-icon></div>
+      <div class="icon-wrapper icon-http"><el-icon><HttpIcon /></el-icon></div>
       <div class="node-label">{{ data.label || t('flow.node.defaultLabel.http') }}</div>
       <NodeBadges :id="id" />
       <el-dropdown trigger="hover" placement="right">
@@ -26,9 +26,10 @@
 
 <script setup>
 import { ref, watch, inject } from 'vue'
-import { Lightning, MoreFilled, Delete } from '@element-plus/icons-vue'
+import { MoreFilled, Delete } from '@element-plus/icons-vue'
 import { Handle } from '@vue-flow/core'
 import { useI18n } from 'vue-i18n'
+import HttpIcon from './HttpIcon.vue'
 import NodeBadges from './NodeBadges.vue'
 
 const { t } = useI18n()

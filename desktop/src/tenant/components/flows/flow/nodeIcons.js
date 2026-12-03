@@ -8,36 +8,50 @@
 // class 只负责配色，复用各面板 <style> 里已有的 .icon-* 规则；没有独立规则的类型
 // 借一个色相最近的类（见行尾注释），否则「类名没有对应颜色」会让图标变成透明方块。
 import {
-  Aim, ChatLineSquare, CircleCheck, Clock, Coin, Collection, Connection,
-  Grid, Help, Lightning, MagicStick, Minus, Monitor, Mouse, Promotion, RefreshLeft,
-  RefreshRight, ScaleToOriginal, SwitchButton, Timer, Tools, Upload, WarnTriangleFilled
+  Aim, ChatLineSquare, Clock, Collection,
+  Help, Monitor, Mouse, RefreshLeft,
+  ScaleToOriginal, SwitchButton, Timer, WarnTriangleFilled
 } from '@element-plus/icons-vue'
+import BranchIcon from './BranchIcon.vue'
+import StepOverIcon from './StepOverIcon.vue'
+import BreakOutIcon from './BreakOutIcon.vue'
+import ReturnIcon from './ReturnIcon.vue'
+import ProcessBlockIcon from './ProcessBlockIcon.vue'
+import AssignIcon from './AssignIcon.vue'
+import HttpIcon from './HttpIcon.vue'
+import McpIcon from './McpIcon.vue'
+import RpcCallIcon from './RpcCallIcon.vue'
+import ResultOutIcon from './ResultOutIcon.vue'
+import ProgressBarIcon from './ProgressBarIcon.vue'
+import CodeTagsIcon from './CodeTagsIcon.vue'
+import LayoutPanelsIcon from './LayoutPanelsIcon.vue'
+import CommentNoteIcon from './CommentNoteIcon.vue'
 
 const COMPONENTS = {
   default: Help,
   start: Timer,
   entry: Aim,               // 与 EntryNode 的入口徽标一致
-  layout: Grid,             // 占位/分组容器
-  comment: ChatLineSquare,  // 纯视觉注释
-  branch: Connection,
+  layout: LayoutPanelsIcon, // two regions placed on the canvas, not a 2x2 app grid
+  comment: CommentNoteIcon, // a note on the canvas, not the chat bubble the LLM node owns
+  branch: BranchIcon,       // a fork, not a chain: the node splits the run, it does not link anything
   intent: Aim,
-  process: Help,
+  process: ProcessBlockIcon,    // a titled block: the node is a named segment, not an unknown type
   function: ScaleToOriginal,
   call: Mouse,
-  assign: Coin,
+  assign: AssignIcon,       // the assignment operator itself, not a coin
   raise: WarnTriangleFilled,   // failure, not control flow: a warning sign
   loop: RefreshLeft,
   memory: Clock,
-  break: Minus,
-  continue: Upload,
-  return: CircleCheck,
+  break: BreakOutIcon,      // the loop border it leaves, plus the arrow that carries the run out of it
+  continue: StepOverIcon,   // the debugger's step-over glyph: skip this one and carry on
+  return: ReturnIcon,       // the way back out to the caller: the opposite arrow of break, not a "done" tick
   exit: SwitchButton,
-  code: MagicStick,
-  http: Lightning,
-  mcp: Tools,
-  rpc: Mouse,
-  result: Promotion,
-  progress: RefreshRight,
+  code: CodeTagsIcon,       // the </> mark, not a wizard's wand
+  http: HttpIcon,           // request out, response back: not a lightning bolt
+  mcp: McpIcon,             // the tool server's port, not the generic wrench every tool entry uses
+  rpc: RpcCallIcon,         // a call landing on a remote endpoint, not the local click `call` uses
+  result: ResultOutIcon,    // an arrow leaving the run: the value is handed to the caller
+  progress: ProgressBarIcon,   // how far the run has got, not a refresh/retry arrow pair
   llm: ChatLineSquare,
   knowledge: Collection     // 存量类型：后端没有执行器，仅为渲染老流程图
 }

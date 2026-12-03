@@ -4,7 +4,7 @@
       <Handle type="target" position="left" :id="'target' + id + 'left'" class="custom-handle custom-handle-left custom-handle-target" />
       <Handle type="target" position="top" :id="'target' + id + 'top'" class="custom-handle custom-handle-top custom-handle-target" />
       <Handle type="target" position="right" :id="'target' + id + 'right'" class="custom-handle custom-handle-right custom-handle-target" />
-      <div class="icon-wrapper icon-start"><el-icon><Connection /></el-icon></div>
+      <div class="icon-wrapper icon-branch"><el-icon><BranchIcon /></el-icon></div>
       <div class="node-label">{{ data.label || t('flow.node.defaultLabel.branch') }}</div>
       <NodeBadges :id="id" />
       <el-dropdown trigger="hover" placement="right">
@@ -86,7 +86,8 @@
 
 <script setup>
 import { ref, computed, onMounted, watch, inject } from 'vue'
-import { Connection, MoreFilled, Plus, Delete } from '@element-plus/icons-vue'
+import { MoreFilled, Plus, Delete } from '@element-plus/icons-vue'
+import BranchIcon from './BranchIcon.vue'
 import { Handle, useVueFlow } from '@vue-flow/core'
 import random from '@/tenant/utils/random'
 import { useI18n } from 'vue-i18n'
@@ -273,9 +274,9 @@ const deleteNode = () => {
   margin-right: 4px;
 }
 
-:deep(.icon-start) { background-color: #00bcd4; }
+:deep(.icon-branch) { background-color: #00bcd4; }
 
-:deep(.icon-start .el-icon) {
+:deep(.icon-branch .el-icon) {
   font-size: 16px;
   color: #ffffff;
 }

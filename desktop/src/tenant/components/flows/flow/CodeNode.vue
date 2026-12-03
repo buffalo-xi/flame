@@ -2,7 +2,7 @@
   <div class="code-node" :class="{ 'selected': isSelected, 'has-breakpoint': bpActive }" ref="nodeRef" @click="handleNodeClick">
     <span v-if="bpActive" class="bp-dot"></span>
     <div class="node-header">
-      <div class="icon-wrapper icon-code"><el-icon><MagicStick /></el-icon></div>
+      <div class="icon-wrapper icon-code"><el-icon><CodeTagsIcon /></el-icon></div>
       <div class="node-label">{{ data.label || t('flow.node.defaultLabel.code') }}</div>
       <NodeBadges :id="id" />
       <el-dropdown trigger="hover" placement="right">
@@ -30,9 +30,10 @@
 
 <script setup>
 import { ref, computed, watch, inject } from 'vue'
-import { MagicStick, MoreFilled, Delete, Flag } from '@element-plus/icons-vue'
+import { MoreFilled, Delete, Flag } from '@element-plus/icons-vue'
 import { Handle } from '@vue-flow/core'
 import { useI18n } from 'vue-i18n'
+import CodeTagsIcon from './CodeTagsIcon.vue'
 import NodeBadges from './NodeBadges.vue'
 
 const { t } = useI18n()

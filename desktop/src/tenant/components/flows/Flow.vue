@@ -1973,21 +1973,22 @@ const nodeTypes = createNodeTypes({
   box-shadow: 0 0 0 1px #a67c52 !important;
   border-radius: 8px;
 }
-/* 调试：跳过节点右下角跳过图标（褐底 + 白色箭头）。
-   用 ::before 避免与断点红点 has-breakpoint::after（右上角）冲突 */
+/* Debug: the "skipped" mark in the bottom-right corner (brown disc, white glyph).
+   The glyph is the run panel's step-over icon (curve + arrow + landing dot, see .dbg-ico in RunPanel.vue), drawn as a
+   background image: a text arrow in `content` was a different shape from the toolbar and changed with the font.
+   ::before is used so it cannot collide with the breakpoint dot on ::after (top-right). */
 .vue-flow__node.debug-skipped::before {
-  content: '↷';
+  content: '';
   position: absolute;
   bottom: -6px;
   right: -6px;
   width: 16px;
   height: 16px;
-  line-height: 14px;
-  text-align: center;
-  font-size: 12px;
-  font-weight: 700;
-  color: #fff;
-  background: #a67c52;
+  background-color: #a67c52;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.2 12.8C5.3 5.4 14.2 4.6 15.9 8.7'/%3E%3Cpath d='M20.2 13.6 13.4 10.8 18.3 6.6Z' fill='%23fff' stroke='none'/%3E%3Ccircle cx='11.4' cy='18.2' r='2' fill='%23fff' stroke='none'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 10px 10px;
   border: 2px solid #fff;
   border-radius: 50%;
   box-shadow: 0 0 4px rgba(166, 124, 82, .5);

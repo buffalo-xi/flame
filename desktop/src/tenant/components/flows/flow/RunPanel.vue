@@ -153,11 +153,7 @@
                Element Plus 没有这三个字形，自己画：24 视口描边，样式见 .dbg-ico -->
           <el-tooltip :content="t('flow.runPanel.stepOver')" placement="top">
             <button class="dbg-btn" :disabled="dbgDisabled.step" @click="onStepOver">
-              <svg class="dbg-ico" viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M4.6 14.6C4.6 2.8 17.2 2.8 17.2 13.6" />
-                <path d="M14.7 11.1 17.2 13.6 19.7 11.1" />
-                <circle class="dot" cx="12" cy="18" r="1.9" />
-              </svg>
+              <StepOverIcon class="dbg-ico" />
             </button>
           </el-tooltip>
           <el-tooltip :content="t('flow.runPanel.stepInto')" placement="top">
@@ -384,6 +380,7 @@ import { api } from '@/tenant/config/api.js'
 import { apiBase } from '@/tenant/config/base.js'
 import { fillRunInfo, setNodeResult, clearNodeResults } from '@/tenant/composables/runData.js'
 import ResultView from './ResultView.vue'
+import StepOverIcon from './StepOverIcon.vue'
 import VarList from './VarList.vue'
 import { useEscClose } from '../../../composables/useEscClose'
 import { useI18n } from 'vue-i18n'

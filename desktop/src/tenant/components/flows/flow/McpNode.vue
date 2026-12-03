@@ -1,7 +1,7 @@
 <template>
   <div class="mcp-node" :class="{ 'selected': isSelected }" ref="nodeRef" @click="handleNodeClick">
     <div class="node-header">
-      <div class="icon-wrapper icon-mcp"><el-icon><Tools /></el-icon></div>
+      <div class="icon-wrapper icon-mcp"><el-icon><McpIcon /></el-icon></div>
       <div class="node-label">{{ data.label }}</div>
       <NodeBadges :id="id" />
       <el-dropdown trigger="hover" placement="right">
@@ -26,10 +26,11 @@
 
 <script setup>
 import { ref, watch, inject } from 'vue'
-import { Tools, MoreFilled, Delete } from '@element-plus/icons-vue'
+import { MoreFilled, Delete } from '@element-plus/icons-vue'
 import { Handle } from '@vue-flow/core'
 import { useI18n } from 'vue-i18n'
 import NodeBadges from './NodeBadges.vue'
+import McpIcon from './McpIcon.vue'
 
 const { t } = useI18n()
 

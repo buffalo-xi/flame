@@ -2,7 +2,7 @@
   <div class="layout-node" ref="nodeRef" @click="handleNodeClick">
     <div class="node-content">
       <el-dropdown trigger="hover" placement="right">
-        <div class="icon-wrapper icon-layout"><el-icon><Remove /></el-icon></div>
+        <div class="icon-wrapper icon-layout"><el-icon><LayoutPanelsIcon /></el-icon></div>
         <template #dropdown>
           <el-dropdown-menu>
             <!-- 断点菜单不给：layout 运行时被跳过，设了也不会停 -->
@@ -29,9 +29,10 @@
 
 <script setup>
 import { ref, watch, inject } from 'vue'
-import { Remove, Delete } from '@element-plus/icons-vue'
+import { Delete } from '@element-plus/icons-vue'
 import { Handle } from '@vue-flow/core'
 import { useI18n } from 'vue-i18n'
+import LayoutPanelsIcon from './LayoutPanelsIcon.vue'
 
 const { t } = useI18n()
 

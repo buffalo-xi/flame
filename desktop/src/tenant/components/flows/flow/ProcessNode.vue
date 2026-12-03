@@ -4,7 +4,7 @@
       <Handle type="target" position="left" :id="'target' + id + 'left'" class="custom-handle custom-handle-left custom-handle-target" />
       <Handle type="target" position="top" :id="'target' + id + 'top'" class="custom-handle custom-handle-top custom-handle-target" />
       <Handle type="target" position="right" :id="'target' + id + 'right'" class="custom-handle custom-handle-right custom-handle-target" />
-      <div class="icon-wrapper icon-process"><el-icon><Help /></el-icon></div>
+      <div class="icon-wrapper icon-process"><el-icon><ProcessBlockIcon /></el-icon></div>
       <div class="node-label" ref="labelRef">{{ data.label || t('flow.node.fallbackLabel.process') }}</div>
       <NodeBadges :id="id" />
       <el-dropdown trigger="hover" placement="right">
@@ -36,10 +36,11 @@
 
 <script setup>
 import { ref, onMounted, watch, inject } from 'vue'
-import { Help, MoreFilled, Delete } from '@element-plus/icons-vue'
+import { MoreFilled, Delete } from '@element-plus/icons-vue'
 import { Handle, useVueFlow } from '@vue-flow/core'
 import { useI18n } from 'vue-i18n'
 import NodeBadges from './NodeBadges.vue'
+import ProcessBlockIcon from './ProcessBlockIcon.vue'
 
 const { t } = useI18n()
 
