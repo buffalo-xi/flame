@@ -1,17 +1,19 @@
-// handler（响应处理脚本）配置的唯一实现。
+// The single implementation of the handler (response script) config.
 //
-// 背景：Http / Rpc / Mcp / LLM 四个面板各写了一份：5 个 ref + 5 个只为触发保存的
-// handle* 方法 + config 读回与写出的两段样板。读回那段还有个共同的坑 ——
-// 只写了 `if (cfg.handler) {...}`，没有 else 分支，于是从「有脚本的节点」切到
-// 「没脚本的节点」时，界面仍显示上一个节点的脚本。
+// Background: Http / Rpc / Mcp / LLM each carried their own copy - five refs, five change handlers that only call
+// save, and two blocks of boilerplate for reading and writing the config. The read-back block shared a bug: it only
+// wrote `if (cfg.handler) {...}` with no else, so switching from a node that has a script to one that does not left
+// the previous node's script on screen.
 //
-// 模板里的名字（handlerEnabled / handleHandlerToggle …）由本函数原样返回，面板不用改模板。
+// The names used in the templates (handlerEnabled / handleHandlerToggle ...) are returned as-is, so the panels do not
+// have to change their markup.
 //
-// 覆盖 Http / Rpc / Mcp 三个面板。LLM 没接：它的 handler 存在 llm.handler 里，
-// 且「启用时若脚本为空就预填一段默认脚本」是刻意的行为，套用会改变语义。
+// Covers Http / Rpc / Mcp. LLM is not wired to this: its handler lives in llm.handler, and "enable pre-fills a default
+// script when the editor is empty" is deliberate behaviour there, so adopting this module would change its semantics.
 import { ref } from 'vue'
 
-// 语言下拉由各面板自己的 handlerLanguages 提供（彼此只差一个 filter，不必收进来）。
+// The language dropdown comes from each panel's own handlerLanguages (they differ by one filter, so it is not worth
+// pulling in here).
 export function useHandlerConfig({
   defaultLang = 'lua',
   onChange = () => {}
@@ -22,7 +24,7 @@ export function useHandlerConfig({
   const handlerTimeoutEnabled = ref(false)
   const handlerTimeoutSeconds = ref(30)
 
-  // 从 config.handler 读回；没有 handler 时重置为默认，避免残留上一个节点的内容
+  // Read back from config.handler; with no handler, reset to the defaults so the previous node's content cannot linger
   const handlerLoad = (handler) => {
     handlerEnabled.value = !!handler
     handlerScript.value = handler?.script || ''
@@ -31,9 +33,12 @@ export function useHandlerConfig({
     handlerTimeoutSeconds.value = handler?.timeout?.seconds || 30
   }
 
-  // 写出 config.handler；关闭或脚本为空时返回 undefined，
-  // 交给 deepMergeConfig 的 undefined 删除逻辑清掉残留的 handler
-  const handlerBuild = () => (handlerEnabled.value && handlerScript.value)
+  // Write config.handler. An enabled switch has to survive its own save: the panel re-reads the node after every
+  // write (Flow.vue replaces selectedNode, which re-runs the panel's watch), so returning undefined while the script
+  // is still empty erased the handler and flipped the switch straight back - clicking it looked like nothing happened.
+  // An empty script is a no-op at run time (the executors run the script only when it is non-empty), so it is written
+  // as-is; only switching the handler off removes the key, which is what the undefined is for.
+  const handlerBuild = () => handlerEnabled.value
     ? {
         script: handlerScript.value,
         lang: handlerLang.value,
