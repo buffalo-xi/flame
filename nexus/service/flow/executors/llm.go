@@ -11,6 +11,7 @@ import (
 
 	"flame/nexus/service/flow/core"
 	"flame/nexus/service/llm/gateway"
+	"flame/nexus/service/llm/meter"
 	"flame/nexus/shared/auth"
 	"flame/nexus/shared/models"
 	llmmodelsrepo "flame/nexus/shared/repository/llmmodels"
@@ -99,10 +100,11 @@ func (e *LLMExecutor) Execute(node *flow.Node, ctx *flow.ExecContext, processID 
 	hasHandler := strings.TrimSpace(handlerScript) != ""
 
 	// 7. Execute
+	callInfo := meterCallInfo(ctx, node.ID, "flow_llm", model)
 	if responseMode == "complete" {
-		err = e.executeComplete(ctx, nr, modelInput, messages, handlerScript, handlerLang, handlerTimeout, hasHandler)
+		err = e.executeComplete(ctx, nr, modelInput, messages, handlerScript, handlerLang, handlerTimeout, hasHandler, callInfo)
 	} else {
-		err = e.executeStream(ctx, nr, modelInput, messages, handlerScript, handlerLang, handlerTimeout, hasHandler)
+		err = e.executeStream(ctx, nr, modelInput, messages, handlerScript, handlerLang, handlerTimeout, hasHandler, callInfo)
 	}
 
 	if err != nil {
@@ -146,6 +148,28 @@ func resolveLLMModel(ctx *flow.ExecContext, llmCfg map[string]interface{}, nr *f
 		return nil, &scriptExecError{ErrCode: flow.ErrCodeOther, ErrMsg: fmt.Sprintf("failed to look up model %q", gatewayModel)}
 	}
 	return model, nil
+}
+
+// meterCallInfo builds the attribution/pricing for one metered LLM call of a flow node.
+func meterCallInfo(ctx *flow.ExecContext, nodeID, source string, model *models.LLMModel) meter.CallInfo {
+	info := meter.CallInfo{
+		Schema:      ctx.Schema,
+		UserID:      ctx.UserID,
+		Source:      source,
+		RunID:       ctx.RunID,
+		SessionID:   ctx.SessionID,
+		NodeID:      nodeID,
+		ModelID:     model.ID,
+		ModelName:   model.Name,
+		ProviderID:  model.ProviderID,
+		InputPrice:  model.InputPrice.Float64(),
+		OutputPrice: model.OutputPrice.Float64(),
+	}
+	if ctx.Flow != nil && ctx.Flow.Instance != nil {
+		info.FlowID = ctx.Flow.Instance.ID
+		info.FlowName = ctx.Flow.Instance.Name
+	}
+	return info
 }
 
 // buildModelInput builds the gateway ModelInput, merging the model defaults with node-level overrides.
@@ -289,8 +313,9 @@ func (e *LLMExecutor) executeComplete(
 	modelInput *gateway.ModelInput,
 	messages []gateway.Message,
 	handlerScript, handlerLang string, handlerTimeout int, hasHandler bool,
+	callInfo meter.CallInfo,
 ) error {
-	resp, err := gateway.Current.Generate(ctx.StdCtx, *modelInput, messages, nil)
+	resp, err := meter.Generate(ctx.StdCtx, callInfo, *modelInput, messages, nil)
 	if err != nil {
 		return failf(nr, flow.ErrCodeConnection, fmt.Sprintf("LLM call failed: %v", err))
 	}
@@ -350,8 +375,9 @@ func (e *LLMExecutor) executeStream(
 	modelInput *gateway.ModelInput,
 	messages []gateway.Message,
 	handlerScript, handlerLang string, handlerTimeout int, hasHandler bool,
+	callInfo meter.CallInfo,
 ) error {
-	stream, err := gateway.Current.Stream(ctx.StdCtx, *modelInput, messages, nil)
+	stream, err := meter.Stream(ctx.StdCtx, callInfo, *modelInput, messages, nil)
 	if err != nil {
 		return failf(nr, flow.ErrCodeConnection, fmt.Sprintf("LLM streaming call failed: %v", err))
 	}

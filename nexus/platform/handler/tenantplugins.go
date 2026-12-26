@@ -29,7 +29,7 @@ import (
 // removed: it only changed the default and is a different thing from the emergency stop, and keeping both in one table
 // left administrators unable to tell "I turned it on" from "it was never there".
 //
-// The DDL lives in nexus/platform/sql/tenant_plugins.sql and plugin_gates.sql; the resolution logic in shared/pluginpolicy.
+// The DDL lives in nexus/platform/sql/001_platform.sql; the resolution logic in shared/pluginpolicy.
 
 // pluginCfgRepo reads tenant-side plugin config (name / is_active / impl only, never the keys).
 var pluginCfgRepo = pluginsrepo.NewRepository()

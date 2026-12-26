@@ -145,15 +145,19 @@ func SetStatus(schema, status string) error {
 // The caller must call quota.Invalidate(schema) afterwards (this package does not import shared/quota, to avoid coupling to the
 // quota semantics).
 func SetQuota(schema string, maxAgents, maxSkills, maxFlows *int,
-	maxSessionStorageBytes *int64, maxUserSessions *int) error {
-	return setQuotaRow(schema, maxAgents, maxSkills, maxFlows, maxSessionStorageBytes, maxUserSessions)
+	maxSessionStorageBytes *int64, maxUserSessions *int,
+	maxLLMTokensDaily, maxLLMTokensMonthly *int64, maxLLMRPM *int) error {
+	return setQuotaRow(schema, maxAgents, maxSkills, maxFlows, maxSessionStorageBytes, maxUserSessions,
+		maxLLMTokensDaily, maxLLMTokensMonthly, maxLLMRPM)
 }
 
-// SetSystemQuota overwrites the **system row** (tenant_id = ''): the default ceiling when a tenant has no config of its own.
+// SetSystemQuota overwrites the **system row** (tenant_id = ”): the default ceiling when a tenant has no config of its own.
 // The caller must call quota.InvalidateAll() afterwards (once the system row changes, every tenant's cached cell is stale).
 func SetSystemQuota(maxAgents, maxSkills, maxFlows *int,
-	maxSessionStorageBytes *int64, maxUserSessions *int) error {
-	return setQuotaRow("", maxAgents, maxSkills, maxFlows, maxSessionStorageBytes, maxUserSessions)
+	maxSessionStorageBytes *int64, maxUserSessions *int,
+	maxLLMTokensDaily, maxLLMTokensMonthly *int64, maxLLMRPM *int) error {
+	return setQuotaRow("", maxAgents, maxSkills, maxFlows, maxSessionStorageBytes, maxUserSessions,
+		maxLLMTokensDaily, maxLLMTokensMonthly, maxLLMRPM)
 }
 
 // QuotaRow is the raw quota_configs row: nil = NULL = unset (**no** system-row fallback is applied here).
@@ -166,6 +170,10 @@ type QuotaRow struct {
 	MaxSessionStorageBytes *int64
 	// MaxUserSessions is the per-user session ceiling; nil = fall back to the system row.
 	MaxUserSessions *int
+	// LLM quotas (per tenant): daily/monthly tokens and calls per minute; nil = fall back.
+	MaxLLMTokensDaily   *int64
+	MaxLLMTokensMonthly *int64
+	MaxLLMRPM           *int
 }
 
 // GetQuotaRow reads the raw quota row; when the row is absent it returns a zero value (all nil).
@@ -176,10 +184,14 @@ func GetQuotaRow(tenantID string) (*QuotaRow, error) {
 	var agents, skills, flows sql.NullInt32
 	var sessBytes sql.NullInt64
 	var userSessions sql.NullInt32
+	var llmDaily, llmMonthly sql.NullInt64
+	var llmRPM sql.NullInt32
 	err := db.DB.QueryRow(
-		`SELECT max_agents, max_skills, max_flows, max_session_storage_bytes, max_user_sessions
+		`SELECT max_agents, max_skills, max_flows, max_session_storage_bytes, max_user_sessions,
+		        max_llm_tokens_daily, max_llm_tokens_monthly, max_llm_rpm
 		   FROM `+quotaTable()+` WHERE tenant_id = $1`,
-		strings.TrimSpace(tenantID)).Scan(&agents, &skills, &flows, &sessBytes, &userSessions)
+		strings.TrimSpace(tenantID)).Scan(&agents, &skills, &flows, &sessBytes, &userSessions,
+		&llmDaily, &llmMonthly, &llmRPM)
 	if err == sql.ErrNoRows {
 		return &QuotaRow{}, nil
 	}
@@ -192,6 +204,9 @@ func GetQuotaRow(tenantID string) (*QuotaRow, error) {
 		MaxFlows:               nullInt(flows),
 		MaxSessionStorageBytes: nullInt64(sessBytes),
 		MaxUserSessions:        nullInt(userSessions),
+		MaxLLMTokensDaily:      nullInt64(llmDaily),
+		MaxLLMTokensMonthly:    nullInt64(llmMonthly),
+		MaxLLMRPM:              nullInt(llmRPM),
 	}, nil
 }
 
@@ -201,7 +216,8 @@ func GetQuotaRow(tenantID string) (*QuotaRow, error) {
 // It uses "delete then insert inside a transaction" rather than UPSERT, so it does not depend on the unique constraint's name or
 // shape.
 func setQuotaRow(tenantID string, maxAgents, maxSkills, maxFlows *int,
-	maxSessionStorageBytes *int64, maxUserSessions *int) error {
+	maxSessionStorageBytes *int64, maxUserSessions *int,
+	maxLLMTokensDaily, maxLLMTokensMonthly *int64, maxLLMRPM *int) error {
 	tx, err := db.DB.Begin()
 	if err != nil {
 		return err
@@ -215,10 +231,12 @@ func setQuotaRow(tenantID string, maxAgents, maxSkills, maxFlows *int,
 	}
 	if _, err := tx.Exec(
 		`INSERT INTO `+tbl+`
-		   (tenant_id, max_agents, max_skills, max_flows, max_session_storage_bytes, max_user_sessions)
-		 VALUES ($1,$2,$3,$4,$5,$6)`,
+		   (tenant_id, max_agents, max_skills, max_flows, max_session_storage_bytes, max_user_sessions,
+		    max_llm_tokens_daily, max_llm_tokens_monthly, max_llm_rpm)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
 		id, quotaArg(maxAgents), quotaArg(maxSkills), quotaArg(maxFlows),
-		quotaArg64(maxSessionStorageBytes), quotaArg(maxUserSessions)); err != nil {
+		quotaArg64(maxSessionStorageBytes), quotaArg(maxUserSessions),
+		quotaArg64(maxLLMTokensDaily), quotaArg64(maxLLMTokensMonthly), quotaArg(maxLLMRPM)); err != nil {
 		return err
 	}
 	return tx.Commit()

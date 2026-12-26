@@ -22,7 +22,7 @@ func NewPostgresRepository() *PostgresRepository {
 }
 
 // modelColumns are the columns read for a model.
-const modelColumns = `id, name, context_window, base_params, provider_id, gateway_id, gateway_model, is_default, extra_params, capabilities, created_at, updated_at`
+const modelColumns = `id, name, context_window, base_params, provider_id, gateway_id, gateway_model, is_default, extra_params, capabilities, input_price, output_price, created_at, updated_at`
 
 // allowedSortColumns is the ORDER BY column whitelist.
 // sort_by comes from the request body, and concatenating it directly would open an injection point (Postgres allows
@@ -38,7 +38,7 @@ var allowedSortColumns = map[string]bool{
 func scanModel(scanner interface{ Scan(...interface{}) error }, m *models.LLMModel) error {
 	return scanner.Scan(
 		&m.ID, &m.Name, &m.ContextWindow, &m.BaseParams,
-		&m.ProviderID, &m.GatewayID, &m.GatewayModel, &m.IsDefault, &m.ExtraParams, &m.Capabilities, &m.CreatedAt, &m.UpdatedAt,
+		&m.ProviderID, &m.GatewayID, &m.GatewayModel, &m.IsDefault, &m.ExtraParams, &m.Capabilities, &m.InputPrice, &m.OutputPrice, &m.CreatedAt, &m.UpdatedAt,
 	)
 }
 
@@ -47,7 +47,7 @@ func (r *PostgresRepository) GetByID(authInfo *auth.AuthInfo, id string) (*model
 	var llmModel models.LLMModel
 	err := db.DB.QueryRow(fmt.Sprintf(`SELECT %s FROM %s.llm_models WHERE id = $1`, modelColumns, authInfo.Schema), id).Scan(
 		&llmModel.ID, &llmModel.Name, &llmModel.ContextWindow, &llmModel.BaseParams,
-		&llmModel.ProviderID, &llmModel.GatewayID, &llmModel.GatewayModel, &llmModel.IsDefault, &llmModel.ExtraParams, &llmModel.Capabilities, &llmModel.CreatedAt, &llmModel.UpdatedAt,
+		&llmModel.ProviderID, &llmModel.GatewayID, &llmModel.GatewayModel, &llmModel.IsDefault, &llmModel.ExtraParams, &llmModel.Capabilities, &llmModel.InputPrice, &llmModel.OutputPrice, &llmModel.CreatedAt, &llmModel.UpdatedAt,
 	)
 	if err != nil {
 		return nil, err
@@ -61,7 +61,7 @@ func (r *PostgresRepository) GetByGatewayModel(authInfo *auth.AuthInfo, gatewayM
 	var llmModel models.LLMModel
 	err := db.DB.QueryRow(fmt.Sprintf(`SELECT %s FROM %s.llm_models WHERE gateway_model = $1 ORDER BY is_default DESC, created_at ASC LIMIT 1`, modelColumns, authInfo.Schema), gatewayModel).Scan(
 		&llmModel.ID, &llmModel.Name, &llmModel.ContextWindow, &llmModel.BaseParams,
-		&llmModel.ProviderID, &llmModel.GatewayID, &llmModel.GatewayModel, &llmModel.IsDefault, &llmModel.ExtraParams, &llmModel.Capabilities, &llmModel.CreatedAt, &llmModel.UpdatedAt,
+		&llmModel.ProviderID, &llmModel.GatewayID, &llmModel.GatewayModel, &llmModel.IsDefault, &llmModel.ExtraParams, &llmModel.Capabilities, &llmModel.InputPrice, &llmModel.OutputPrice, &llmModel.CreatedAt, &llmModel.UpdatedAt,
 	)
 	if err != nil {
 		return nil, err
@@ -146,10 +146,11 @@ func (r *PostgresRepository) Create(authInfo *auth.AuthInfo, llmModel *models.LL
 		id = uuid.NewString()
 	}
 	if _, err = tx.Exec(fmt.Sprintf(`INSERT INTO %s.llm_models
-		(id, name, context_window, base_params, provider_id, gateway_model, is_default, extra_params, capabilities)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`, authInfo.Schema),
+		(id, name, context_window, base_params, provider_id, gateway_model, is_default, extra_params, capabilities, input_price, output_price)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`, authInfo.Schema),
 		id, llmModel.Name, llmModel.ContextWindow, llmModel.BaseParams,
-		llmModel.ProviderID, llmModel.GatewayModel, llmModel.IsDefault, llmModel.ExtraParams, llmModel.Capabilities); err != nil {
+		llmModel.ProviderID, llmModel.GatewayModel, llmModel.IsDefault, llmModel.ExtraParams, llmModel.Capabilities,
+		llmModel.InputPrice, llmModel.OutputPrice); err != nil {
 		return "", err
 	}
 
@@ -180,9 +181,10 @@ func (r *PostgresRepository) Update(authInfo *auth.AuthInfo, id string, llmModel
 	}
 
 	// Update the model
-	result, err := tx.Exec(fmt.Sprintf(`UPDATE %s.llm_models SET name = $1, context_window = $2, base_params = $3, provider_id = $4, gateway_model = $5, is_default = $6, extra_params = $7, capabilities = $8, updated_at = now() WHERE id = $9`, authInfo.Schema),
+	result, err := tx.Exec(fmt.Sprintf(`UPDATE %s.llm_models SET name = $1, context_window = $2, base_params = $3, provider_id = $4, gateway_model = $5, is_default = $6, extra_params = $7, capabilities = $8, input_price = $9, output_price = $10, updated_at = now() WHERE id = $11`, authInfo.Schema),
 		llmModel.Name, llmModel.ContextWindow, llmModel.BaseParams,
-		llmModel.ProviderID, llmModel.GatewayModel, llmModel.IsDefault, llmModel.ExtraParams, llmModel.Capabilities, id)
+		llmModel.ProviderID, llmModel.GatewayModel, llmModel.IsDefault, llmModel.ExtraParams, llmModel.Capabilities,
+		llmModel.InputPrice, llmModel.OutputPrice, id)
 	if err != nil {
 		return err
 	}
@@ -396,11 +398,11 @@ func (r *PostgresRepository) ListByProviderID(authInfo *auth.AuthInfo, providerI
 // GetDefault returns the default model.
 func (r *PostgresRepository) GetDefault(authInfo *auth.AuthInfo) (*models.LLMModel, error) {
 	var llmModel models.LLMModel
-	err := db.DB.QueryRow(fmt.Sprintf(`SELECT m.id, m.name, m.context_window, m.base_params, m.provider_id, m.gateway_id, m.gateway_model, m.is_default, m.extra_params, m.capabilities, m.created_at, m.updated_at
+	err := db.DB.QueryRow(fmt.Sprintf(`SELECT m.id, m.name, m.context_window, m.base_params, m.provider_id, m.gateway_id, m.gateway_model, m.is_default, m.extra_params, m.capabilities, m.input_price, m.output_price, m.created_at, m.updated_at
 		FROM %s.llm_models m
 		WHERE m.is_default = true`, authInfo.Schema)).Scan(
 		&llmModel.ID, &llmModel.Name, &llmModel.ContextWindow, &llmModel.BaseParams,
-		&llmModel.ProviderID, &llmModel.GatewayID, &llmModel.GatewayModel, &llmModel.IsDefault, &llmModel.ExtraParams, &llmModel.Capabilities, &llmModel.CreatedAt, &llmModel.UpdatedAt,
+		&llmModel.ProviderID, &llmModel.GatewayID, &llmModel.GatewayModel, &llmModel.IsDefault, &llmModel.ExtraParams, &llmModel.Capabilities, &llmModel.InputPrice, &llmModel.OutputPrice, &llmModel.CreatedAt, &llmModel.UpdatedAt,
 	)
 	if err != nil {
 		return nil, err

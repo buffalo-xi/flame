@@ -14,10 +14,23 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"syscall"
 	"time"
 )
 
 var _ Executor = (*HttpExecutor)(nil)
+
+// maxHTTPResponseBytes caps how much of a response the http node keeps in memory, in both response modes: a
+// complete body larger than this fails the node instead of exhausting the process, and an SSE stream whose
+// collected event data passes it fails the same way.
+const maxHTTPResponseBytes = 50 << 20 // 50 MiB
+
+// sseMaxLineBytes caps one SSE line (one scanner token): a longer line fails the node with other instead of
+// being dropped or buffered without limit.
+const sseMaxLineBytes = 10 << 20 // 10 MiB
+
+// errHTTPResponseTooLarge is returned by readBodyLimited when the response body passes maxHTTPResponseBytes.
+var errHTTPResponseTooLarge = errors.New("response body exceeds the size limit")
 
 // The HTTP node's fixed output variables (written by the executor whether or not there is a handler)
 var httpFixedOutputVars = map[string]string{
@@ -101,7 +114,13 @@ func (e *HttpExecutor) Execute(node *flow.Node, ctx *flow.ExecContext, processID
 
 	resp, doErr := doHTTPRequest(httpCtx, req)
 	if doErr != nil {
-		return httpRequestError(nr, doErr, reqTimeout)
+		nodeTimeout := reqTimeout
+		if ctx.StdCtx.Err() != nil {
+			// The run-level context ended first (run limit or cancellation): blaming the node's own timeout would
+			// name the wrong layer.
+			nodeTimeout = 0
+		}
+		return httpRequestError(nr, doErr, nodeTimeout)
 	}
 	defer resp.Body.Close()
 
@@ -130,9 +149,9 @@ func (e *HttpExecutor) Execute(node *flow.Node, ctx *flow.ExecContext, processID
 	// 9. Handle the response by mode
 	switch mode {
 	case "sse_stream":
-		return e.handleSSEStream(resp, node, ctx, processID, nr, inputArgs, handlerScript, handlerLang, handlerTimeout)
+		return e.handleSSEStream(resp, node, ctx, processID, nr, inputArgs, handlerScript, handlerLang, handlerTimeout, httpCtx, reqTimeout)
 	default: // "complete"
-		return e.handleComplete(resp, node, ctx, processID, nr, inputArgs, handlerScript, handlerLang, handlerTimeout)
+		return e.handleComplete(resp, node, ctx, processID, nr, inputArgs, handlerScript, handlerLang, handlerTimeout, httpCtx, reqTimeout)
 	}
 }
 
@@ -142,11 +161,15 @@ func (e *HttpExecutor) handleComplete(
 	node *flow.Node, ctx *flow.ExecContext, processID string,
 	nr *flow.NodeResult, inputArgs map[string]interface{},
 	handlerScript, handlerLang string, handlerTimeout int,
+	reqCtx context.Context, reqTimeout int,
 ) error {
-	// Read the whole body
-	bodyBytes, err := io.ReadAll(resp.Body)
+	// Read the whole body, bounded so a huge response cannot exhaust the process
+	bodyBytes, err := readBodyLimited(resp.Body)
 	if err != nil {
-		return failf(nr, flow.ErrCodeConnection, fmt.Sprintf("failed to read the response body: %v", err))
+		if errors.Is(err, errHTTPResponseTooLarge) {
+			return failf(nr, flow.ErrCodeOther, fmt.Sprintf("response body exceeds %d bytes", maxHTTPResponseBytes))
+		}
+		return httpReadError(nr, ctx, reqCtx, err, reqTimeout, "failed to read the response body")
 	}
 
 	bodyStr := bodyToString(bodyBytes, resp.Header.Get("Content-Type"))
@@ -204,6 +227,7 @@ func (e *HttpExecutor) handleSSEStream(
 	node *flow.Node, ctx *flow.ExecContext, processID string,
 	nr *flow.NodeResult, inputArgs map[string]interface{},
 	handlerScript, handlerLang string, handlerTimeout int,
+	reqCtx context.Context, reqTimeout int,
 ) error {
 	// The response metadata is written by the executor; mode was already written in Execute, so it is not
 	// repeated here
@@ -217,13 +241,14 @@ func (e *HttpExecutor) handleSSEStream(
 
 	scanner := bufio.NewScanner(resp.Body)
 	// A larger buffer to support long data lines
-	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	scanner.Buffer(make([]byte, 0, 64*1024), sseMaxLineBytes)
 
 	var currentEvent SSEEvent
 	eventCount := 0
 	// Events are collected unconditionally: with or without a handler, downstream gets the complete
 	// sse_events
 	var collectedEvents []map[string]interface{}
+	collectedBytes := 0
 
 	// runEventHandler is the per-frame script post-processing (custom variables only)
 	runEventHandler := func(ev SSEEvent) error {
@@ -242,15 +267,25 @@ func (e *HttpExecutor) handleSSEStream(
 		return nil
 	}
 
+	// collectEvent appends a finished frame, bounded by maxHTTPResponseBytes so a long stream cannot grow
+	// without limit.
+	collectEvent := func(ev SSEEvent) error {
+		collectedBytes += len(ev.ID) + len(ev.Event) + len(ev.Data)
+		if collectedBytes > maxHTTPResponseBytes {
+			return failf(nr, flow.ErrCodeOther, fmt.Sprintf("SSE response exceeds %d bytes", maxHTTPResponseBytes))
+		}
+		eventCount++
+		collectedEvents = append(collectedEvents, ev.toMap())
+		return runEventHandler(ev)
+	}
+
 	for scanner.Scan() {
 		line := scanner.Text()
 
 		// An empty line marks the end of an event
 		if line == "" {
 			if currentEvent.Data != "" || currentEvent.Event != "" {
-				eventCount++
-				collectedEvents = append(collectedEvents, currentEvent.toMap())
-				if err := runEventHandler(currentEvent); err != nil {
+				if err := collectEvent(currentEvent); err != nil {
 					return err
 				}
 			}
@@ -277,21 +312,22 @@ func (e *HttpExecutor) handleSSEStream(
 
 	// Handle the last event (when the stream does not end with a blank line)
 	if currentEvent.Data != "" || currentEvent.Event != "" {
-		eventCount++
-		collectedEvents = append(collectedEvents, currentEvent.toMap())
-		if err := runEventHandler(currentEvent); err != nil {
+		if err := collectEvent(currentEvent); err != nil {
 			return err
 		}
 	}
 
 	// A scan error
 	if err := scanner.Err(); err != nil {
-		return failf(nr, flow.ErrCodeConnection, fmt.Sprintf("SSE read error: %v", err))
+		if errors.Is(err, bufio.ErrTooLong) {
+			return failf(nr, flow.ErrCodeOther, fmt.Sprintf("SSE line exceeds %d bytes", sseMaxLineBytes))
+		}
+		return httpReadError(nr, ctx, reqCtx, err, reqTimeout, "SSE read error")
 	}
 
-	// SSE forced but not a single data frame arrived -> an error
+	// Not a single data frame arrived (forced sse_stream, or auto-detected from the Content-Type) -> an error
 	if eventCount == 0 {
-		return failf(nr, flow.ErrCodeConfig, "response_mode is forced to sse_stream but no SSE data frame arrived")
+		return failf(nr, flow.ErrCodeConfig, "no SSE data frame arrived in the text/event-stream response")
 	}
 
 	if err := nr.SetOutputVar("sse_events", collectedEvents); err != nil {
@@ -420,7 +456,10 @@ func buildHTTPRequest(httpCfg map[string]interface{}, tmplCtx map[string]interfa
 		return nil, fmt.Errorf("failed to parse the url: %w", err)
 	}
 
-	params := parseKeyValuePairs(httpCfg, "params", tmplCtx)
+	params, err := parseKeyValuePairs(httpCfg, "params", tmplCtx)
+	if err != nil {
+		return nil, err
+	}
 	if len(params) > 0 {
 		q := parsedURL.Query()
 		for _, p := range params {
@@ -435,9 +474,17 @@ func buildHTTPRequest(httpCfg map[string]interface{}, tmplCtx map[string]interfa
 		bodyType = "json"
 	}
 	bodyStr, _ := httpCfg["body"].(string)
+	// body_fields is the structured form body (the same {key,value} array shape as headers / params). For
+	// "form" it wins over the raw body string, which can represent every value except a literal "&" (the pair
+	// separator). Flows saved before body_fields existed only have body, and that path keeps working.
+	var formFields []KV
+	if bodyType == "form" {
+		formFields = parseFormFields(httpCfg)
+	}
+	hasBody := bodyStr != "" || len(formFields) > 0
 	var reqBody io.Reader
-	if bodyStr != "" {
-		renderedBody, err := RenderTemplate(bodyStr, tmplCtx)
+	if hasBody {
+		renderedBody, err := renderBody(bodyStr, bodyType, formFields, tmplCtx)
 		if err != nil {
 			return nil, fmt.Errorf("failed to render the body template: %w", err)
 		}
@@ -456,13 +503,16 @@ func buildHTTPRequest(httpCfg map[string]interface{}, tmplCtx map[string]interfa
 	}
 
 	// Headers
-	headers := parseKeyValuePairs(httpCfg, "headers", tmplCtx)
+	headers, err := parseKeyValuePairs(httpCfg, "headers", tmplCtx)
+	if err != nil {
+		return nil, err
+	}
 	for _, h := range headers {
 		req.Header.Set(h.Key, h.Value)
 	}
 
 	// Set Content-Type from body_type (when it was not set explicitly)
-	if bodyStr != "" && req.Header.Get("Content-Type") == "" {
+	if hasBody && req.Header.Get("Content-Type") == "" {
 		switch bodyType {
 		case "json":
 			req.Header.Set("Content-Type", "application/json")
@@ -474,17 +524,90 @@ func buildHTTPRequest(httpCfg map[string]interface{}, tmplCtx map[string]interfa
 	return req, nil
 }
 
+// parseFormFields reads the optional structured form body (http.body_fields). It is only consulted for
+// body_type "form"; entries without a key are dropped, the same rule the UI applies when saving.
+func parseFormFields(httpCfg map[string]interface{}) []KV {
+	raw, ok := httpCfg["body_fields"].([]interface{})
+	if !ok {
+		return nil
+	}
+	fields := make([]KV, 0, len(raw))
+	for _, item := range raw {
+		m, ok := item.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		key, _ := m["key"].(string)
+		if key == "" {
+			continue
+		}
+		val, _ := m["value"].(string)
+		fields = append(fields, KV{Key: key, Value: val})
+	}
+	return fields
+}
+
+// renderBody renders the body template. Every body type except "form" renders the whole body as one template,
+// byte for byte. A form body renders each key and value on its own and then form-encodes the rendered result,
+// so a template value holding "&", "=" or a space is encoded after substitution instead of breaking the body.
+//
+// The structured body_fields take precedence when present: they carry the raw key / value pairs, so a literal
+// "&" in a value stays part of the value. Without them (flows saved before body_fields existed, or configs
+// written by hand) the body is the legacy raw "key=value" pairs joined by "&"; there "&" is the separator
+// whatever the author meant.
+func renderBody(body, bodyType string, fields []KV, tmplCtx map[string]interface{}) (string, error) {
+	if bodyType != "form" {
+		return RenderTemplate(body, tmplCtx)
+	}
+	if len(fields) == 0 {
+		for _, pair := range strings.Split(body, "&") {
+			if pair == "" {
+				continue
+			}
+			key, val, _ := strings.Cut(pair, "=")
+			fields = append(fields, KV{Key: key, Value: val})
+		}
+	}
+	out := make([]string, 0, len(fields))
+	for _, f := range fields {
+		renderedKey, err := RenderTemplate(f.Key, tmplCtx)
+		if err != nil {
+			return "", fmt.Errorf("form field %q: %w", f.Key, err)
+		}
+		renderedVal, err := RenderTemplate(f.Value, tmplCtx)
+		if err != nil {
+			return "", fmt.Errorf("form field %q: %w", f.Key, err)
+		}
+		out = append(out, url.QueryEscape(renderedKey)+"="+url.QueryEscape(renderedVal))
+	}
+	return strings.Join(out, "&"), nil
+}
+
+// readBodyLimited reads a response body, failing with errHTTPResponseTooLarge once it passes
+// maxHTTPResponseBytes instead of buffering the whole thing.
+func readBodyLimited(r io.Reader) ([]byte, error) {
+	body, err := io.ReadAll(io.LimitReader(r, maxHTTPResponseBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(body) > maxHTTPResponseBytes {
+		return nil, errHTTPResponseTooLarge
+	}
+	return body, nil
+}
+
 // KV is a key-value pair
 type KV struct {
 	Key   string
 	Value string
 }
 
-// parseKeyValuePairs parses a key-value config such as headers/params
-func parseKeyValuePairs(cfg map[string]interface{}, field string, tmplCtx map[string]interface{}) []KV {
+// parseKeyValuePairs parses a key-value config such as headers/params. A value template that fails to render
+// is an error, the same as url / body: falling back to the raw text would silently send a literal "{{ .input.x }}".
+func parseKeyValuePairs(cfg map[string]interface{}, field string, tmplCtx map[string]interface{}) ([]KV, error) {
 	raw, ok := cfg[field].([]interface{})
 	if !ok {
-		return nil
+		return nil, nil
 	}
 	result := make([]KV, 0, len(raw))
 	for _, item := range raw {
@@ -499,11 +622,11 @@ func parseKeyValuePairs(cfg map[string]interface{}, field string, tmplCtx map[st
 		}
 		renderedVal, err := RenderTemplate(val, tmplCtx)
 		if err != nil {
-			renderedVal = val
+			return nil, fmt.Errorf("failed to render the %s template for %q: %w", field, key, err)
 		}
 		result = append(result, KV{Key: key, Value: renderedVal})
 	}
-	return result
+	return result, nil
 }
 
 // httpTransport bounds the dial (name resolution included) so a host that never resolves fails in a few seconds naming
@@ -526,8 +649,32 @@ func httpTransport() *http.Transport {
 // unreachable an 8ms OS lookup became a guaranteed "dial tcp: lookup <host>: i/o timeout", even though curl and every
 // other process on the same machine reached the network. The platform resolver already falls back (it resolved the same
 // name in 8ms), and Dialer.Timeout still bounds resolution, which is the property the old comment was after.
+// The dialer also refuses link-local addresses (169.254.0.0/16 and fe80::/10, including the 169.254.169.254 cloud
+// metadata endpoint): the check runs on the resolved address at dial time, so a hostname or a redirect cannot slip
+// past it. Private and loopback ranges stay reachable on purpose - calling an internal service is a main use case of
+// the http node, and the node is the sanctioned egress path when the sandbox has no net.egress (see
+// docs/design-highlights.md, "Known trade-offs").
 func httpDialer() *net.Dialer {
-	return &net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}
+	return &net.Dialer{
+		Timeout:   5 * time.Second,
+		KeepAlive: 30 * time.Second,
+		Control: func(network, address string, _ syscall.RawConn) error {
+			host, _, err := net.SplitHostPort(address)
+			if err != nil {
+				return err
+			}
+			// net.ParseIP rejects a zone suffix (fe80::1%eth0), so strip it first: a scoped address is still
+			// link-local, and leaving the zone in would make ParseIP return nil and let it through.
+			if i := strings.IndexByte(host, '%'); i >= 0 {
+				host = host[:i]
+			}
+			ip := net.ParseIP(host)
+			if ip != nil && (ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast()) {
+				return fmt.Errorf("link-local address %s is not allowed", ip)
+			}
+			return nil
+		},
+	}
 }
 
 // httpClient is shared by every run: a client per request drops the connection pool, and a retried node resolves the host
@@ -561,6 +708,22 @@ func httpRequestError(nr *flow.NodeResult, err error, timeoutSeconds int) error 
 		return failf(nr, flow.ErrCodeTimeout, "request timed out")
 	}
 	return failf(nr, flow.ErrCodeConnection, err.Error())
+}
+
+// httpReadError classifies a failure while reading the response body or the SSE stream. The node-level timeout
+// stays armed until the body is consumed, so a slow body / stream that reaches the deadline reports timeout -
+// the same code a timeout before the headers reports - and on_error.retry.codes: ["timeout"] covers both.
+func httpReadError(nr *flow.NodeResult, execCtx *flow.ExecContext, reqCtx context.Context, err error, timeoutSeconds int, prefix string) error {
+	deadline := errors.Is(err, context.DeadlineExceeded) || (reqCtx != nil && errors.Is(reqCtx.Err(), context.DeadlineExceeded))
+	if deadline {
+		// A run-level deadline ends the child context too; only name the configured seconds when the run is still
+		// live, which means the node's own timeout is what fired.
+		if timeoutSeconds > 0 && (execCtx == nil || execCtx.StdCtx == nil || execCtx.StdCtx.Err() == nil) {
+			return failf(nr, flow.ErrCodeTimeout, fmt.Sprintf("%s: request timed out after %ds", prefix, timeoutSeconds))
+		}
+		return failf(nr, flow.ErrCodeTimeout, fmt.Sprintf("%s: request timed out", prefix))
+	}
+	return failf(nr, flow.ErrCodeConnection, fmt.Sprintf("%s: %v", prefix, err))
 }
 
 // determineResponseMode decides the response mode

@@ -170,7 +170,7 @@ func defaultNodeConfig(typ string, newID func() string) map[string]any {
 			"status":          map[string]any{"type": "number", "description": "HTTP status code"},
 			"headers":         map[string]any{"type": "string", "description": "Response headers"},
 			"body":            map[string]any{"type": "string", "description": "Response body"},
-			"sse_events":      map[string]any{"type": "array[string]", "description": "SSE event list"},
+			"sse_events":      map[string]any{"type": "array[object]", "description": "SSE event list"},
 			"stream_finished": map[string]any{"type": "boolean", "description": "Whether streaming finished"},
 		}}
 	case "mcp", "rpc":

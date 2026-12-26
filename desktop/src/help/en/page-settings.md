@@ -2,14 +2,22 @@
 
 The left side is the section navigation; the search box at the top jumps to a setting and highlights it.
 
-## The twelve sections
+## The thirteen sections
 
 LLM configuration, MCP connection (outbound), RPC connection (outbound), MCP authentication (inbound), RPC
 authentication (inbound), service credentials, user management, global variables, tenant quota, flow
-runtime parameters, agent runtime parameters, agent permissions.
+runtime parameters, agent runtime parameters, agent permissions, audit log.
 
 "Outbound" is us calling someone else's service; "inbound" is how others authenticate when calling us —
 two directions, not to be mixed up.
+
+## Audit log
+
+Read-only trail of management changes in this tenant: who, when, which action, target and result, with
+before/after JSON snapshots for high-risk actions (users, quotas, settings, endpoints, assets, LLM providers).
+Passwords, API keys, tokens and secrets are masked before they reach the table; generic mutations are still
+recorded by the request middleware, so an entry exists even when a handler has no explicit snapshot. Filter by
+date range, action prefix, actor id or result, and click a row to see the before/after detail.
 
 ## Global variables
 
@@ -67,6 +75,13 @@ Tenant-level, shared by MCP and RPC. This is the only place an API key is create
 A new binding starts as "restricted to a set of endpoints, with no target chosen" — unless you click
 Configure and tick targets, the key **cannot reach any endpoint**. Granting an external credential a super
 agent endpoint hands over tenant management; do not select everything out of convenience.
+
+## Tenant quota
+
+The tenant quota section edits the tenant-level resource ceilings, including the three LLM limits (daily tokens,
+monthly tokens and calls per minute). They are tenant defaults; per-user overrides live in each user's quota
+dialog and can only tighten the tenant value. The LLM usage ledger itself is not here — open Running → LLM usage
+to see consumption and the breakdown.
 
 ## LLM configuration
 

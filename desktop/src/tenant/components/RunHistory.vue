@@ -219,6 +219,12 @@
             </template>
           </el-table-column>
         </el-table>
+        <div class="rh-trace-toggle">
+          <el-button size="small" link type="primary" @click="showTrace = !showTrace">
+            {{ showTrace ? $t('running.trace.hide') : $t('running.trace.show') }}
+          </el-button>
+        </div>
+        <RunTrace v-if="showTrace && detail.run.id" :run-id="detail.run.id" />
       </div>
     </HistoryDetailPanel>
   </div>
@@ -230,6 +236,7 @@ import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete } from '@element-plus/icons-vue'
 import HistoryDetailPanel from './HistoryDetailPanel.vue'
+import RunTrace from './RunTrace.vue'
 import adminApi from '@/tenant/config/admin.js'
 import { api } from '@/tenant/config/api.js'
 import { readJson } from '@/net/client.js'
@@ -304,6 +311,7 @@ const loadingMore = ref(false)
 const offset = ref(0)
 
 const detailVisible = ref(false)
+const showTrace = ref(false)
 const detail = ref(null)
 
 // Why a run stopped early: nothing extra is stored for it - a successful exit node in the record is the evidence, the same
@@ -450,6 +458,7 @@ const loadMore = async () => {
 
 const openDetail = async (row) => {
   detail.value = null
+  showTrace.value = false
   detailVisible.value = true
   try {
     const data = await api.request(adminApi.flows.run(row.flow_id, row.id))

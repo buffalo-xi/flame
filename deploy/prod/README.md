@@ -95,8 +95,8 @@ deploy/prod/
 │  ├─ build.sh  images.sh           products and images (images.sh also does push, and save/load for offline delivery)
 │  ├─ release.sh                    one command: products + images + both tarballs + SHA256SUMS
 │  ├─ install.sh                    preflight (mode-aware: nsjail included), placement, rendering + nexus.yaml, units
-│  ├─ rootfs.sh                     nsjail: export an image into /opt/flame/rootfs/<tag> (+ /dev nodes, self-proof)
-│  ├─ migrate.sh  migrate-apply.sh  platform SQL (ordered list, `--check` compares the file set)
+│  ├─ rootfs.sh                     nsjail: export an image into /opt/flame/rootfs/<tag> (+ /dev nodes, root dir group/mode per host shape, self-proof)
+│  ├─ migrate.sh  migrate-apply.sh  platform SQL in filename order, tracked in platform.schema_migrations (`--check` lists pending / drift)
 │  ├─ bootstrap.sh  smoke.sh        one-shot seed (+ v1 backfill) / end-to-end call with a real answer
 │  └─ dev-up.sh                     the local trial: up, seed, executor; --smoke adds the end-to-end check
 ├─ env/flame.env.example            every variable, what it is for, and what breaks when it changes
@@ -133,7 +133,7 @@ deploy/prod/
 ./scripts/install.sh --tag v2026.12.01 --registry ghcr.io/acme/flame
 
 flame up -d consul postgres redis litellm          # data plane first
-./scripts/migrate.sh                               # platform SQL, in dependency order
+./scripts/migrate.sh                               # platform SQL, in filename order (only unapplied scripts run)
 flame --profile jobs run --rm bootstrap             # plat + user01 + t0 + capabilities + API key
 systemctl start flame-sandboxd flame-browserd      # the bare executors
 flame up -d                                        # application plane
@@ -172,8 +172,9 @@ flame up -d                                        # application plane
   (`TODO(provision)` in `scripts/bootstrap.sh`): a tenant created later from the console still needs it once.
 - `bootstrap` is still compiled from `nexus/cmd/seedpoc` and installed under the production name
   (`images/nexus.Dockerfile` has the note). Behaviour matches the documented contract; the rename is pending.
-- There is no `schema_migrations` table and no tenant-schema upgrade tool: platform SQL is idempotent and
-  applied in a fixed order, tenant schemas are not migrated at all. Tracked in `deployment.md` §11.
+- Platform SQL is tracked in `platform.schema_migrations` (filename + sha256) and applied in numeric filename order.
+  This major version ships only a fresh baseline (`001_platform.sql` + `002_seed.sql`) and a tenant template; databases
+  from earlier versions are recreated, not upgraded.
 - No drain endpoint: stopping `sandboxd` closes its pooled containers, stopping `browserd` loses that node's
   sessions. Maintenance is "low peak, then wait for the idle timeout".
 - Tier 3 (containers on separate machines) has artifacts but has not been verified end to end; the runbook's

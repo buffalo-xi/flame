@@ -1,6 +1,6 @@
 # Asset marketplace
 
-Four tabs: local market, remote market, my assets, install history.
+Five tabs: local market, remote market, received shares, my assets, install history.
 
 ## What installing an asset does
 
@@ -26,10 +26,37 @@ Top right, "List asset": pick a type (skill / custom tool / agent / flow), then 
   tenants' local market once the platform approves them.
 - Listing and delisting are marketplace actions: **delisting does not affect copies already installed**.
 
+### Targeted (one-shot) shares
+
+In the listing dialog, choose "Send to one tenant (one-shot)" instead of listing to the market:
+
+- pick the target tenant from the active-tenant list or type its schema by hand (and optionally
+  select one or more management users of that tenant to be notified, plus a note);
+- only the target tenant can see the asset — other tenants cannot — and platform review still applies;
+- every management user of the target tenant can see it in **Received shares** (and in the local market); naming a
+  user only decides who gets the reminder;
+- the **first successful install** claims the share: the asset is delisted from the market immediately and the
+  offer turns into history. The listing row, snapshot and install record are kept;
+- if the install fails (for example a name clash waiting for overwrite confirmation), the share stays claimable;
+- the sender can **cancel an unclaimed share** from My assets (delist); once claimed it can no longer be cancelled;
+- to share again later, list the asset again (that creates a new snapshot and a new offer).
+
+## Received shares
+
+Lists targeted shares addressed to this tenant (tenant-wide ones plus the ones addressed to you). Each card shows
+the sender tenant/user, the note, and whether it is still available, already claimed, or no longer available.
+Opening the tab marks available offers read.
+
+Every message can be deleted. Deleting a still-available share **ends the share**: the asset is delisted at once
+and the sender sees that you deleted it (who and when); you can no longer install it. Deleting a claimed or
+unavailable message only removes it from this inbox - the install record and the sender's view stay unchanged.
+
 ## My assets
 
-Lists what you have listed. Pending entries can be withdrawn; unlisted ones can be deleted; **a listed
-entry can only be delisted by the platform**, you cannot delete it yourself.
+Lists what you have listed. Pending entries can be withdrawn; unlisted ones can be deleted. A listed
+entry can be delisted by your own tenant: it leaves the market, copies already installed elsewhere are
+not affected, and listing it again follows the normal review policy. Deleting a listed entry directly
+is refused - delist it first (or wait until a targeted share is claimed / cancelled).
 
 ## The remote market
 

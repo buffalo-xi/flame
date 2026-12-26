@@ -88,8 +88,8 @@ deploy/prod/
 │  ├─ build.sh  images.sh           产物与镜像（images.sh 另有 push，以及 save/load 做离线交付）
 │  ├─ release.sh                    一条命令：产物 + 镜像 + 两个 tar + SHA256SUMS
 │  ├─ install.sh                    前置检查（按 mode 判断，含 nsjail）、落位、渲染 + nexus.yaml、装 unit、导入镜像
-│  ├─ rootfs.sh                     nsjail：把镜像导出成 /opt/flame/rootfs/<tag>（含设备节点与自证）
-│  ├─ migrate.sh  migrate-apply.sh  平台 SQL（固定顺序，--check 校验文件集合）
+│  ├─ rootfs.sh                     nsjail：把镜像导出成 /opt/flame/rootfs/<tag>（含设备节点、按宿主形态设根目录属组/模式、自证）
+│  ├─ migrate.sh  migrate-apply.sh  按文件名顺序执行平台 SQL，记录在 platform.schema_migrations（--check 列出待执行 / 校验和不一致）
 │  ├─ bootstrap.sh  smoke.sh        一次性种子（含 v1 回填）/ 端到端调用并断言拿到回答
 │  └─ dev-up.sh                     本机试跑：拉起、种子、执行器；--smoke 另外跑端到端自检
 ├─ env/flame.env.example            每个变量的用途与改坏的后果
@@ -126,7 +126,7 @@ deploy/prod/
 ./scripts/install.sh --tag v2026.12.01 --registry ghcr.io/acme/flame
 
 flame up -d consul postgres redis litellm          # 先起数据面
-./scripts/migrate.sh                               # 平台 SQL，按依赖序
+./scripts/migrate.sh                               # 平台 SQL，按文件名顺序（只执行未应用过的脚本）
 flame --profile jobs run --rm bootstrap             # plat + user01 + t0 + 能力 + API key
 systemctl start flame-sandboxd flame-browserd      # 两个裸跑执行器
 flame up -d                                        # 再起应用面
@@ -161,8 +161,8 @@ flame up -d                                        # 再起应用面
   租户仍需要补这一次。
 - `bootstrap` 仍由 `nexus/cmd/seedpoc` 编译、以正式名字安装（`images/nexus.Dockerfile` 里有说明）。行为已符合
   文档契约，待做的是重命名。
-- 没有 `schema_migrations` 表，也没有租户 schema 升级工具：平台 SQL 靠幂等与固定顺序，租户 schema 完全不迁移。
-  见 `deployment.zh.md` §11。
+- 平台 SQL 记录在 `platform.schema_migrations`（文件名 + sha256），按数字前缀文件名顺序执行。本大版本只提供全新基线
+  （`001_platform.sql` + `002_seed.sql`）与租户模板；旧版本数据库需重建，不做原地升级。
 - 没有 drain 端点：停 `sandboxd` 会关掉它的复用容器，停 `browserd` 会丢该节点的浏览器会话。维护窗口只能是
   "低峰 + 等空闲超时"。
 - 第 3 档（容器分机）有产物但未端到端验证，边界见运行手册的"已知缺口"。

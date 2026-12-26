@@ -17,9 +17,23 @@ package platform
 import (
 	pauth "flame/nexus/platform/auth"
 	"flame/nexus/platform/handler"
+	"flame/nexus/shared/audit"
 
 	"github.com/gin-gonic/gin"
 )
+
+// platformAuditActor extracts the platform identity for the shared audit middleware.
+func platformAuditActor(c *gin.Context) (audit.Actor, bool) {
+	info, ok := pauth.FromContext(c)
+	if !ok || info == nil {
+		return audit.Actor{}, false
+	}
+	kind := audit.ActorPlatform
+	if info.Role != "admin" {
+		kind = audit.ActorPlatform
+	}
+	return audit.Actor{Kind: kind, ID: info.ID, Name: info.Name}, true
+}
 
 // SetupRoutes mounts the platform routes (the caller already adds the /platform prefix).
 func SetupRoutes(r *gin.RouterGroup) {
@@ -28,7 +42,7 @@ func SetupRoutes(r *gin.RouterGroup) {
 
 	// Platform identity is enough (an administrator and a user can both reach their own information surface)
 	self := r.Group("")
-	self.Use(pauth.PlatformAuthMiddleware())
+	self.Use(pauth.PlatformAuthMiddleware(), audit.Middleware(platformAuditActor))
 	{
 		self.GET("/me", handler.Me)
 		self.GET("/me/tenants", handler.MyTenants)
@@ -67,7 +81,7 @@ func SetupRoutes(r *gin.RouterGroup) {
 
 	// Platform administrators only: tenant management + platform user management
 	admin := r.Group("")
-	admin.Use(pauth.PlatformAuthMiddleware(), pauth.RequirePlatformAdmin())
+	admin.Use(pauth.PlatformAuthMiddleware(), pauth.RequirePlatformAdmin(), audit.Middleware(platformAuditActor))
 	{
 		// Cross-tenant asset distribution (platform.shared_assets): review / delist / visibility.
 		// It governs but never transfers - packing and installing both happen on the tenant side (admin/share); nothing here
@@ -183,6 +197,17 @@ func SetupRoutes(r *gin.RouterGroup) {
 		admin.GET("/runtime/sandbox", handler.RuntimeSandbox)
 		admin.GET("/runtime/browser", handler.RuntimeBrowser)
 		admin.GET("/runtime/runs", handler.RuntimeRuns)
+
+		// LLM usage ledger overview + retention settings / tenant purge permission / manual purge
+		admin.GET("/llm-usage/summary", handler.LLMUsageSummary)
+		admin.GET("/llm-usage/settings", handler.GetLLMUsageSettings)
+		admin.PUT("/llm-usage/settings", handler.SetLLMUsageSettings)
+		admin.PUT("/llm-usage/tenants/:schema/purge", handler.SetLLMUsagePurgePermission)
+		admin.POST("/llm-usage/purge/preview", handler.LLMUsagePurgePreview)
+		admin.POST("/llm-usage/purge", handler.LLMUsagePurge)
+
+		admin.GET("/audit", handler.ListAudit)
+		admin.GET("/audit/:id", handler.GetAudit)
 
 		admin.GET("/users", handler.ListUsers)
 		// The tenants under one user (the "tenants under this name" block of the detail card; the static segment has a password

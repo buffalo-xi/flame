@@ -26,7 +26,7 @@ import (
 // it only changed the default and is a different thing from the emergency stop, and keeping both in one table left
 // administrators unable to tell "I turned it off" from "it was never there", or even mistook it for a master switch.
 //
-// The DDL lives in nexus/platform/sql/tenant_capabilities.sql and capability_gates.sql; the resolution logic in
+// The DDL lives in nexus/platform/sql/001_platform.sql; the resolution logic in
 // shared/capabilitypolicy.
 // Why there is no tenant-side switch: a capability has no tenant configuration surface such as "which implementation / key",
 // so a second-level switch would have no force.

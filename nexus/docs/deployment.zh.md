@@ -224,7 +224,7 @@ deploy/prod/
 │  ├─ build.sh     images.sh           交叉编译 + 四个镜像；images.sh 另有 push，以及 save / load 做离线交付
 │  ├─ release.sh                       唯一入口：产物、镜像、两个 tar 与 SHA256SUMS 一次落到同一目录
 │  ├─ install.sh                       前置检查（--check）、落 release、渲染配置、装 unit、导入镜像
-│  ├─ migrate.sh   migrate-apply.sh    宿主编排作业 / 容器内按依赖序执行 SQL（--check 校验文件集合）
+│  ├─ migrate.sh   migrate-apply.sh    宿主编排作业 / 容器内按文件名顺序执行 SQL（--check 列出待执行并校验校验和）
 │  ├─ bootstrap.sh health.sh           一次性种子作业（种子后回填 v1）/ 13 节验收检查
 │  ├─ smoke.sh                        端到端：登录→配模型→发布→暴露→用 API key 调一次，断言回答里含发出的串
 │  └─ dev-up.sh                       本机试跑：拉起、种子、本机 sandboxd、应用面；down/purge/status/logs
@@ -236,8 +236,8 @@ deploy/prod/
 - **没有 `images/sandbox.Dockerfile`**：沙箱镜像直接用 `sandboxd/Dockerfile`，只有一份构建定义。它 `COPY
   bin/codehost-linux`，所以 `build.sh` 先把 codehost 放进那个构建上下文。
 - **没有 `sql -> ../../nexus/platform/sql` 软链**：软链在 Windows 检出与打包时都不可靠。`build.sh` 把
-  `nexus/platform/sql` 复制到 `out/sql`，`migrate-apply.sh` 里的执行清单与 `scripts/verify-sql.ps1` 逐字对齐，
-  `--check` 要求文件集合**相等**——唯一真相仍在仓库那一处。
+  `nexus/platform/sql` 复制到 `out/sql`；文件名数字前缀就是执行顺序，并与每个文件的 sha256 一起记录在
+  `platform.schema_migrations`，`migrate-apply.sh` 与 `verify-sql.ps1` 都按目录排序遍历，不再维护任何清单。
 - **没有 `90-admin.sql`**：平台管理员 `plat` 由 `bootstrap` 作业创建（`seedpoc` 的 `ensurePlatformUser` 用同一套
   bcrypt 写入），而不是 migrate 末尾追加一段 SQL。这样 `FLAME_ADMIN_PASSWORD` 才真的生效：SQL 里的哈希是常量，
   先由 SQL 建号会让种子作业永远"已存在、不改口令"。
@@ -266,7 +266,9 @@ deploy/prod/
 两种模式因此不可能漂移。导出过程有两件事不会跟过来——`docker export` 不带设备节点，所以 `/dev/null`、`/dev/zero`、
 `/dev/random`、`/dev/urandom`、`/dev/tty` 必须用 `mknod` 建出来；缺了它们 nsjail 能起，但第一次 exec 就失败，表现为
 "该语言不可用"而不是"坏了"。建完后设 `read_only_rootfs: true`：一个运行期能被改的 rootfs，就是一个会悄悄偏离镜像的
-rootfs。配方与自证命令见运行手册 §5.3。
+rootfs。根目录的属组/模式随宿主形态：setuid 的 nsjail 生效时是 `root:root 0755`；setuid 不生效时（WSL2 / `nosuid`，
+WSL 里只支持 WSL2）是组 `1000`（`flame` 用户的组）、模式 `0775`——非特权 nsjail 以 uid 1000 在那里创建挂载点；
+`rootfs.sh` 每次导出都会钉死，`--check` 会校验。配方与自证命令见运行手册 §5.3。
 
 Docker 侧的持久状态：`flame-pg`、`flame-redis`、`flame-consul` 三个命名卷，以及 `flame-net` 网络。`flame-consul`
 只存服务目录，丢卷等价于重装：执行器注册是周期性的，会自己回来。
@@ -328,7 +330,7 @@ Docker 侧的持久状态：`flame-pg`、`flame-redis`、`flame-consul` 三个�
 |---|---|---|
 | `mode` | `docker` | `nsjail` |
 | 运行时来源 | `docker.image: flame/sandbox:<ver>` | `nsjail.rootfs: /opt/flame/rootfs/<ver>` |
-| 宿主依赖 | dockerd + docker CLI | nsjail（setuid root） |
+| 宿主依赖 | dockerd + docker CLI | nsjail（setuid root）；setuid 不生效的机器（WSL2 / `nosuid`；WSL1 不支持）上以非特权 user namespace 运行，rootfs 根目录需要组 `1000` 模式 `0775`（§5.2、运行手册 §5.3） |
 | 出网 | `docker.network: bridge` | 需要 `--disable_clone_newnet` 才能 egress；**`/v1/code` 两种模式下都断网**（约束 7） |
 | 解释器名 | 来自镜像，走镜像自己的 PATH 解析 `lua` / `python` | rootfs 同源，名字也在，但解析必须跟随 **rootfs 内部**的符号链接（`/usr/local/bin/lua` → `/usr/bin/lua5.4`，绝对目标）；在宿主机上 `stat` 只会看到悬空链接，名字原样传给 nsjail，表现为"语言不可用，exit 255" |
 | 池化 | L2 容器复用 | 只有 L3（jail 与解释器同生共死） |
@@ -430,19 +432,19 @@ SQL → 种子 → 执行器 → 应用面），把它塞进一个脚本等于�
 | 镜像齐全 | `docker image inspect flame/nexus:$FLAME_TAG` 等 | 容器起不来 |
 | 沙箱镜像 / rootfs | `docker image inspect flame/sandbox` / 目录存在 | 首次 exec 失败 |
 | Chromium 与字体 | `command -v chromium` | 浏览器工具报「不可用」 |
-| nsjail | `nsjail --version`、setuid 位、`/sys/fs/cgroup` 可写 | nsjail 模式不可用 |
+| nsjail | `stat -c %a /usr/local/bin/nsjail`（应为 4755）、`stat -fc %T /sys/fs/cgroup`（应为 cgroup2fs）、`./scripts/rootfs.sh --tag "$FLAME_TAG" --check`（nsjail 没有 `--version`） | nsjail 模式不可用 |
 | 端口 | 27001（+27443）+ 27081 / 27091（内网：网关与 Consul）+ 8500（内网） | 启动失败，或服务注册了却始终不健康 |
 | 证书（可选） | `/etc/flame/tls/*` 存在则启用 27443 | 不报错，按场景 A 运行 |
 | 内存 | 无浏览器 ≥ 6 GB，有浏览器 ≥ 10 GB | 负载下 OOM |
 
 宿主不再需要 `python3`、`psql`、PostgreSQL 或 Redis 的发行版包——它们都在镜像里。
 
-`migrate.sh --check` 复刻 PoC 的不变式：`nexus/platform/sql/` 的文件集合必须与执行清单完全相等。
+`migrate.sh --check` 列出待执行文件，并在已应用文件的校验和变化时报错；不再有手工维护的清单需要比对。
 
-其中两个迁移改变了「版本号」的含义，而且都无法补回过去：
+两条版本号规则已包含在租户基线中：
 
-- `flow_run_version.sql` 给 `flow_run_records` 加 `flow_version`。存量运行一律 NULL——当时没采集，按 `started_at` 猜是错的（同一天里版本就可能变过）。运行历史里这些行显示为「—」，不是 `v0`；
-- `entity_version_counter.sql` 给 `flows` / `agents` / `skills` / `custom_tools` 加 `last_version`，并从 `MAX(version)` 回填。此后发布单调递增，一个号不会再指两份内容。但**迁移之前**被删掉的号无法追溯：历史被删空的实体从 v1 重新开始。如果外部记录（发布单、审计）还引用着那一时期的号，只能手工抬高计数器 —— `UPDATE <schema>.flows SET last_version = N WHERE name = '...'` —— 这是唯一尊重它的办法。
+- `flow_run_records.flow_version` 记录该次运行实际执行的发布版本（NULL = 草稿运行）；运行历史将缺失值显示为「—」，而不是 `v0`；
+- `flows` / `agents` / `skills` / `custom_tools` 带 `last_version` 高水位计数。发布取 `last_version + 1`，即使最高版本被删除，一个号也不会指两份内容。如果外部记录（发布单、审计）还引用某个号，只能手工抬高计数器 —— `UPDATE <schema>.flows SET last_version = N WHERE name = '...'`。
 
 ### 7.2 首次启动的种子数据
 
@@ -450,7 +452,7 @@ SQL → 种子 → 执行器 → 应用面），把它塞进一个脚本等于�
 
 | schema | 种子内容 | 来源 |
 |---|---|---|
-| `platform` | 平台表结构、供应商预设（`llm_provider_presets` / `llm_presets_seed`）、限额默认值（`zz_limit_defaults`）、能力闸门（`capability_gates` / `plugin_gates` / `tenant_plugins`） | `nexus/platform/sql/*.sql` 按 `migrate-apply.sh` 的依赖序执行（与 `verify-sql.ps1` 同一份清单，`--check` 要求文件集合相等） |
+| `platform` | 平台表结构、供应商预设（`llm_provider_presets` / `llm_presets_seed`）、限额默认值（`zz_limit_defaults`）、能力闸门（`capability_gates` / `plugin_gates` / `tenant_plugins`） | `nexus/platform/sql/*.sql` 按文件名数字顺序执行，按文件名 + 校验和记录在 `platform.schema_migrations` |
 | `t0` | 租户表结构、物化到磁盘的定义域文件（`main` 的 `AGENT.md`、四个受保护技能）、预置的 LLM 供应商与模型（`DeepSeek` 空密钥、停用，`deepseek-flash`）、注册行、租户管理员、全部能力、API key | `docker compose run --rm bootstrap`，等价于 PoC 的 `seedpoc` |
 
 **`platform` 的表结构是纯 SQL，账号与 `t0` 必须是命令**——这不是取舍：t0 的 `AGENT.md` 与技能文件由
@@ -547,17 +549,20 @@ Chromium，`session lost` 是设计答案。没有 drain 端点，流程只能�
 ### 9.1 加一台沙箱节点
 
 ```bash
-1) 装 docker、把 /srv/flame/data 挂到同一路径（Consul 在第一台的容器里，本机不装 agent）
-2) 放 /srv/flame/bin/{sandboxd,codehost,nsjail}、导入 sandbox 镜像；nsjail 节点再跑
-   ./scripts/rootfs.sh --tag <tag>（每台执行器、每一代都要一份）
-3) 写 /etc/flame/sandboxd{,.env}，只改 registry.address（首台内网 IP:8500）；service_addr 留空即自动推导
-   （多网卡机器用 advertise_iface，或显式写本机内网 IP），service_id 默认已按地址唯一；开 ACL 时再加
-   CONSUL_HTTP_TOKEN
-4) 放行本机 27081：对首台（Consul 探测 `/healthz`）与网关所在节点可达；sandboxd 的 `listen` 必须是 0.0.0.0:27081
-5) systemctl enable --now flame-sandboxd
-6) 确认：curl -s "http://<首台内网IP>:8500/v1/health/service/sandboxd?passing=1" 里有本机地址，
+1) 装 docker、flame 用户（uid 1000）、同样的 /srv/flame/data 挂载（uid 1000），以及 /opt/flame/current/bin
+   （只要二进制——容器、compose 文件、SQL 都留在第一台；Consul 在第一台的容器里，本机不装 agent）
+2) 从第一台拷 /etc/flame/sandboxd.yaml（和 sandboxd.env），并让本机能拿到沙箱镜像——要么能访问 GHCR，要么
+   `./scripts/images.sh load --dir /srv/flame/dist`
+3) 仅 nsjail 节点：编译 nsjail 并以 setuid root 安装（§4.1），把 scripts/rootfs.sh 与 scripts/lib.sh 拷到一起，在
+   启动 unit 之前跑 `sudo ./scripts/rootfs.sh`（§4.4；tag 与命名空间来自本机的 /etc/flame/flame.env）。脚本同时
+   按本宿主形态设置 rootfs 根目录的属组/模式（§4.2）。每台执行器、每一代镜像都要一份
+4) 改 /etc/flame/sandboxd.yaml：只改 registry.address（首台内网 IP:8500）；service_addr 留空即自动推导（多网卡
+   机器用 advertise_iface，或显式写本机内网 IP），service_id 默认已按地址唯一；开 ACL 时再加 CONSUL_HTTP_TOKEN
+5) 放行本机 27081：对首台（Consul 探测 `/healthz`）与网关所在节点可达；sandboxd 的 `listen` 必须是 0.0.0.0:27081
+6) systemctl enable --now flame-sandboxd
+7) 确认：curl -s "http://<首台内网IP>:8500/v1/health/service/sandboxd?passing=1" 里有本机地址，
    且 `consul catalog services` 仍有 sandboxd（两台都在）
-7) 网关不改配置，下次拉取（≤5s）自动纳入
+8) 网关不改配置，下次拉取（≤5s）自动纳入
 ```
 
 ### 9.2 同机多进程（nexus / 网关）
@@ -749,7 +754,7 @@ rootfs / image），`registry.*` 不在其中；`browserd` / `sandboxg` / `brows
 | 4 | 容器 → 宿主执行器依赖 `host.docker.internal` | compose 与 `sandboxd.yaml` 两处配对，写进文档 | 配置 |
 | 5 | nginx 不跟随 `--scale` | `resolver` + 变量 `proxy_pass`，或扩缩容后重启 web | 配置 |
 | 6 | 无 drain 端点 | 流程权宜（低峰 + 等过期） | 代码 v2 |
-| 7 | 平台 SQL 无版本表 | `schema_migrations` + advisory lock | 代码 v2 |
+| 7 | 平台 SQL 已记录在 `schema_migrations` 中，并用 advisory 事务锁串行化（文件带数字前缀；修改已应用文件会被拒绝） | 已解决 | code |
 | 8 | 租户 schema 无升级机制 | `cmd/tenantmigrate`（`backfillversions` 是先例） | 代码 v2 |
 | 9 | 轮换 `FLAME_VALUE_KEY` 使已存密文全废 | 双 key 读、单 key 写 | 运维 |
 

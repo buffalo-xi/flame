@@ -20,13 +20,14 @@ import (
 
 	"flame/nexus/shared/config"
 	"flame/nexus/shared/db"
+	"flame/nexus/shared/tenants"
 
 	"github.com/google/uuid"
 
 	"github.com/lib/pq"
 )
 
-// Asset states (the same set as the CHECK in platform/sql/shared_assets.sql).
+// Asset states (the same set as the CHECK in platform/sql/001_platform.sql).
 const (
 	StatusDraft    = "draft"
 	StatusPending  = "pending"
@@ -463,6 +464,34 @@ func TenantDisplayName(schema string) string {
 		return schema
 	}
 	return name
+}
+
+// TenantOption is one selectable target tenant (schema + display name) for the targeted-share
+// dropdown.
+type TenantOption struct {
+	Schema      string
+	DisplayName string
+}
+
+// ActiveTenants lists active tenants except exclude (the caller's own tenant), ordered by schema.
+// It is only the input aid for the targeted-share picker: the write path re-validates the target
+// with tenants.IsActive, so a hand-typed schema is still checked there.
+func ActiveTenants(exclude string) ([]TenantOption, error) {
+	rows, err := db.DB.Query(`SELECT schema_name, COALESCE(display_name, '') FROM `+table("tenants")+
+		` WHERE status = $1 AND schema_name <> $2 ORDER BY schema_name`, tenants.StatusActive, strings.TrimSpace(exclude))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]TenantOption, 0, 8)
+	for rows.Next() {
+		var t TenantOption
+		if err := rows.Scan(&t.Schema, &t.DisplayName); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
 }
 
 // Install is one install record (asset-side information included, so a list can use it directly).

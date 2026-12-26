@@ -66,6 +66,9 @@ func respondTenantQuota(c *gin.Context, schema string) {
 			"max_flows":                 row.MaxFlows,
 			"max_session_storage_bytes": row.MaxSessionStorageBytes,
 			"max_user_sessions":         row.MaxUserSessions,
+			"max_llm_tokens_daily":      row.MaxLLMTokensDaily,
+			"max_llm_tokens_monthly":    row.MaxLLMTokensMonthly,
+			"max_llm_rpm":               row.MaxLLMRPM,
 		},
 		"system": gin.H{
 			"max_agents":                sysRow.MaxAgents,
@@ -73,6 +76,9 @@ func respondTenantQuota(c *gin.Context, schema string) {
 			"max_flows":                 sysRow.MaxFlows,
 			"max_session_storage_bytes": sysRow.MaxSessionStorageBytes,
 			"max_user_sessions":         sysRow.MaxUserSessions,
+			"max_llm_tokens_daily":      sysRow.MaxLLMTokensDaily,
+			"max_llm_tokens_monthly":    sysRow.MaxLLMTokensMonthly,
+			"max_llm_rpm":               sysRow.MaxLLMRPM,
 		},
 		"fallback": gin.H{
 			"max_agents":                fb.MaxAgents,
@@ -80,6 +86,9 @@ func respondTenantQuota(c *gin.Context, schema string) {
 			"max_flows":                 fb.MaxFlows,
 			"max_session_storage_bytes": fb.MaxSessionStorageBytes,
 			"max_user_sessions":         fb.MaxUserSessions,
+			"max_llm_tokens_daily":      fb.MaxLLMTokensDaily,
+			"max_llm_tokens_monthly":    fb.MaxLLMTokensMonthly,
+			"max_llm_rpm":               fb.MaxLLMRPM,
 		},
 		"effective": gin.H{
 			"max_agents":                eff.MaxAgents,
@@ -87,6 +96,9 @@ func respondTenantQuota(c *gin.Context, schema string) {
 			"max_flows":                 eff.MaxFlows,
 			"max_session_storage_bytes": eff.MaxSessionStorageBytes,
 			"max_user_sessions":         eff.MaxUserSessions,
+			"max_llm_tokens_daily":      eff.MaxLLMTokensDaily,
+			"max_llm_tokens_monthly":    eff.MaxLLMTokensMonthly,
+			"max_llm_rpm":               eff.MaxLLMRPM,
 		},
 	}, "")
 }

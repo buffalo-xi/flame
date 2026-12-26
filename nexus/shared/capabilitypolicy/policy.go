@@ -34,7 +34,7 @@
 // under the new one.
 //
 // Legacy note: before this table existed there were no platform rows, and the migration script backfills on
-// "was actually in use" (see nexus/platform/sql/tenant_capabilities.sql); otherwise exec/browser would stop
+// "was actually in use" (see nexus/platform/sql/001_platform.sql); otherwise exec/browser would stop
 // working for existing tenants immediately.
 package capabilitypolicy
 
@@ -148,7 +148,7 @@ func Snapshot(schema string) map[string]bool {
 		if strings.Contains(err.Error(), "does not exist") {
 			// Give an actionable clue when the rollout order was wrong (the table is missing), otherwise "execution
 			// refused" alone takes a long time to diagnose
-			hint = " - run nexus/platform/sql/tenant_capabilities.sql first"
+			hint = " - run nexus/platform/sql/001_platform.sql first"
 		}
 		xlog.Error("failed to read tenant capabilities schema=%s (treating everything as not granted): %v%s", schema, err, hint)
 		all = map[string]bool{}

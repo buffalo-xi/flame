@@ -21,6 +21,12 @@
       "record_write_failed": "文件已写入，但写入记录失败，请重试导入",
       "install_not_found": "安装记录不存在（可能已被删除）",
       "stale_build": "该资产刚被另一次上架覆盖，请刷新后重试",
+      "offer_claimed": "这份一次性分享已被领取或已下架",
+      "offer_invalid_target": "目标租户或用户无效：请检查租户名和对方的登录名",
+      "offer_note_too_long": "附言过长（最多 {limit} 个字符）",
+      "offer_not_found": "该分享不存在，或不是发给你的",
+      "offer_unavailable": "该分享已失效（已撤回、已被删除或已被新上架替代）",
+      "visibility_locked": "该上架是一次性定向分享：可见范围固定为接收方租户，不能在这里修改",
       "peer_not_available": "该远端市场未对你所在的租户开放",
       "package_required": "请选择要导入的资产包",
       "package_too_large": "资产包超过上传上限（{limit_mb} MiB）",
@@ -28,6 +34,9 @@
       "invalid_package": "资产包校验失败：内容不完整或已损坏",
       "kind_mismatch": "这是 {kind} 的资产包，不能作为 {want} 导入",
       "overwrite_unsupported": "{kind}暂不支持覆盖导入：同名时会给出建议名，改名后重试即可"
+    },
+    "audit": {
+      "not_found": "审计记录不存在"
     },
     "tool": {
       "has_release": "v{version} 仍在线上，删除会让正式调用立刻拿不到这个工具。请先在版本面板「取消发布」，再删除。",
@@ -127,7 +136,9 @@
       "gateway_model_required": "网关模型名（gateway_model）不能为空，请填写后再启用",
       "gateway_model_taken": "网关模型名 {name} 已被其它启用中的模型使用，会导致路由歧义，请换一个",
       "no_default_model": "还没有配置默认模型：先在「模型」里添加一个模型并设为默认，再开始对话",
-      "default_model_not_enabled": "默认模型还没有启用（它还没有网关模型 ID，即没配置到网关），先在「模型」里启用它再开始对话"
+      "default_model_not_enabled": "默认模型还没有启用（它还没有网关模型 ID，即没配置到网关），先在「模型」里启用它再开始对话",
+      "purge_not_allowed": "平台已禁止本租户清理 LLM 用量记录",
+      "purge_range_invalid": "该时间范围内没有可清理的完整日期（只能清理当前 UTC 月份之前的完整日）"
     },
     "user": {
       "password_too_long": "密码过长，请缩短后重试。",
@@ -238,6 +249,8 @@
       "skill_limit_reached": "技能数量已达上限（{used}/{limit}），请先删除不再使用的技能",
       "flow_limit_reached": "工作流数量已达上限（{used}/{limit}），请先删除不再使用的工作流",
       "invalid_value": "{field} 只能是 -1（不限制）或非负数",
+      "llm_tokens_exceeded": "LLM token 配额已用完（{scope}：{used}/{limit}）",
+      "llm_rate_limited": "LLM 每分钟调用次数超限（{scope}：上限 {limit}）",
       "self_lockout": "不能把自己的配额 {field} 设为 0（会把自己锁成只读，且自己再改不回来）",
       "exceeds_tenant_limit": "{field} 不能超过租户上限（{limit}）",
       "exceeds_system_limit": "{field} 不能超过系统限额（{limit}）"

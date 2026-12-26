@@ -21,6 +21,12 @@
       "record_write_failed": "Files were written but the record could not be saved; retry the import",
       "install_not_found": "Install record not found (it may have been deleted)",
       "stale_build": "This asset was just overwritten by another listing; refresh and retry",
+      "offer_claimed": "This one-time share has already been claimed (or taken down)",
+      "offer_invalid_target": "The target tenant or user is invalid: check the tenant name and the user's login name",
+      "offer_note_too_long": "The note is too long (limit {limit} characters)",
+      "offer_not_found": "This share offer does not exist or is not addressed to you",
+      "offer_unavailable": "This share is no longer available (cancelled, deleted by the recipient, or superseded)",
+      "visibility_locked": "This listing is a one-time targeted share: its visibility is fixed to the recipient tenant and cannot be changed here",
       "peer_not_available": "This remote market is not available to your tenant",
       "package_required": "Choose an asset package to import",
       "package_too_large": "Asset package exceeds the upload limit ({limit_mb} MiB)",
@@ -28,6 +34,9 @@
       "invalid_package": "Asset package validation failed: the content is incomplete or corrupted",
       "kind_mismatch": "This is a {kind} package and cannot be imported as {want}",
       "overwrite_unsupported": "{kind} packages do not support overwrite import yet; a suggested name is provided instead"
+    },
+    "audit": {
+      "not_found": "Audit entry not found"
     },
     "tool": {
       "has_release": "v{version} is still live, so deleting it would make production calls lose this tool immediately. Unrelease it in the version panel first, then delete.",
@@ -127,7 +136,9 @@
       "gateway_model_required": "gateway_model must not be empty; fill it in before enabling.",
       "gateway_model_taken": "gateway_model {name} is already used by another enabled model, which makes routing ambiguous. Use a different one.",
       "no_default_model": "No default model is configured: add a model and mark it as the default before chatting",
-      "default_model_not_enabled": "The default model is not enabled (it has no gateway ID because it was never provisioned): enable it before chatting"
+      "default_model_not_enabled": "The default model is not enabled (it has no gateway ID because it was never provisioned): enable it before chatting",
+      "purge_not_allowed": "The platform has disabled LLM usage cleanup for this tenant",
+      "purge_range_invalid": "No complete days before the current UTC month can be purged in this range"
     },
     "user": {
       "password_too_long": "The password is too long; shorten it and try again.",
@@ -238,6 +249,8 @@
       "skill_limit_reached": "The skill limit is reached ({used}/{limit}). Delete a skill you no longer use and try again.",
       "flow_limit_reached": "The workflow limit is reached ({used}/{limit}). Delete a workflow you no longer use and try again.",
       "invalid_value": "{field} must be -1 (unlimited) or a non-negative number",
+      "llm_tokens_exceeded": "LLM token quota exceeded ({scope}: {used}/{limit})",
+      "llm_rate_limited": "Too many LLM calls per minute ({scope}: limit {limit})",
       "self_lockout": "You cannot set your own quota {field} to 0; you would lock yourself into read-only mode",
       "exceeds_tenant_limit": "{field} cannot exceed the tenant limit ({limit})",
       "exceeds_system_limit": "{field} cannot exceed the system limit ({limit})"

@@ -16,6 +16,7 @@ import (
 	"flame/nexus/service/agent/toolgrant"
 	"flame/nexus/service/agent/tools"
 	"flame/nexus/service/llm/gateway"
+	"flame/nexus/service/llm/meter"
 	"flame/nexus/shared/agentconfig"
 	"flame/nexus/shared/auth"
 	"flame/nexus/shared/browserinfo"
@@ -28,6 +29,7 @@ import (
 	"flame/nexus/shared/paths"
 	"flame/nexus/shared/repository/agentruns"
 	llmmodels "flame/nexus/shared/repository/llmmodels"
+	"flame/nexus/shared/repository/runtrace"
 	"flame/nexus/shared/repository/sessionrecords"
 	"flame/nexus/shared/repository/sessions"
 	"flame/nexus/shared/repository/toolgrants"
@@ -75,6 +77,9 @@ type agentImpl struct {
 	toolCtx  *tools.Context
 	toolDefs []gateway.ToolDef
 	modelIn  gateway.ModelInput
+	// Pricing snapshot of the default model (per 1M tokens; 0 = not configured) for the usage meter.
+	modelInputPrice  float64
+	modelOutputPrice float64
 
 	// declinedRefs are the tool dependencies the activated skills declared but the run does not have (see
 	// toolgrant.DeclinedRef). Filled by refreshToolDefs, rendered by capabilityNotes.
@@ -315,6 +320,8 @@ func newAgentImpl(instance *models.Agent, schema string, arguments map[string]an
 		Temperature:   temperature,
 		TopP:          topP,
 	}
+	a.modelInputPrice = model.InputPrice.Float64()
+	a.modelOutputPrice = model.OutputPrice.Float64()
 
 	// A "/name args" invocation picked by the user in the chat window: rewrite the message and pre-activate the skill before
 	// the first tool resolution, so the tools it declares are already declared to the model (see applyCommand). A run without
@@ -645,7 +652,7 @@ func (a *agentImpl) Stream(parent context.Context) error {
 	}
 
 	// The round cap comes from platform.agent_configs (code fallback 80). Reaching it ends the run - it is the only guard against an
-	// endless loop, which is why the configuration side never accepts -1 (see nexus/platform/sql/agent_configs.sql).
+	// endless loop, which is why the configuration side never accepts -1 (see nexus/platform/sql/001_platform.sql).
 	for i := 0; i < a.limits.MaxIterations; i++ {
 		// A new skill was activated this round -> recompute the tool set: after use_skill, the next inference sees the tools it declares.
 		// The database is only read when something changed (ConsumeSkillsDirty resets the flag), so ordinary rounds cost nothing extra.
@@ -715,7 +722,23 @@ func (a *agentImpl) Stream(parent context.Context) error {
 
 			started := time.Now()
 			result, execErr := tools.ExecuteTool(ctx, a.toolCtx, tc.Name, tc.Args)
+			ended := time.Now()
 			toolOut := marshalToolResult(result, execErr)
+			// Persist the tool-call span for the run trace (best effort; a trace write never affects the run).
+			spanStatus := "ok"
+			errMsg := ""
+			if execErr != nil {
+				spanStatus = "error"
+				errMsg = execErr.Error()
+			}
+			var spanOut any = result
+			if execErr != nil {
+				spanOut = nil
+			}
+			if terr := runtrace.InsertToolSpan(a.schema, a.toolCtx.RunID, tc.ID, tc.Name, spanStatus,
+				started, ended, tc.Args, spanOut, "", errMsg, map[string]any{"agent": a.instance.Name}); terr != nil {
+				xlog.Error("[TRACE] failed to save tool span run=%s tool=%s: %v", a.toolCtx.RunID, tc.Name, terr)
+			}
 
 			a.pushEvent(core.Event{
 				Type: core.EventToolResult, CallID: tc.ID, Tool: tc.Name,
@@ -755,7 +778,22 @@ func (a *agentImpl) Stream(parent context.Context) error {
 // the round ends.
 // It returns the accumulated content and the tool call list (no tool calls means the final answer).
 func (a *agentImpl) streamOnce(ctx context.Context, messages []gateway.Message) (string, []gateway.ToolCall, error) {
-	ch, err := gateway.Current.Stream(ctx, a.modelIn, messages, a.toolDefs)
+	info := meter.CallInfo{
+		Schema:      a.schema,
+		Source:      "agent",
+		ModelID:     a.modelIn.ID,
+		ModelName:   a.modelIn.Name,
+		InputPrice:  a.modelInputPrice,
+		OutputPrice: a.modelOutputPrice,
+	}
+	if c := a.toolCtx; c != nil {
+		info.UserID = c.UserID
+		info.RunID = c.RunID
+		info.SessionID = c.SessionID
+		info.AgentID = c.AgentID
+		info.AgentName = c.AgentName
+	}
+	ch, err := meter.Stream(ctx, info, a.modelIn, messages, a.toolDefs)
 	if err != nil {
 		return "", nil, err
 	}

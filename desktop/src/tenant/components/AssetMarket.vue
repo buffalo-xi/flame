@@ -1,5 +1,5 @@
 <template>
-  <div class="asset-market">
+  <div class="asset-market" ref="marketRootRef">
     <!-- 头部：主 tab（市场 / 我的资产 / 安装记录）+ 右侧刷新与上架 -->
     <div class="am-header">
       <div class="am-tabs">
@@ -14,6 +14,12 @@
           <el-icon><Connection /></el-icon>
           {{ t('assetMarket.tabRemote') }}
           <span class="am-count">({{ remoteCount }})</span>
+        </button>
+        <button class="am-tab" :class="{ active: tab === 'offers' }" @click="switchTab('offers')">
+          <el-icon><Promotion /></el-icon>
+          {{ t('assetMarket.tabOffers') }}
+          <span class="am-count">({{ offers.length }})</span>
+          <span v-if="offerUnread" class="am-unread">{{ offerUnread }}</span>
         </button>
         <button class="am-tab" :class="{ active: tab === 'mine' }" @click="switchTab('mine')">
           <el-icon><Upload /></el-icon>
@@ -33,7 +39,7 @@
           <el-icon><Refresh /></el-icon>
           {{ t('assetMarket.refresh') }}
         </el-button>
-        <el-button size="small" type="primary" @click="openListing">
+        <el-button size="small" type="primary" class="am-list-new-btn" @click="openListing">
           <el-icon><Plus /></el-icon>
           {{ t('assetMarket.listNew') }}
         </el-button>
@@ -244,6 +250,44 @@
         </div>
       </div>
 
+      <!-- ===== Received shares (one-shot targeted shares) ===== -->
+      <div v-show="tab === 'offers'" class="am-pane">
+        <div class="am-tip">{{ t('assetMarket.offersTip') }}</div>
+        <el-empty v-if="!offers.length" :description="t('assetMarket.offersEmpty')" />
+        <div v-else class="am-cards">
+          <div v-for="o in offers" :key="o.id" class="am-card">
+            <div class="am-card-title">
+              <span class="am-kind" :class="'am-kind--' + (o.asset?.kind || o.kind || '')">{{ kindLabel(o.asset?.kind || o.kind) }}</span>
+              <span class="am-name" :title="o.asset?.display_name || o.asset?.name">{{ o.asset?.display_name || o.asset?.name || o.asset_id }}</span>
+              <span v-if="o.build" class="am-ver">v{{ o.build }}</span>
+            </div>
+            <div class="am-badges">
+              <el-tag
+                size="small"
+                :type="o.state === 'available' ? 'primary' : o.state === 'claimed' ? 'success' : 'info'"
+                effect="plain"
+              >{{ o.state === 'available' ? t('assetMarket.offerAvailable') : o.state === 'claimed' ? t('assetMarket.offerClaimed') : t('assetMarket.offerUnavailable') }}</el-tag>
+            </div>
+            <div class="am-meta">
+              {{ o.source_by_name
+                ? t('assetMarket.offerFromUser', { tenant: o.source_tenant || o.source_schema, user: o.source_by_name })
+                : t('assetMarket.offerFromTenant', { tenant: o.source_tenant || o.source_schema }) }}
+            </div>
+            <div v-if="offerTargetNames(o)" class="am-meta">{{ t('assetMarket.offerTo', { user: offerTargetNames(o) }) }}</div>
+            <div v-if="o.note" class="am-desc">「{{ o.note }}」</div>
+            <div v-if="o.asset?.description" class="am-desc">{{ o.asset.description }}</div>
+            <div v-if="o.claimed_at" class="am-meta">
+              {{ t('assetMarket.offerClaimedBy', { user: o.claimed_by_name || '—', time: fmtTime(o.claimed_at) }) }}
+            </div>
+            <div class="am-card-actions">
+              <el-button v-if="o.state === 'available' && o.asset" size="small" @click="openDetail(o.asset)">{{ t('assetMarket.detail') }}</el-button>
+              <el-button v-if="o.state === 'available' && o.asset" size="small" type="primary" @click="openInstall(o.asset)">{{ t('assetAction.install') }}</el-button>
+              <el-button size="small" type="danger" plain @click="deleteOffer(o)">{{ t('assetMarket.offerDelete') }}</el-button>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <!-- ===== 我的资产 ===== -->
       <div v-show="tab === 'mine'" class="am-pane">
         <div class="am-tip">{{ t('assetMarket.mineTip') }}</div>
@@ -279,8 +323,22 @@
           <el-table-column :label="t('assetMarket.colBuild')" width="70">
             <template #default="{ row }">v{{ row.build }}</template>
           </el-table-column>
-          <el-table-column :label="t('assetMarket.colVisibility')" width="100">
-            <template #default="{ row }">{{ row.visibility === 'allowlist' ? t('assetMarket.visibilityAllowlist') : t('assetMarket.visibilityAll') }}</template>
+          <el-table-column :label="t('assetMarket.colVisibility')" width="150">
+            <template #default="{ row }">
+              <template v-if="row.offer">
+                <span>{{ t('assetMarket.visibilityTargeted') }}</span>
+                <div class="am-cell-sub">{{ t('assetMarket.offerTarget', { tenant: row.offer.target_tenant || row.offer.target_schema }) }}</div>
+                <div v-if="row.offer.state === 'claimed'" class="am-cell-sub">
+                  {{ t('assetMarket.offerClaimedBy', { user: row.offer.claimed_by_name || '—', time: fmtTime(row.offer.claimed_at) }) }}
+                </div>
+                <div v-else-if="row.offer.state === 'dismissed'" class="am-cell-sub">
+                  {{ t('assetMarket.offerDismissed', { user: row.offer.dismissed_by_name || '—', time: fmtTime(row.offer.dismissed_at) }) }}
+                </div>
+                <div v-else-if="row.offer.state === 'available' && row.status === 'listed'" class="am-cell-sub">{{ t('assetMarket.offerWaiting') }}</div>
+                <div v-else class="am-cell-sub">{{ t('assetMarket.offerUnavailable') }}</div>
+              </template>
+              <template v-else>{{ row.visibility === 'allowlist' ? t('assetMarket.visibilityAllowlist') : t('assetMarket.visibilityAll') }}</template>
+            </template>
           </el-table-column>
           <el-table-column :label="t('assetMarket.colUpdated')" width="160">
             <template #default="{ row }">{{ fmtTime(row.updated_at) }}</template>
@@ -288,13 +346,27 @@
           <el-table-column :label="t('assetMarket.colActions')" width="140" fixed="right">
             <template #default="{ row }">
               <el-button
+                v-if="row.offer && row.status === 'listed' && row.offer.state === 'available'"
+                link
+                type="warning"
+                size="small"
+                @click="delistOffer(row)"
+              >{{ t('assetMarket.delistShare') }}</el-button>
+              <el-button
+                v-else-if="row.status === 'listed'"
+                link
+                type="warning"
+                size="small"
+                @click="delistAsset(row)"
+              >{{ t('assetMarket.delist') }}</el-button>
+              <el-button
                 v-if="row.status === 'pending'"
                 link
                 type="primary"
                 size="small"
                 @click="withdraw(row)"
               >{{ t('assetMarket.withdraw') }}</el-button>
-              <!-- 已通过的不能自己删：可能已经被别的租户装走，先让平台下架 -->
+              <!-- A listed asset cannot be deleted directly (installed copies may exist): delist first -->
               <el-button
                 v-if="row.status !== 'listed'"
                 link
@@ -302,7 +374,6 @@
                 size="small"
                 @click="removeMine(row)"
               >{{ t('common.delete') }}</el-button>
-              <span v-else class="am-cell-sub">{{ t('assetMarket.kickedByPlatform') }}</span>
             </template>
           </el-table-column>
         </el-table>
@@ -474,66 +545,154 @@
       </template>
     </el-dialog>
 
-    <!-- ===== 上架 ===== -->
-    <el-dialog v-model="listingVisible" :title="t('assetMarket.listingTitle')" width="560px">
-      <div class="am-form">
-        <div class="am-form-item">
-          <label>{{ t('assetMarket.listingKind') }}</label>
-          <el-radio-group v-model="listingForm.kind" size="small" @change="onExposeKindChange">
-            <el-radio value="skill">{{ t('assetImport.kindSkill') }}</el-radio>
-            <el-radio value="custom_tool">{{ t('assetImport.kindCustomTool') }}</el-radio>
-            <el-radio value="agent">{{ t('assetImport.kindAgent') }}</el-radio>
-            <el-radio value="workflow">{{ t('assetImport.kindWorkflow') }}</el-radio>
-          </el-radio-group>
+    <!-- ===== List asset: right-side panel matching the agent settings panel ===== -->
+    <teleport to="body">
+      <div v-if="listingVisible" ref="listingPanelRef" class="listing-panel" :style="listingPanelStyle">
+        <div class="panel-resizer" @mousedown="startListingResize"></div>
+        <div class="panel-header">
+          <span class="panel-title">{{ t('assetMarket.listingTitle') }}</span>
+          <span class="close-icon" @click="listingVisible = false">&#xd7;</span>
         </div>
-        <div class="am-form-item">
-          <label>{{ t('assetMarket.listingPick') }}</label>
-          <el-select
-            v-model="listingForm.ref"
+        <div class="panel-body">
+          <div class="am-form">
+            <div class="am-panel-section">
+              <div class="am-panel-section-title">{{ t('assetMarket.listingSectionPick') }}</div>
+            </div>
+            <div class="am-form-item">
+              <label>{{ t('assetMarket.listingKind') }}</label>
+              <el-radio-group v-model="listingForm.kind" size="small" @change="onExposeKindChange">
+                <el-radio value="skill">{{ t('assetImport.kindSkill') }}</el-radio>
+                <el-radio value="custom_tool">{{ t('assetImport.kindCustomTool') }}</el-radio>
+                <el-radio value="agent">{{ t('assetImport.kindAgent') }}</el-radio>
+                <el-radio value="workflow">{{ t('assetImport.kindWorkflow') }}</el-radio>
+              </el-radio-group>
+            </div>
+            <div class="am-form-item">
+              <label>{{ t('assetMarket.listingPick') }}</label>
+              <el-select
+                v-model="listingForm.ref"
+                size="small"
+                filterable
+                popper-class="am-listing-select-popper"
+                :loading="entityLoading"
+                :placeholder="t('assetMarket.listingPickPlaceholder')"
+                style="width: 100%"
+              >
+                <el-option
+                  v-for="e in entityOptions"
+                  :key="e.ref"
+                  :label="e.label"
+                  :value="e.ref"
+                >
+                  <span>{{ e.label }}</span>
+                  <span v-if="e.note" class="am-option-block">（{{ e.note }}）</span>
+                </el-option>
+              </el-select>
+              <div class="am-form-hint">{{ t('assetMarket.listingHint') }}</div>
+            </div>
+
+            <div class="am-panel-section">
+              <div class="am-panel-section-title">{{ t('assetMarket.listingSectionDistribution') }}</div>
+            </div>
+            <div class="am-form-item">
+              <label>{{ t('assetMarket.listingMode') }}</label>
+              <el-radio-group v-model="listingForm.mode" size="small">
+                <el-radio value="market">{{ t('assetMarket.listingModeMarket') }}</el-radio>
+                <el-radio value="targeted">{{ t('assetMarket.listingModeTargeted') }}</el-radio>
+              </el-radio-group>
+            </div>
+            <template v-if="listingForm.mode === 'targeted'">
+              <div class="am-form-item">
+                <label>{{ t('assetMarket.listingTargetTenant') }}</label>
+                <el-select
+                  v-model="listingForm.target_schema"
+                  size="small"
+                  filterable
+                  allow-create
+                  default-first-option
+                  clearable
+                  popper-class="am-listing-select-popper"
+                  :loading="shareTargetsLoading"
+                  :placeholder="t('assetMarket.listingTargetTenantPlaceholder')"
+                  style="width: 100%"
+                >
+                  <el-option
+                    v-for="tn in shareTargets"
+                    :key="tn.schema"
+                    :label="tenantOptionLabel(tn)"
+                    :value="tn.schema"
+                  />
+                </el-select>
+              </div>
+              <div class="am-form-item">
+                <label>{{ t('assetMarket.listingTargetUser') }}</label>
+                <el-select
+                  v-model="listingForm.target_users"
+                  size="small"
+                  multiple
+                  filterable
+                  popper-class="am-listing-select-popper"
+                  :loading="targetUsersLoading"
+                  :disabled="!listingForm.target_schema || !listingForm.target_schema.trim()"
+                  :placeholder="t('assetMarket.listingTargetUserPlaceholder')"
+                  style="width: 100%"
+                >
+                  <el-option
+                    v-for="u in targetUsers"
+                    :key="u.id"
+                    :label="userOptionLabel(u)"
+                    :value="u.id"
+                  />
+                </el-select>
+              </div>
+              <div class="am-form-item">
+                <label>{{ t('assetMarket.listingNote') }}</label>
+                <el-input
+                  v-model="listingForm.note"
+                  type="textarea"
+                  :rows="2"
+                  maxlength="500"
+                  show-word-limit
+                  size="small"
+                />
+              </div>
+              <div class="am-form-hint">{{ t('assetMarket.listingTargetedHint') }}</div>
+            </template>
+            <div v-else class="am-form-hint">{{ t('assetMarket.listingVisibleHint') }}</div>
+            <div v-if="listingWarnings.length" class="am-warn">
+              <div v-for="(w, i) in listingWarnings" :key="i">{{ w }}</div>
+            </div>
+          </div>
+        </div>
+        <div class="panel-footer">
+          <el-button size="small" @click="listingVisible = false">{{ t('common.close') }}</el-button>
+          <el-button
             size="small"
-            filterable
-            :loading="entityLoading"
-            :placeholder="t('assetMarket.listingPickPlaceholder')"
-            style="width: 100%"
+            type="primary"
+            :loading="submitting"
+            :disabled="!listingForm.ref || (listingForm.mode === 'targeted' && !listingForm.target_schema.trim())"
+            @click="submitListing"
           >
-            <el-option
-              v-for="e in entityOptions"
-              :key="e.ref"
-              :label="e.label"
-              :value="e.ref"
-            >
-              <span>{{ e.label }}</span>
-              <span v-if="e.note" class="am-option-block">（{{ e.note }}）</span>
-            </el-option>
-          </el-select>
-          <div class="am-form-hint">{{ t('assetMarket.listingHint') }}</div>
-        </div>
-        <div class="am-form-hint">{{ t('assetMarket.listingVisibleHint') }}</div>
-        <div v-if="listingWarnings.length" class="am-warn">
-          <div v-for="(w, i) in listingWarnings" :key="i">{{ w }}</div>
+            {{ t('assetMarket.listingSubmit') }}
+          </el-button>
         </div>
       </div>
-      <template #footer>
-        <el-button @click="listingVisible = false">{{ t('common.close') }}</el-button>
-        <el-button type="primary" :loading="submitting" :disabled="!listingForm.ref" @click="submitListing">
-          {{ t('assetMarket.listingSubmit') }}
-        </el-button>
-      </template>
-    </el-dialog>
+    </teleport>
   </div>
 </template>
 
 <script setup>
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Shop, Upload, Download, Refresh, Plus, Search, Connection, ArrowRight } from '@element-plus/icons-vue'
+import { Shop, Upload, Download, Refresh, Plus, Search, Connection, ArrowRight, Promotion } from '@element-plus/icons-vue'
 import adminApi from '../config/admin.js'
 import { publishAssetVersion, ASSET_KIND_SUFFIX } from '../utils/assetTransfer.js'
 import AssetDepCheck from './AssetDepCheck.vue'
 import AssetInstallResult from './AssetInstallResult.vue'
 import HelpButton from '../../help/HelpButton.vue'
 import { formatError } from '../../locales'
+import { useEscClose } from '../../composables/useEscClose'
 import { api } from '../config/api.js'
 import { readJson } from '../../net/client.js'
 
@@ -798,10 +957,58 @@ const pullAndInstall = async (p, a, forceRetry = false) => {
 // ===== 我的资产 / 安装记录 =====
 const mine = ref([])
 const installs = ref([])
+// One-shot targeted shares received: unread available count drives the tab badge
+const offers = ref([])
+const offerUnread = computed(() => offers.value.filter((o) => o.state === 'available' && !o.read_at).length)
+
+const loadOffers = async () => {
+  const body = await api.request(adminApi.share.offers)
+  offers.value = body.data?.items || []
+}
+
+// Opening the Received shares tab marks available unread offers read (reminder delivered; history kept)
+const markOffersRead = async () => {
+  const unread = offers.value.filter((o) => o.state === 'available' && !o.read_at)
+  if (!unread.length) return
+  const now = new Date().toISOString()
+  offers.value = offers.value.map((o) => (o.state === 'available' && !o.read_at ? { ...o, read_at: now } : o))
+  await Promise.all(unread.map((o) => api.request(adminApi.share.markOfferRead(o.id), { method: 'POST' }).catch(() => {})))
+}
 
 const loadMine = async () => {
   const body = await api.request(adminApi.share.mine)
   mine.value = body.data?.items || []
+}
+
+// Delete a received share message. Deleting a still-claimable offer ends the share (sender sees
+// the dismissal); deleting a claimed/unavailable one only removes the message from this inbox.
+const deleteOffer = async (o) => {
+  const active = o.state === 'available'
+  try {
+    await ElMessageBox.confirm(
+      active
+        ? t('assetMarket.offerDeleteBodyActive', {
+            name: o.asset?.display_name || o.asset?.name || o.asset_id,
+            tenant: o.source_tenant || o.source_schema
+          })
+        : t('assetMarket.offerDeleteBodyOther'),
+      t('assetMarket.offerDeleteTitle'),
+      {
+        type: 'warning',
+        confirmButtonText: t('common.delete'),
+        cancelButtonText: t('common.cancel')
+      }
+    )
+  } catch {
+    return
+  }
+  try {
+    await api.request(adminApi.share.deleteOffer(o.id), { method: 'DELETE' })
+    ElMessage.success(t('assetMarket.offerDeleted'))
+    await Promise.all([loadOffers(), loadMarket()])
+  } catch (e) {
+    ElMessage.error(e.message || t('assetMarket.deleteFailed'))
+  }
 }
 
 const loadInstalls = async () => {
@@ -858,12 +1065,12 @@ const removeInstall = async (row) => {
   }
 }
 
-// 三个 tab 的数据量都不大，一次全拉：否则切页要等、计数还得先加载
+// Every tab is small, so load them all at once: switching tabs should not wait and counts need data first
 const reload = async () => {
   loading.value = true
   loadError.value = ''
   try {
-    const tasks = [loadMarket(), loadMine(), loadInstalls()]
+    const tasks = [loadMarket(), loadMine(), loadInstalls(), loadOffers()]
     if (remoteLoaded.value) tasks.push(loadRemote()) // 没打开过远端页签就不去打扰对端
     await Promise.all(tasks)
   } catch (e) {
@@ -877,6 +1084,7 @@ const switchTab = (t) => {
   tab.value = t
   // 远端市场要打对端 HTTP，首次进入才拉；之后靠「刷新」
   if (t === 'remote' && !remoteLoaded.value) loadRemote()
+  if (t === 'offers') void markOffersRead()
 }
 
 // ===== 详情 =====
@@ -1051,17 +1259,129 @@ const submitInstall = async () => {
 
 // ===== 上架 =====
 const listingVisible = ref(false)
-const listingForm = ref({ kind: 'skill', ref: '' })
+const listingForm = ref({ kind: 'skill', ref: '', mode: 'market', target_schema: '', target_users: [], note: '' })
 const listingWarnings = ref([])
 const entityLoading = ref(false)
 const entityOptions = ref([])
+// Active tenants for the target-tenant combobox (still editable: allow-create on the select)
+const shareTargets = ref([])
+const shareTargetsLoading = ref(false)
+const targetUsers = ref([])
+const targetUsersLoading = ref(false)
+let targetUsersSeq = 0
+const tenantOptionLabel = (tn) => (tn.display_name ? `${tn.display_name} (${tn.schema})` : tn.schema)
+const userOptionLabel = (u) => (u.display_name ? `${u.display_name} (${u.name})` : u.name)
+const offerTargetNames = (o) => (o.target_users || []).map((u) => u.name).filter(Boolean).join(', ')
+const loadShareTargets = async () => {
+  shareTargetsLoading.value = true
+  try {
+    const body = await api.request(adminApi.share.targetTenants)
+    shareTargets.value = body.data?.items || []
+  } catch {
+    // The select still allows typing a schema by hand; the listing endpoint validates it.
+    shareTargets.value = []
+  } finally {
+    shareTargetsLoading.value = false
+  }
+}
+const loadTargetUsers = async (schema) => {
+  const seq = ++targetUsersSeq
+  const s = (schema || '').trim()
+  if (!s) {
+    targetUsers.value = []
+    return
+  }
+  targetUsersLoading.value = true
+  try {
+    const body = await api.request(adminApi.share.targetUsers(s))
+    if (seq === targetUsersSeq) targetUsers.value = body.data?.items || []
+  } catch {
+    if (seq === targetUsersSeq) targetUsers.value = []
+  } finally {
+    if (seq === targetUsersSeq) targetUsersLoading.value = false
+  }
+}
+// Typing / picking another target tenant invalidates the previously chosen notified users.
+watch(
+  () => [listingForm.value.target_schema, listingForm.value.mode],
+  ([schema, mode], [prevSchema]) => {
+    if (schema !== prevSchema) {
+      listingForm.value.target_users = []
+      targetUsers.value = []
+      if (mode === 'targeted') void loadTargetUsers(schema)
+    } else if (mode === 'targeted' && targetUsers.value.length === 0 && (schema || '').trim()) {
+      void loadTargetUsers(schema)
+    }
+  }
+)
+
+// Right-side listing panel geometry (teleported to body + fixed, anchored to the asset market
+// area's right edge, same rule as the agent settings panel). Width is resizable by the left edge.
+const marketRootRef = ref(null)
+const listingPanelRef = ref(null)
+const listingPanelWidth = ref(420)
+const listingAnchor = ref({ top: 0, right: 0, height: 600 })
+const listingPanelStyle = computed(() => ({
+  top: listingAnchor.value.top + 'px',
+  left: Math.max(0, listingAnchor.value.right - listingPanelWidth.value) + 'px',
+  width: listingPanelWidth.value + 'px',
+  height: listingAnchor.value.height + 'px'
+}))
+const updateListingPanelRect = () => {
+  const el = marketRootRef.value
+  if (!el) return
+  const r = el.getBoundingClientRect()
+  listingAnchor.value = { top: r.top, right: r.right, height: r.height }
+}
+const startListingResize = (e) => {
+  const startX = e.clientX
+  const startWidth = listingPanelWidth.value
+  const onMouseMove = (ev) => {
+    const deltaX = startX - ev.clientX
+    listingPanelWidth.value = Math.max(320, Math.min(startWidth + deltaX, 720))
+  }
+  const onMouseUp = () => {
+    document.removeEventListener('mousemove', onMouseMove)
+    document.removeEventListener('mouseup', onMouseUp)
+  }
+  document.addEventListener('mousemove', onMouseMove)
+  document.addEventListener('mouseup', onMouseUp)
+}
+const onListingOutsideClick = (e) => {
+  const target = e.target
+  if (!target || !target.closest) return
+  if (target.closest('.el-overlay') || target.closest('.el-select-dropdown') || target.closest('.el-popper')) return
+  if (target.closest('.am-list-new-btn')) return
+  if (listingPanelRef.value && !listingPanelRef.value.contains(target)) listingVisible.value = false
+}
+watch(listingVisible, (visible) => {
+  if (visible) {
+    // nextTick: bind after the opening click so it does not immediately count as an outside click
+    nextTick(() => {
+      updateListingPanelRect()
+      document.addEventListener('mousedown', onListingOutsideClick)
+    })
+    window.addEventListener('resize', updateListingPanelRect)
+  } else {
+    document.removeEventListener('mousedown', onListingOutsideClick)
+    window.removeEventListener('resize', updateListingPanelRect)
+  }
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('mousedown', onListingOutsideClick)
+  window.removeEventListener('resize', updateListingPanelRect)
+})
+useEscClose(listingVisible, () => {
+  listingVisible.value = false
+})
 
 const openListing = () => {
-  listingForm.value = { kind: 'skill', ref: '' }
+  listingForm.value = { kind: 'skill', ref: '', mode: 'market', target_schema: '', target_users: [], note: '' }
   listingWarnings.value = []
   entityOptions.value = []
   listingVisible.value = true
   loadEntities('skill')
+  loadShareTargets()
 }
 
 const onExposeKindChange = (v) => {
@@ -1125,15 +1445,25 @@ const submitListing = async () => {
   submitting.value = true
   listingWarnings.value = []
   try {
+    const f = listingForm.value
+    const payload = { kind: f.kind, ref: f.ref }
+    if (f.mode === 'targeted') {
+      payload.mode = 'targeted'
+      payload.target_schema = f.target_schema.trim()
+      payload.target_users = [...f.target_users]
+      payload.note = f.note.trim()
+    }
     const body = await api.request(adminApi.share.listings, {
       method: 'POST',
-      body: listingForm.value
+      body: payload
     })
     const warnings = body.data?.warnings || []
     listingWarnings.value = warnings
     // need_review=false 表示该租户免审、这条已经直接上架（缺省即如此），文案要跟着变
     ElMessage.success({
-      message: body.data?.need_review === false ? t('assetMarket.listedOk') : t('assetMarket.submittedOk'),
+      message: body.data?.need_review === false
+        ? (payload.mode === 'targeted' ? t('assetMarket.sharedOk') : t('assetMarket.listedOk'))
+        : t('assetMarket.submittedOk'),
       duration: 1800
     })
     tab.value = 'mine'
@@ -1197,6 +1527,57 @@ const clearMine = async () => {
 }
 
 // ===== 撤回 =====
+// Cancel an unclaimed one-shot share: only the sender may do this, and only before it is claimed
+const delistOffer = async (row) => {
+  try {
+    await ElMessageBox.confirm(
+      t('assetMarket.delistShareBody', {
+        name: row.name,
+        tenant: row.offer?.target_tenant || row.offer?.target_schema || ''
+      }),
+      t('assetMarket.delistShareTitle'),
+      {
+        type: 'warning',
+        confirmButtonText: t('assetMarket.delistShare'),
+        cancelButtonText: t('common.cancel')
+      }
+    )
+  } catch {
+    return
+  }
+  try {
+    await api.request(adminApi.share.delistMine(row.id), { method: 'POST' })
+    ElMessage.success(t('assetMarket.delistedShare'))
+    await Promise.all([loadMine(), loadMarket()])
+  } catch (e) {
+    ElMessage.error(e.message || t('assetMarket.opFailed'))
+  }
+}
+
+// Take an ordinary listed asset off the market (installed copies stay untouched)
+const delistAsset = async (row) => {
+  try {
+    await ElMessageBox.confirm(
+      t('assetMarket.delistBody', { name: row.name }),
+      t('assetMarket.delistTitle'),
+      {
+        type: 'warning',
+        confirmButtonText: t('assetMarket.delist'),
+        cancelButtonText: t('common.cancel')
+      }
+    )
+  } catch {
+    return
+  }
+  try {
+    await api.request(adminApi.share.delistMine(row.id), { method: 'POST' })
+    ElMessage.success(t('assetMarket.delistedOk'))
+    await Promise.all([loadMine(), loadMarket()])
+  } catch (e) {
+    ElMessage.error(e.message || t('assetMarket.opFailed'))
+  }
+}
+
 const withdraw = async (row) => {
   const isDraft = row.status === 'draft'
   try {
@@ -1227,6 +1608,13 @@ onMounted(reload)
 </script>
 
 <style scoped>
+/* Dropdowns inside the listing panel: the panel is a body-level fixed layer at z-index 3200 while
+   Element Plus poppers start at 2000, so without raising them the dropdowns render under the panel
+   (they look empty). The popper is teleported to body, hence a global selector. */
+:global(.am-listing-select-popper) {
+  z-index: 5000 !important;
+}
+
 .asset-market {
   position: relative;
   width: 100%;
@@ -1286,6 +1674,19 @@ onMounted(reload)
 .am-count {
   font-size: 12px;
   color: #909399;
+}
+
+.am-unread {
+  display: inline-block;
+  min-width: 16px;
+  padding: 0 4px;
+  margin-left: 4px;
+  border-radius: 8px;
+  background: #f56c6c;
+  color: #fff;
+  font-size: 11px;
+  line-height: 16px;
+  text-align: center;
 }
 
 .am-header-actions {
@@ -1750,6 +2151,117 @@ onMounted(reload)
   background: #fdf6ec;
   border: 1px solid #faecd8;
   border-radius: 8px;
+}
+
+/* ===== Listing panel: same shell as the agent settings panel ===== */
+.listing-panel {
+  position: fixed;
+  z-index: 3200;
+  background: #ffffff;
+  border-radius: 6px 0 0 6px;
+  box-shadow: -4px 0 20px rgba(0, 0, 0, 0.2);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.listing-panel .panel-resizer {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  cursor: col-resize;
+  background: transparent;
+  z-index: 10;
+}
+
+.listing-panel .panel-resizer:hover {
+  background: #e0e0e0;
+}
+
+.listing-panel .panel-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 6px 16px;
+  color: black;
+  gap: 12px;
+}
+
+.listing-panel .panel-title {
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.listing-panel .close-icon {
+  cursor: pointer;
+  padding: 4px;
+  border-radius: 4px;
+  font-size: 18px;
+}
+
+.listing-panel .close-icon:hover {
+  background: rgba(0, 0, 0, 0.1);
+}
+
+.listing-panel .panel-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px;
+  min-height: 0;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+
+.listing-panel .panel-body:hover {
+  scrollbar-color: #c0c4cc transparent;
+}
+
+.listing-panel .panel-body::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.listing-panel .panel-body::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.listing-panel .panel-body::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 4px;
+}
+
+.listing-panel .panel-body:hover::-webkit-scrollbar-thumb {
+  background: #c0c4cc;
+}
+
+.listing-panel .panel-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 16px;
+  border-top: 1px solid #ebeef5;
+}
+
+.am-panel-section {
+  margin-top: 8px;
+  padding-top: 12px;
+  border-top: 1px solid #f0f2f5;
+}
+
+.am-panel-section:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: none;
+}
+
+.am-panel-section-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: #909399;
+  letter-spacing: 0.02em;
 }
 
 </style>

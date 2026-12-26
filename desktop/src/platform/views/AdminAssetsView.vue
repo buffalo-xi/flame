@@ -331,7 +331,7 @@
               <span class="hint">{{ t('platform.assets.visHint') }}</span>
             </div>
             <div class="blk-body">
-              <el-radio-group v-model="visForm.visibility" size="small">
+              <el-radio-group v-model="visForm.visibility" size="small" :disabled="visibilityLocked">
                 <el-radio value="all">{{ t('platform.assets.visAll') }}</el-radio>
                 <el-radio value="allowlist">{{ t('platform.assets.visAllowlist') }}</el-radio>
               </el-radio-group>
@@ -342,6 +342,7 @@
                 filterable
                 collapse-tags
                 collapse-tags-tooltip
+                :disabled="visibilityLocked"
                 :placeholder="t('platform.assets.visPlaceholder')"
                 style="width: 100%; margin-top: 10px"
               >
@@ -349,14 +350,37 @@
               </el-select>
               <div class="row">
                 <span class="hint">
-                  {{ visForm.visibility === 'allowlist'
-                    ? t('platform.assets.visAllowlistNote')
-                    : t('platform.assets.visAllNote') }}
+                  {{ visibilityLocked
+                    ? t('platform.assets.visLockedNote')
+                    : visForm.visibility === 'allowlist'
+                      ? t('platform.assets.visAllowlistNote')
+                      : t('platform.assets.visAllNote') }}
                 </span>
                 <span class="spacer" />
-                <el-button size="small" :disabled="!visDirty" :loading="savingVis" @click="saveVisibility">
+                <el-button size="small" :disabled="!visDirty || visibilityLocked" :loading="savingVis" @click="saveVisibility">
                   {{ t('platform.assets.saveVisibility') }}
                 </el-button>
+              </div>
+            </div>
+          </div>
+
+          <div v-if="detail?.offers?.length" class="blk">
+            <div class="blk-head">
+              <span class="blk-title">{{ t('platform.assets.offersTitle') }}</span>
+              <span class="hint">{{ t('platform.assets.offersHint') }}</span>
+            </div>
+            <div class="blk-body">
+              <div v-for="o in detail.offers" :key="o.id" class="dep-row">
+                <span class="k">
+                  v{{ o.build }} → {{ o.target_tenant || o.target_schema }}<template v-if="offerTargetNames(o)"> · {{ offerTargetNames(o) }}</template>
+                </span>
+                <span class="tags">
+                  <span v-if="o.claimed_at" class="tag tag--cap">
+                    {{ t('platform.assets.offerClaimed', { user: o.claimed_by_name || '—', time: fmtTime(o.claimed_at) }) }}
+                  </span>
+                  <span v-else class="tag">{{ t('platform.assets.offerWaiting') }}</span>
+                  <span v-if="o.note" class="dep-note">{{ o.note }}</span>
+                </span>
               </div>
             </div>
           </div>
@@ -620,6 +644,7 @@ const statusType = (s) => {
 }
 
 const fmtTime = (t) => (t ? String(t).replace('T', ' ').slice(0, 19) : '—')
+const offerTargetNames = (o) => (o.target_users || []).map((u) => u.name).filter(Boolean).join(', ')
 const fmtSize = (n) => {
   const v = Number(n) || 0
   if (v < 1024) return `${v} B`
@@ -655,6 +680,12 @@ const importForm = reactive({ file: null, origin: '' })
 
 const tenants = ref([])
 const visForm = reactive({ visibility: 'all', schemas: [] })
+// One-shot targeted shares own their visibility (allowlist = target tenant): lock the editor for that snapshot.
+const visibilityLocked = computed(() => {
+  const a = detail.value
+  if (!a || !Array.isArray(a.offers)) return false
+  return a.offers.some((o) => o.build === a.build)
+})
 // 载入时的快照：用来判断可见范围是否被改过（避免「没动过也能点保存」）
 const visBaseline = ref('')
 

@@ -24,7 +24,7 @@ nexus/platform/
 │                                 template/schema.sql  表结构
 │                                 template/seed.sql    main + 受保护技能 + 授权绑定 + DeepSeek 供应商与模型
 │                                 template/files/      定义域文件（AGENT.md / SKILL.md）
-└─ sql/                           platform.sql（平台两张表，DBA 执行）
+└─ sql/                           001_platform.sql + 002_seed.sql（平台基线，按文件名顺序执行）
 ```
 
 ## 挂载方式
@@ -178,7 +178,7 @@ vertexai / anthropic / googleai / openai 四项 + 允许自定义）；`extra_pa
 ## 插件停用
 
 插件**缺省对所有租户开放**（2026-11-02 起）：租户只要在自己的「插件」页启用并配好实现就能用。
-平台侧不再逐租户开通，`platform.tenant_plugins`（建表脚本 `sql/tenant_plugins.sql`，幂等）退化为
+平台侧不再逐租户开通，`platform.tenant_plugins`（由 `sql/001_platform.sql` 建表）退化为
 **停用记录** —— 只有显式 `is_allowed = false` 的行才表示「对这个租户停用」，没有行 = 开放。
 租户侧 `{schema}.plugins` 仍负责「用哪个实现、key、是否启用」，两者都过才放行。
 
@@ -198,8 +198,7 @@ vertexai / anthropic / googleai / openai 四项 + 允许自定义）；`extra_pa
 （`{schema}.plugins.configs` 里是租户自己的 key），逐个开通只是运营负担。
 要收紧时仍能按租户停用，或用全局急停一键止血。
 
-升级注意：老库执行 `sql/tenant_plugins.sql` 的 2026-11-02 段，会删掉 `is_allowed = true`
-的冗余行；原先 `is_allowed = false` 的行继续表示停用，行为不变（仍然不可用）。
+本大版本只提供全新基线，不再原地升级旧数据库。
 
 > 历史：本表曾带 `daily_limit` / `concurrency_limit`，但计数只在进程内（重启清零、
 > 多副本各算各的），「每天最多 N 次」名不副实，已移除。将来要做真正的配额，
@@ -253,10 +252,9 @@ vertexai / anthropic / googleai / openai 四项 + 允许自定义）；`extra_pa
 
 ## 建表与引导
 
-1. `psql ... -f nexus/platform/sql/platform.sql`（两张表 + 索引）
-   - 跨租户资源分发另有一份 `sql/shared_assets.sql`（资产快照 / 可见范围 / 安装记录），
-     **必须在 `platform.sql` 之后执行**（外键引用 `platform.tenants`）。方案见
-     [docs/asset-sharing.zh.md](../docs/asset-sharing.zh.md)。
+1. 按文件名顺序执行 `nexus/platform/sql/001_platform.sql`、`002_seed.sql`（或交给 `deploy/prod/scripts/migrate-apply.sh` /
+   PoC entrypoint 按目录顺序执行并记录到 `platform.schema_migrations`）。基线包含全部平台表以及跨租户资源分发表
+   （`shared_assets` / 安装记录 / 定向 offer）；方案见 [docs/asset-sharing.zh.md](../docs/asset-sharing.zh.md)。
 2. 装载**环境初始数据**：其中必须有一行 active、角色 `admin`、登录名固定 `plat` 的 `users`。
    平台管理员不再由 nexus 自举 —— `nexus/cmd/main.go` 没有任何 platform 启动引导，配置里也没有
    `platform.bootstrap_admin` / `platform.ddl_dsn`。缺这一行，管理台就没有可登录的账号

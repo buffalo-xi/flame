@@ -600,7 +600,10 @@ const QUOTA_FIELDS = computed(() => [
   { key: 'max_skills', label: t('platform.myTenants.quotaFieldSkills'), unit: 'count', usageKey: 'skills', short: t('platform.myTenants.quotaShortSkills') },
   { key: 'max_flows', label: t('platform.myTenants.quotaFieldFlows'), unit: 'count', usageKey: 'flows', short: t('platform.myTenants.quotaShortFlows') },
   { key: 'max_session_storage_bytes', label: t('platform.myTenants.quotaFieldStorage'), unit: 'mib', short: t('platform.myTenants.quotaShortStorage') },
-  { key: 'max_user_sessions', label: t('platform.myTenants.quotaFieldSessions'), unit: 'count', usageKey: 'sessions', short: t('platform.myTenants.quotaShortSessions') }
+  { key: 'max_user_sessions', label: t('platform.myTenants.quotaFieldSessions'), unit: 'count', usageKey: 'sessions', short: t('platform.myTenants.quotaShortSessions') },
+  { key: 'max_llm_tokens_daily', label: t('platform.myTenants.quotaFieldLlmDaily'), unit: 'count', short: t('platform.myTenants.quotaShortLlmDaily') },
+  { key: 'max_llm_tokens_monthly', label: t('platform.myTenants.quotaFieldLlmMonthly'), unit: 'count', short: t('platform.myTenants.quotaShortLlmMonthly') },
+  { key: 'max_llm_rpm', label: t('platform.myTenants.quotaFieldLlmRpm'), unit: 'count', short: t('platform.myTenants.quotaShortLlmRpm') }
 ])
 const quotaLoading = ref(false)
 const quotaSaving = ref(false)

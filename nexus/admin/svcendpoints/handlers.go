@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flame/tools/xsql"
 
+	"flame/nexus/shared/audit"
 	"flame/nexus/shared/auth"
 	"flame/nexus/shared/models"
 	"flame/nexus/shared/repository/svcendpoints"
@@ -76,6 +77,11 @@ func CreateSvcEndpoint(c *gin.Context) {
 	}
 
 	svcEndpoint.ID = id
+	audit.Record(c, audit.Entry{
+		Action: "endpoint.create", TargetType: "endpoint", TargetID: id, TargetName: svcEndpoint.Name,
+		After: map[string]any{"name": svcEndpoint.Name, "target_type": svcEndpoint.TargetType, "target_id": svcEndpoint.TargetID,
+			"protocol": svcEndpoint.Protocol, "description": svcEndpoint.Description},
+	})
 	xhttp.OkJSON(c, "Success", svcEndpoint, "")
 }
 
@@ -102,6 +108,7 @@ func UpdateSvcEndpoint(c *gin.Context) {
 
 	// Flips the exposure only (name / description / input_schema untouched).
 	if req.Exposed != nil {
+		before, berr := repo.GetByID(authInfo.(*auth.AuthInfo), id)
 		if err := repo.UpdateExposed(authInfo.(*auth.AuthInfo), id, *req.Exposed); err != nil {
 			if err == sql.ErrNoRows {
 				xhttp.ErrCode(c, "endpoint.not_found", gin.H{"name": id}, "Service endpoint not found", "")
@@ -116,10 +123,22 @@ func UpdateSvcEndpoint(c *gin.Context) {
 			xhttp.ErrCode(c, "common.internal", nil, err.Error(), "")
 			return
 		}
+		action := "endpoint.retract"
+		if *req.Exposed {
+			action = "endpoint.expose"
+		}
+		entry := audit.Entry{Action: action, TargetType: "endpoint", TargetID: id,
+			After: map[string]any{"exposed": *req.Exposed}}
+		if berr == nil && before != nil {
+			entry.TargetName = before.Name
+			entry.Before = map[string]any{"exposed": before.Exposed}
+		}
+		audit.Record(c, entry)
 		xhttp.OkJSON(c, "Success", nil, "")
 		return
 	}
 
+	beforeUpdate, _ := repo.GetByID(authInfo.(*auth.AuthInfo), id)
 	svcEndpoint := models.SvcEndpoint{
 		Name:        req.Name,
 		Description: req.Description,
@@ -135,6 +154,13 @@ func UpdateSvcEndpoint(c *gin.Context) {
 		xhttp.ErrCode(c, "common.internal", nil, err.Error(), "")
 		return
 	}
+	entry := audit.Entry{Action: "endpoint.update", TargetType: "endpoint", TargetID: id,
+		After: map[string]any{"name": svcEndpoint.Name, "description": svcEndpoint.Description}}
+	if beforeUpdate != nil {
+		entry.TargetName = beforeUpdate.Name
+		entry.Before = map[string]any{"name": beforeUpdate.Name, "description": beforeUpdate.Description}
+	}
+	audit.Record(c, entry)
 
 	xhttp.OkJSON(c, "Success", nil, "")
 }
@@ -186,6 +212,10 @@ func RetractSvcEndpoints(c *gin.Context) {
 		xhttp.ErrCode(c, "common.internal", nil, err.Error(), "")
 		return
 	}
+	audit.Record(c, audit.Entry{
+		Action: "endpoint.retract", TargetType: req.TargetType, TargetID: req.TargetID,
+		After: map[string]any{"target_type": req.TargetType, "target_id": req.TargetID, "exposed": false},
+	})
 
 	xhttp.OkJSON(c, "Success", nil, "")
 }
@@ -200,11 +230,19 @@ func DeleteSvcEndpoint(c *gin.Context) {
 
 	id := c.Param("id")
 
+	beforeDel, _ := repo.GetByID(authInfo.(*auth.AuthInfo), id)
 	err := repo.Delete(authInfo.(*auth.AuthInfo), id)
 	if err != nil {
 		xhttp.ErrCode(c, "common.internal", nil, err.Error(), "")
 		return
 	}
+	entry := audit.Entry{Action: "endpoint.delete", TargetType: "endpoint", TargetID: id}
+	if beforeDel != nil {
+		entry.TargetName = beforeDel.Name
+		entry.Before = map[string]any{"name": beforeDel.Name, "target_type": beforeDel.TargetType,
+			"target_id": beforeDel.TargetID, "exposed": beforeDel.Exposed}
+	}
+	audit.Record(c, entry)
 
 	xhttp.OkJSON(c, "Service endpoint deleted successfully", id, "")
 }

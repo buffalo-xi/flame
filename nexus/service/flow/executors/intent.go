@@ -8,6 +8,7 @@ import (
 
 	"flame/nexus/service/flow/core"
 	"flame/nexus/service/llm/gateway"
+	"flame/nexus/service/llm/meter"
 	"flame/tools/xsql"
 )
 
@@ -82,7 +83,7 @@ func (e *IntentExecutor) Execute(node *flow.Node, ctx *flow.ExecContext,
 
 	// ── 4. Ask the LLM to classify ──
 	nr.AddLogf("classifying the intent with the LLM, %d branch(es)", len(branches))
-	resp, genErr := gateway.Current.Generate(ctx.StdCtx, *modelInput, messages, nil)
+	resp, genErr := meter.Generate(ctx.StdCtx, meterCallInfo(ctx, node.ID, "flow_intent", model), *modelInput, messages, nil)
 	if genErr != nil {
 		return failf(nr, flow.ErrCodeConnection, fmt.Sprintf("the intent classification LLM call failed: %v", genErr))
 	}

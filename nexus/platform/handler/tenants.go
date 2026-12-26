@@ -15,6 +15,7 @@ import (
 	"flame/nexus/platform/repository/pmusers"
 	tenantsrepo "flame/nexus/platform/repository/tenants"
 	"flame/nexus/shared/agentconfig"
+	"flame/nexus/shared/audit"
 	"flame/nexus/shared/config"
 	"flame/nexus/shared/flowconfig"
 	"flame/nexus/shared/paths"
@@ -275,6 +276,11 @@ func UpdateTenant(c *gin.Context) {
 		xhttp.ErrCode(c, "common.internal", nil, "Failed to update tenant: "+err.Error(), "")
 		return
 	}
+	audit.Record(c, audit.Entry{
+		Action: "tenant.update", TargetType: "tenant", TargetID: schema, TargetName: t.DisplayName,
+		Before: map[string]any{"display_name": t.DisplayName, "remark": t.Remark, "owner_user_id": t.OwnerUserID},
+		After:  map[string]any{"display_name": strings.TrimSpace(req.DisplayName), "remark": strings.TrimSpace(req.Remark), "owner_user_id": owner},
+	})
 	// The registry may be cached for the tenant-side allow-list: invalidate it so "renamed but not shown / suspended but still working" cannot happen
 	sharedtenants.Invalidate(schema)
 
@@ -322,6 +328,10 @@ func SetTenantStatus(c *gin.Context) {
 		return
 	}
 	sharedtenants.Invalidate(schema)
+	audit.Record(c, audit.Entry{
+		Action: "tenant.status.set", TargetType: "tenant", TargetID: schema, TargetName: t.DisplayName,
+		Before: map[string]any{"status": t.Status}, After: map[string]any{"status": status},
+	})
 
 	xhttp.OkJSON(c, "Success", gin.H{"schema": schema, "status": status}, "")
 }
@@ -371,6 +381,10 @@ type setTenantQuotaRequest struct {
 	MaxSessionStorageBytes *int64 `json:"max_session_storage_bytes"`
 	// MaxUserSessions is the per-user session ceiling.
 	MaxUserSessions *int `json:"max_user_sessions"`
+
+	MaxLLMTokensDaily   *int64 `json:"max_llm_tokens_daily"`
+	MaxLLMTokensMonthly *int64 `json:"max_llm_tokens_monthly"`
+	MaxLLMRPM           *int   `json:"max_llm_rpm"`
 }
 
 // SetTenantQuota PUT /platform/tenants/:schema/quota
@@ -395,6 +409,21 @@ func SetTenantQuota(c *gin.Context) {
 			"max_session_storage_bytes must be -1 (unlimited) or a non-negative number", "")
 		return
 	}
+	if req.MaxLLMTokensDaily != nil && *req.MaxLLMTokensDaily < -1 {
+		xhttp.ErrCode(c, "quota.invalid_value", gin.H{"field": "max_llm_tokens_daily", "min": -1},
+			"max_llm_tokens_daily must be -1 (unlimited) or a non-negative number", "")
+		return
+	}
+	if req.MaxLLMTokensMonthly != nil && *req.MaxLLMTokensMonthly < -1 {
+		xhttp.ErrCode(c, "quota.invalid_value", gin.H{"field": "max_llm_tokens_monthly", "min": -1},
+			"max_llm_tokens_monthly must be -1 (unlimited) or a non-negative number", "")
+		return
+	}
+	if req.MaxLLMRPM != nil && *req.MaxLLMRPM < -1 {
+		xhttp.ErrCode(c, "quota.invalid_value", gin.H{"field": "max_llm_rpm", "min": -1},
+			"max_llm_rpm must be -1 (unlimited) or a non-negative number", "")
+		return
+	}
 
 	t, err := tenantsrepo.Get(schema)
 	if err != nil {
@@ -406,12 +435,18 @@ func SetTenantQuota(c *gin.Context) {
 		return
 	}
 
+	beforeQuota, _ := tenantsrepo.GetQuotaRow(schema)
 	if err := tenantsrepo.SetQuota(schema, req.MaxAgents, req.MaxSkills, req.MaxFlows,
-		req.MaxSessionStorageBytes, req.MaxUserSessions); err != nil {
+		req.MaxSessionStorageBytes, req.MaxUserSessions,
+		req.MaxLLMTokensDaily, req.MaxLLMTokensMonthly, req.MaxLLMRPM); err != nil {
 		xhttp.ErrCode(c, "common.internal", nil, "Failed to set quota: "+err.Error(), "")
 		return
 	}
 	quota.Invalidate(schema)
+	audit.Record(c, audit.Entry{
+		Action: "tenant.quota.update", TargetType: "tenant", TargetID: schema, TargetName: schema,
+		Before: beforeQuota, After: req,
+	})
 
 	limits := quota.Resolve(schema)
 	xhttp.OkJSON(c, "Success", gin.H{
@@ -422,6 +457,9 @@ func SetTenantQuota(c *gin.Context) {
 			"max_flows":                 limits.MaxFlows,
 			"max_session_storage_bytes": limits.MaxSessionStorageBytes,
 			"max_user_sessions":         limits.MaxUserSessions,
+			"max_llm_tokens_daily":      limits.MaxLLMTokensDaily,
+			"max_llm_tokens_monthly":    limits.MaxLLMTokensMonthly,
+			"max_llm_rpm":               limits.MaxLLMRPM,
 		},
 	}, "")
 }
@@ -436,6 +474,10 @@ type setMyTenantQuotaRequest struct {
 
 	// MaxSessionStorageBytes is the per-session storage ceiling in bytes; -1 means unlimited.
 	MaxSessionStorageBytes *int64 `json:"max_session_storage_bytes"`
+
+	MaxLLMTokensDaily   *int64 `json:"max_llm_tokens_daily"`
+	MaxLLMTokensMonthly *int64 `json:"max_llm_tokens_monthly"`
+	MaxLLMRPM           *int   `json:"max_llm_rpm"`
 }
 
 // UpdateMyTenantQuota PUT /platform/me/tenants/:schema/quota
@@ -474,6 +516,21 @@ func UpdateMyTenantQuota(c *gin.Context) {
 			"max_session_storage_bytes must be -1 (unlimited) or a non-negative number", "")
 		return
 	}
+	if req.MaxLLMTokensDaily != nil && *req.MaxLLMTokensDaily < -1 {
+		xhttp.ErrCode(c, "quota.invalid_value", gin.H{"field": "max_llm_tokens_daily", "min": -1},
+			"max_llm_tokens_daily must be -1 (unlimited) or a non-negative number", "")
+		return
+	}
+	if req.MaxLLMTokensMonthly != nil && *req.MaxLLMTokensMonthly < -1 {
+		xhttp.ErrCode(c, "quota.invalid_value", gin.H{"field": "max_llm_tokens_monthly", "min": -1},
+			"max_llm_tokens_monthly must be -1 (unlimited) or a non-negative number", "")
+		return
+	}
+	if req.MaxLLMRPM != nil && *req.MaxLLMRPM < -1 {
+		xhttp.ErrCode(c, "quota.invalid_value", gin.H{"field": "max_llm_rpm", "min": -1},
+			"max_llm_rpm must be -1 (unlimited) or a non-negative number", "")
+		return
+	}
 
 	// The system ceiling is the system row (falling back to the code default when unset / -1); -1 means
 	// unlimited, so no upper bound applies
@@ -504,13 +561,34 @@ func UpdateMyTenantQuota(c *gin.Context) {
 			fmt.Sprintf("the per-session storage ceiling cannot exceed the system limit (%d bytes)", sys.MaxSessionStorageBytes), "")
 		return
 	}
+	if req.MaxLLMTokensDaily != nil && sys.MaxLLMTokensDaily >= 0 && *req.MaxLLMTokensDaily > sys.MaxLLMTokensDaily {
+		xhttp.ErrCode(c, "quota.exceeds_system_limit", gin.H{"field": "max_llm_tokens_daily", "limit": sys.MaxLLMTokensDaily},
+			fmt.Sprintf("the daily LLM token ceiling cannot exceed the system limit (%d)", sys.MaxLLMTokensDaily), "")
+		return
+	}
+	if req.MaxLLMTokensMonthly != nil && sys.MaxLLMTokensMonthly >= 0 && *req.MaxLLMTokensMonthly > sys.MaxLLMTokensMonthly {
+		xhttp.ErrCode(c, "quota.exceeds_system_limit", gin.H{"field": "max_llm_tokens_monthly", "limit": sys.MaxLLMTokensMonthly},
+			fmt.Sprintf("the monthly LLM token ceiling cannot exceed the system limit (%d)", sys.MaxLLMTokensMonthly), "")
+		return
+	}
+	if req.MaxLLMRPM != nil && sys.MaxLLMRPM >= 0 && *req.MaxLLMRPM > sys.MaxLLMRPM {
+		xhttp.ErrCode(c, "quota.exceeds_system_limit", gin.H{"field": "max_llm_rpm", "limit": sys.MaxLLMRPM},
+			fmt.Sprintf("the per-minute LLM call ceiling cannot exceed the system limit (%d)", sys.MaxLLMRPM), "")
+		return
+	}
 
+	beforeQuota, _ := tenantsrepo.GetQuotaRow(schema)
 	if err := tenantsrepo.SetQuota(schema, req.MaxAgents, req.MaxSkills, req.MaxFlows,
-		req.MaxSessionStorageBytes, req.MaxUserSessions); err != nil {
+		req.MaxSessionStorageBytes, req.MaxUserSessions,
+		req.MaxLLMTokensDaily, req.MaxLLMTokensMonthly, req.MaxLLMRPM); err != nil {
 		xhttp.ErrCode(c, "common.internal", nil, "Failed to set quota: "+err.Error(), "")
 		return
 	}
 	quota.Invalidate(schema)
+	audit.Record(c, audit.Entry{
+		Action: "tenant.quota.update", TargetType: "tenant", TargetID: schema, TargetName: schema,
+		Before: beforeQuota, After: req,
+	})
 
 	limits := quota.Resolve(schema)
 	xhttp.OkJSON(c, "Success", gin.H{
@@ -521,6 +599,9 @@ func UpdateMyTenantQuota(c *gin.Context) {
 			"max_flows":                 limits.MaxFlows,
 			"max_session_storage_bytes": limits.MaxSessionStorageBytes,
 			"max_user_sessions":         limits.MaxUserSessions,
+			"max_llm_tokens_daily":      limits.MaxLLMTokensDaily,
+			"max_llm_tokens_monthly":    limits.MaxLLMTokensMonthly,
+			"max_llm_rpm":               limits.MaxLLMRPM,
 		},
 	}, "")
 }
@@ -560,6 +641,10 @@ func DeleteTenant(c *gin.Context) {
 		xhttp.ErrCode(c, "common.internal", nil, "failed to delete the tenant: "+err.Error(), "")
 		return
 	}
+	audit.Record(c, audit.Entry{
+		Action: "tenant.delete", TargetType: "tenant", TargetID: schema, TargetName: t.DisplayName,
+		Before: map[string]any{"display_name": t.DisplayName, "status": t.Status, "plan": t.Plan, "remark": t.Remark},
+	})
 
 	// Four caches are keyed by schema: the registry allow-list (whether login is allowed), quotas, flow run
 	// limits and agent run limits

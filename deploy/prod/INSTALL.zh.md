@@ -204,16 +204,27 @@ docker 模式把每个沙箱跑成宿主 daemon 上的一个容器。nsjail 换�
 也不存在嵌套 Docker 的问题——但它换了一种代价：一个 **setuid** 的二进制、cgroup v2，以及一份要从同一个沙箱镜像里
 导出的 rootfs。模式写在某一台机器的 `/etc/flame/sandboxd.yaml` 里，所以同一个池子里可以混用；按机器选，不按部署选。
 
-**动手之前先确认 setuid 生效。** unit 以 `flame` 身份运行 `sandboxd`，nsjail 能建挂载树全靠它是 setuid root。有些宿主
-在根文件系统上关闭了 setuid——本文实测过的就是 WSL2——此时 nsjail 退化成非特权 user namespace，无法在
-`/run/user/<uid>/nsjail/root` 下创建 bind mount 目标。这个失败很容易误判：只有带挂载的调用（nexus 的 `/workspace`）
-会中招，而 `/v1/code` 照常工作：
+WSL 主机里只支持 **WSL2**：WSL1 只是系统调用转译层，没有自己的 Linux 内核，不存在 cgroup v2 与命名空间，nsjail
+根本跑不起来；`rootfs.sh` 与 `install.sh --check` 都会直接拒绝 WSL1。
+
+**动手之前先确认 setuid 生效。** unit 以 `flame` 身份运行 `sandboxd`，nsjail 只有在它是 setuid root 时才能免特权地建
+挂载树。有些宿主不认 setuid 位——本文实测过的就是 WSL2，挂在 `nosuid` 文件系统上同理——此时 nsjail 退化成非特权 user
+namespace，命名空间里的 uid 0 映射到宿主 uid 1000。这个回退可以用，但对 rootfs 多一个要求（§4.2）：rootfs 根目录
+必须属于组 `1000` 且组可写，nsjail 才能以 uid 1000 在根下创建挂载点。`./scripts/rootfs.sh` 每次导出都会自动设好，
+`install.sh --check` 会校验；setuid 生效的机器上 rootfs 保持 `root:root 0755`，不需要任何额外操作。
+
+如果回退模式连每次运行的暂存目录 `/run/user/<uid>/nsjail/root` 都建不了（例如 `flame` 没有用户会话），那么带挂载的
+调用（nexus 的 `/workspace`）仍然会失败，而 `/v1/code` 照常工作：
 
 ```
 createMountTarget():161 mkdir('/run/user/<uid>/nsjail/root//workspace'): Permission denied
 ```
 
-先验宿主；出现上面这条报错时也是跑它：
+这种情况下这个模式不适合这台机器：保持 `mode: docker`，把 nsjail 放到 setuid 生效、或回退模式能创建暂存目录的机器上
+跑（例如正规 Linux，或为 `flame` 提供了用户会话的 WSL2 发行版）。
+
+确认宿主属于哪种形态；脚本分支用的是同一个探针（`lib.sh` 的 `nsjail_unprivileged`，用一份临时 setuid 的
+`/usr/bin/id` 以 uid 1000 运行）：
 
 ```bash
 sudo cp /bin/sh /usr/local/bin/nsjail-setuid-probe
@@ -222,7 +233,8 @@ runuser -u flame -- /usr/local/bin/nsjail-setuid-probe -c 'id -u'   # 0 = setuid
 sudo rm -f /usr/local/bin/nsjail-setuid-probe
 ```
 
-如果打印的是调用者自己的 uid，这个模式就不适合这台机器：保持 `mode: docker`，把 nsjail 放到允许 setuid 的机器上跑。
+打印 `0` 是正规 Linux：不需要再做任何事。打印调用者自己的 uid 是非特权回退（WSL2 / `nosuid`）：rootfs 根目录需要
+组 `1000`、模式 `0775`——由 `rootfs.sh` 自动设置、`install.sh --check` 校验（§4.2）。
 
 ### 4.1 nsjail 节点需要什么
 
@@ -230,7 +242,7 @@ sudo rm -f /usr/local/bin/nsjail-setuid-probe
 |---|---|
 | `nsjail` | 从源码编译（Ubuntu 26.04 不打包它），并以 **setuid root** 安装——它要在 `sandboxd` 仍以 `flame` 身份运行时创建命名空间 |
 | cgroup v2 | `stat -fc %T /sys/fs/cgroup` 输出 `cgroup2fs`；内存限制走 `--cgroup_mem_max` |
-| rootfs | `/opt/flame/rootfs/<tag>`，从 `flame/sandbox:<tag>` 导出——一个镜像世代一份，约 600 MB |
+| rootfs | `/opt/flame/rootfs/<tag>`，从 `flame/sandbox:<tag>` 导出——一个镜像世代一份，约 600 MB；其根目录的属组/模式由脚本按宿主形态设置（§4.2） |
 | `codehost` | 在上面那份 rootfs 里的 `/usr/local/bin/codehost`，来自同一镜像，不要手工拷贝 |
 | `/dev` | rootfs 里要有 `null`、`zero`、`random`、`urandom`、`tty`——`docker export` 一个都不带（`codehost` 每 fork 一个子进程都要打开 `/dev/null`） |
 
@@ -249,7 +261,8 @@ stat -fc %T /sys/fs/cgroup                # cgroup2fs，否则这台机器不适
 到加固过的生产机上才失败。
 
 `install.sh --check` 会读这台机器的 `/etc/flame/sandboxd.yaml`：还写着 `mode: docker` 时，缺 `nsjail` 只是 **warn**；
-一旦写成 `nsjail`，同一条命令会在缺二进制、rootfs 缺失或世代不对、设备节点缺失、cgroup v1 上 **FAIL**。所以它也是
+一旦写成 `nsjail`，同一条命令会在缺二进制、rootfs 缺失或世代不对、设备节点缺失、cgroup v1、WSL1，以及在 nsjail
+只能以非特权方式运行（WSL2 / `nosuid`）时 rootfs 根目录不是 group `1000` 模式 `0775` 上 **FAIL**。所以它也是
 这个模式的验收检查。
 
 ### 4.2 单机怎么做
@@ -264,6 +277,16 @@ sudo ./scripts/rootfs.sh --tag v2026.11.25 --check  # 校验已有的一份，�
 
 目录按 tag 分是故意的：一个镜像世代一份，否则 nsjail 会继续跑上一代的解释器，而镜像已经往前走，且没有任何东西
 会报告这个差异。同样出于这个原因，脚本不会往非空目录里写——回退要用旧的树。
+
+`rootfs.sh` 还会按所在宿主形态把根目录的属主/属组/模式钉死（§4.1）：setuid 生效的正规 Linux 上是 `root:root 0755`；
+setuid 不生效的机器（WSL2 / `nosuid`）上是属组 `1000`（`flame` 用户的组）、模式 `0775`。后者是让非特权 nsjail 能以
+uid 1000 在 rootfs 根目录下创建挂载点（`/workspace`、`/proc` 等）所必需的。升级后**不需要**再手动敲一遍
+`chgrp 1000 && chmod 775`：每次 `--tag` 导出都会设好，`install.sh --check` 会校验，正式 `install.sh` 运行会自动修复
+当前配置指向的目录。这类主机（setuid 不生效）上早于这个行为导出的目录可以一次性执行：
+
+```bash
+sudo chgrp 1000 /opt/flame/rootfs/<tag> && sudo chmod 775 /opt/flame/rootfs/<tag>
+```
 
 然后改主机策略文件。安装器只渲染过一次，之后不再碰它；`nsjail:` 块模板里已经填好，所以由**本版本**安装/渲染的主机上
 只改一行：
@@ -350,6 +373,10 @@ sudo sed -i 's/^FLAME_TAG=.*/FLAME_TAG=v2026.11.26/' /etc/flame/flame.env
 flame up -d && sudo systemctl restart flame-sandboxd
 ```
 
+`rootfs.sh --tag <new>` 会把新目录的根属组/模式按当前宿主自动设好（§4.2），所以权限这一步不必每个世代手工重复；
+`install.sh --check` 会报出不对的目录，正式 `install.sh` 运行会自动修复当前配置指向的树——覆盖旧脚本导出的目录或从
+别的机器拷来的目录。
+
 回滚就是把 `rootfs:` 指回上一个目录再重启——这也是旧目录要留到新世代接过流量之后的原因。删掉它，回滚就变成重建。
 
 ### 4.6 nsjail 节点出问题时
@@ -361,6 +388,7 @@ flame up -d && sudo systemctl restart flame-sandboxd
 | `codehost: start python3: open /dev/null: no such file or directory` | 缺设备节点——见 4.2，或用 `-R /dev`——见 4.3 |
 | 语言被报成 unavailable，nsjail 退出码 `255` | rootfs 里的解释器路径不对，或 `/usr/local/bin/lua` 在而它的 `/usr/bin/lua5.4` 目标没了 |
 | 节点注册成功，但每次执行都 `EPERM` / `ENOSYS` | cgroup v1、内核没有 user namespace，或 nsjail 丢了 setuid 位：看 `stat -fc %T /sys/fs/cgroup` 与 `stat -c %a /usr/local/bin/nsjail`，再手工跑 `nsjail -Mo -q -R / -- /bin/true`（nsjail 没有 `--version`） |
+| WSL2 / `nosuid` 宿主上挂载 `/workspace` 时报 `mkdir(...): Permission denied` | rootfs 根目录不是组 `1000` 模式 `0775`——非特权 nsjail 以 uid 1000 在根下创建挂载点（4.2：`rootfs.sh` 会设置、`--check` 会校验；已有目录执行 `sudo chgrp 1000 <rootfs> && sudo chmod 775 <rootfs>`） |
 | `network: on-request` 下 egress 请求拿不到网 | `extra_args` 里缺 `--disable_clone_newnet`（4.2） |
 
 ## 5. 升级与回滚

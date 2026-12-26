@@ -9,7 +9,8 @@
       "globalVarsCount": "本租户内全局",
       "quotaCount": "系统顶 + 本租户",
       "configCount": "系统缺省 + 租户",
-      "permissionsCount": "写操作授权"
+      "permissionsCount": "写操作授权",
+      "auditCount": "只读"
     },
     "tabs": {
       "llm": {
@@ -59,6 +60,10 @@
       "agentPermissions": {
         "title": "智能体权限",
         "desc": "决定超 Agent 能替你做哪些写操作：全局变量、版本草稿、发布上线、端点槽位与对外，默认全开，改完立即生效。"
+      },
+      "audit": {
+        "title": "审计日志",
+        "desc": "本租户内的管理操作记录：谁在什么时候改了什么，带变更前后快照。"
       }
     },
     "groups": {
@@ -68,15 +73,46 @@
       "users": "用户管理"
     },
     "pages": {
-      "llm": { "hint": "服务商 · 模型 · API Key", "kw": "llm 模型 服务商 apikey api key 密钥 provider model" },
-      "mcp": { "hint": "远程 MCP 服务", "kw": "mcp 连接 出站 客户端 远程 工具 client" },
-      "rpc": { "hint": "远程 RPC 服务", "kw": "rpc 连接 出站 客户端 远程 工具 client" },
-      "mcpserverconfig": { "hint": "入站鉴权方式", "kw": "mcp 鉴权 入站 服务器 apikey oauth 密钥" },
-      "rpcserverconfig": { "hint": "入站鉴权方式", "kw": "rpc 鉴权 入站 服务器 apikey oauth 密钥" },
-      "svcauthbindings": { "hint": "API Key / OAuth 绑定关系", "kw": "凭证 绑定 服务鉴权 用户 apikey oauth 密钥" },
-      "users": { "hint": "账号 · 角色 · 密码 · 配额", "kw": "用户 账号 角色 密码 配额 重置" },
-      "tenantQuota": { "hint": "本租户资源上限 · 受系统顶约束", "kw": "租户 配额 上限 智能体 技能 工作流 会话 空间 存储 quota" },
-      "agentPermissions": { "hint": "超 Agent 能做的写操作（含端点）", "kw": "智能体 权限 授权 写 全局变量 版本 草稿 发布 上线 回滚 端点 槽位 对外 expose retract endpoint agent permission" }
+      "llm": {
+        "hint": "服务商 · 模型 · API Key",
+        "kw": "llm 模型 服务商 apikey api key 密钥 provider model"
+      },
+      "mcp": {
+        "hint": "远程 MCP 服务",
+        "kw": "mcp 连接 出站 客户端 远程 工具 client"
+      },
+      "rpc": {
+        "hint": "远程 RPC 服务",
+        "kw": "rpc 连接 出站 客户端 远程 工具 client"
+      },
+      "mcpserverconfig": {
+        "hint": "入站鉴权方式",
+        "kw": "mcp 鉴权 入站 服务器 apikey oauth 密钥"
+      },
+      "rpcserverconfig": {
+        "hint": "入站鉴权方式",
+        "kw": "rpc 鉴权 入站 服务器 apikey oauth 密钥"
+      },
+      "svcauthbindings": {
+        "hint": "API Key / OAuth 绑定关系",
+        "kw": "凭证 绑定 服务鉴权 用户 apikey oauth 密钥"
+      },
+      "users": {
+        "hint": "账号 · 角色 · 密码 · 配额",
+        "kw": "用户 账号 角色 密码 配额 重置"
+      },
+      "tenantQuota": {
+        "hint": "本租户资源上限 · 受系统顶约束",
+        "kw": "租户 配额 上限 智能体 技能 工作流 会话 空间 存储 quota"
+      },
+      "agentPermissions": {
+        "hint": "超 Agent 能做的写操作（含端点）",
+        "kw": "智能体 权限 授权 写 全局变量 版本 草稿 发布 上线 回滚 端点 槽位 对外 expose retract endpoint agent permission"
+      },
+      "audit": {
+        "hint": "谁在什么时候改了什么",
+        "kw": "审计 日志 操作 记录 变更 历史"
+      }
     },
     "mcpUrlPlaceholder": "输入 MCP 服务 URL，如 {'http://localhost:8080/service/mcp/{schema}'}",
     "rpcUrlPlaceholder": "输入 RPC 服务 URL，如 {'http://localhost:8080/service/rpc/{schema}'}",
@@ -85,29 +121,86 @@
     "flowHint": "租户配置：留空 = 回退系统级，-1 = 不限制；租户 max_* 不能超过系统级",
     "agentHint": "租户配置：留空 = 回退系统级；本组没有 -1（六项都是安全阀，调成「不限制」等于拆掉防线）；租户值不能超过系统级",
     "flowFields": {
-      "max_timeout": { "label": "最大超时（秒）", "desc": "单次运行的总时长上限，到点强制终止" },
-      "max_recursion_depth": { "label": "最大递归深度", "desc": "工作流内函数递归 / 跨流程调用可嵌套的层数" },
-      "max_node_count": { "label": "最大节点数", "desc": "一张流程图里允许的节点数量" },
-      "max_exec_count": { "label": "最大执行次数", "desc": "单次运行中节点被执行的累计次数" },
-      "max_loop_times": { "label": "最大循环次数", "desc": "循环节点的迭代次数上限" },
-      "max_run_records": { "label": "最大运行记录数", "desc": "每个工作流保留的历史运行记录条数" },
-      "max_session_records": { "label": "最大会话记忆", "desc": "会话中保留的上下文记录条数" },
-      "max_concurrency": { "label": "最大并发数", "desc": "一个流程段 / 循环作用域里同时运行的成员上限；本项没有「不限制」，留空或 -1 都回退到系统兜底值" }
+      "max_timeout": {
+        "label": "最大超时（秒）",
+        "desc": "单次运行的总时长上限，到点强制终止"
+      },
+      "max_recursion_depth": {
+        "label": "最大递归深度",
+        "desc": "工作流内函数递归 / 跨流程调用可嵌套的层数"
+      },
+      "max_node_count": {
+        "label": "最大节点数",
+        "desc": "一张流程图里允许的节点数量"
+      },
+      "max_exec_count": {
+        "label": "最大执行次数",
+        "desc": "单次运行中节点被执行的累计次数"
+      },
+      "max_loop_times": {
+        "label": "最大循环次数",
+        "desc": "循环节点的迭代次数上限"
+      },
+      "max_run_records": {
+        "label": "最大运行记录数",
+        "desc": "每个工作流保留的历史运行记录条数"
+      },
+      "max_session_records": {
+        "label": "最大会话记忆",
+        "desc": "会话中保留的上下文记录条数"
+      },
+      "max_concurrency": {
+        "label": "最大并发数",
+        "desc": "一个流程段 / 循环作用域里同时运行的成员上限；本项没有「不限制」，留空或 -1 都回退到系统兜底值"
+      }
     },
     "agentFields": {
-      "max_iterations": { "label": "最大运行轮次（轮）", "desc": "一次对话里「思考 → 调工具 → 再思考」的最大轮数" },
-      "max_call_depth": { "label": "最大调用深度（层）", "desc": "智能体之间互相调用的嵌套层数" },
-      "max_tools": { "label": "工具数量上限（个）", "desc": "单个智能体最多能绑定的工具数量" },
-      "max_output_bytes": { "label": "命令输出上限（字节）", "desc": "单条命令或工具输出的截断长度" },
-      "max_run_records": { "label": "最大运行记录数（条）", "desc": "每个智能体在运行历史里保留的条数，超出后裁掉最旧的" },
-      "max_session_records": { "label": "最大会话记忆", "desc": "每个会话保留多少条记忆记录，超出后裁掉最旧的" }
+      "max_iterations": {
+        "label": "最大运行轮次（轮）",
+        "desc": "一次对话里「思考 → 调工具 → 再思考」的最大轮数"
+      },
+      "max_call_depth": {
+        "label": "最大调用深度（层）",
+        "desc": "智能体之间互相调用的嵌套层数"
+      },
+      "max_tools": {
+        "label": "工具数量上限（个）",
+        "desc": "单个智能体最多能绑定的工具数量"
+      },
+      "max_output_bytes": {
+        "label": "命令输出上限（字节）",
+        "desc": "单条命令或工具输出的截断长度"
+      },
+      "max_run_records": {
+        "label": "最大运行记录数（条）",
+        "desc": "每个智能体在运行历史里保留的条数，超出后裁掉最旧的"
+      },
+      "max_session_records": {
+        "label": "最大会话记忆",
+        "desc": "每个会话保留多少条记忆记录，超出后裁掉最旧的"
+      }
     },
     "quotaFields": {
-      "max_agents": { "label": "智能体数量上限", "desc": "本租户最多可创建多少个智能体" },
-      "max_skills": { "label": "技能数量上限", "desc": "本租户最多可创建多少个技能" },
-      "max_flows": { "label": "工作流数量上限", "desc": "本租户最多可创建多少个工作流" },
-      "max_session_storage_bytes": { "label": "单会话空间上限（租户默认）", "desc": "单个会话工作区的空间上限（MiB）" },
-      "max_user_sessions": { "label": "单用户会话数上限（租户默认）", "desc": "每个用户默认最多拥有多少个会话；智能体会话与工作流会话分别计数，各占这么多" }
+      "max_agents": {
+        "label": "智能体数量上限",
+        "desc": "本租户最多可创建多少个智能体"
+      },
+      "max_skills": {
+        "label": "技能数量上限",
+        "desc": "本租户最多可创建多少个技能"
+      },
+      "max_flows": {
+        "label": "工作流数量上限",
+        "desc": "本租户最多可创建多少个工作流"
+      },
+      "max_session_storage_bytes": {
+        "label": "单会话空间上限（租户默认）",
+        "desc": "单个会话工作区的空间上限（MiB）"
+      },
+      "max_user_sessions": {
+        "label": "单用户会话数上限（租户默认）",
+        "desc": "每个用户默认最多拥有多少个会话；智能体会话与工作流会话分别计数，各占这么多"
+      }
     },
     "userOverrides": {
       "sessions": {
@@ -170,11 +263,38 @@
       "saved": "租户配额已保存，立即生效",
       "saveFailed": "保存失败",
       "fields": {
-        "max_agents": { "label": "智能体（个）", "short": "智能体" },
-        "max_skills": { "label": "技能（个）", "short": "技能" },
-        "max_flows": { "label": "工作流（个）", "short": "工作流" },
-        "max_session_storage_bytes": { "label": "单会话空间上限（MiB）", "short": "会话空间" },
-        "max_user_sessions": { "label": "单用户会话数上限（每类，个）", "short": "会话数" }
+        "max_agents": {
+          "label": "智能体（个）",
+          "short": "智能体"
+        },
+        "max_skills": {
+          "label": "技能（个）",
+          "short": "技能"
+        },
+        "max_flows": {
+          "label": "工作流（个）",
+          "short": "工作流"
+        },
+        "max_session_storage_bytes": {
+          "label": "单会话空间上限（MiB）",
+          "short": "会话空间"
+        },
+        "max_user_sessions": {
+          "label": "单用户会话数上限（每类，个）",
+          "short": "会话数"
+        },
+        "max_llm_tokens_daily": {
+          "label": "每日 LLM token（租户默认）",
+          "short": "每日 token"
+        },
+        "max_llm_tokens_monthly": {
+          "label": "每月 LLM token（租户默认）",
+          "short": "每月 token"
+        },
+        "max_llm_rpm": {
+          "label": "每分钟 LLM 调用（租户默认）",
+          "short": "每分钟调用"
+        }
       }
     },
     "configTable": {
@@ -337,6 +457,10 @@
       "storageLabel": "单会话空间上限（MiB）",
       "sessionsPlaceholder": "留空 = 跟随租户（{text}）；-1 = 不限",
       "storagePlaceholder": "留空 = 跟随租户（{text}）；-1 = 不限",
+      "llmDailyLabel": "每日 LLM token",
+      "llmMonthlyLabel": "每月 LLM token",
+      "llmRpmLabel": "每分钟 LLM 调用",
+      "llmPlaceholder": "留空 = 跟随租户；-1 = 不限",
       "quotaHint": "不得超过租户上限：会话 {sessions} / 空间 {storage}。任一框留空表示该项跟随租户；设为 0 表示该用户不能新建会话或写入文件。",
       "unlimited": "不限",
       "countUnit": "{n} 个",
@@ -591,6 +715,9 @@
       "providerPlaceholder": "选择 LLM 服务商",
       "gatewayModelId": "网关模型ID",
       "gatewayModelName": "网关模型名",
+      "inputPrice": "输入单价（每 100 万 token）",
+      "outputPrice": "输出单价（每 100 万 token）",
+      "priceHint": "可选；两个单价都填才计算成本。模型已启用时也能修改单价。",
       "gatewayModelPlaceholder": "在网关中注册的模型名，启用后不可修改",
       "gatewayModelLocked": "模型已启用，网关模型名不可修改，请先禁用再修改",
       "modelLocked": "模型已启用，所有字段只读；如需修改请先禁用。默认模型可在列表里直接切换。",
@@ -652,6 +779,30 @@
     },
     "kwFlow": "工作流 运行参数 限制 配置 {key}",
     "kwAgent": "智能体 运行参数 限制 配置 {key}",
-    "kwQuota": "租户 配额 上限 限制 配置 {key}"
+    "kwQuota": "租户 配额 上限 限制 配置 {key}",
+    "audit": {
+      "from": "开始日期",
+      "to": "结束日期",
+      "actionPlaceholder": "动作前缀（如 user.）",
+      "actorPlaceholder": "操作人 id",
+      "statusPlaceholder": "结果",
+      "statusOk": "成功",
+      "statusError": "失败",
+      "query": "查询",
+      "colTime": "时间",
+      "colActor": "操作人",
+      "colAction": "动作",
+      "colTarget": "对象",
+      "colStatus": "结果",
+      "colPath": "请求",
+      "empty": "暂无审计记录",
+      "total": "共 {n} 条",
+      "detailTitle": "审计详情",
+      "schema": "租户 schema",
+      "http": "HTTP",
+      "before": "变更前",
+      "after": "变更后",
+      "loadFailed": "加载审计日志失败"
+    }
   }
 }

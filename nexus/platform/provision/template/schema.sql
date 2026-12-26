@@ -28,6 +28,26 @@ COMMENT ON COLUMN agent_run_records.id IS 'run identity; session_records.run_id 
 COMMENT ON COLUMN agent_run_records.session_id IS 'NULL = stateless run (no _meta.session_id); session memory never reads this table';
 COMMENT ON COLUMN agent_run_records.status IS 'ok=completed / stopped=terminated on purpose / failed=errored (reason in err_msg)';
 COMMENT ON COLUMN agent_run_records.answer IS 'preview only (bounded); the full answer lives in session_records';
+CREATE TABLE run_trace_spans (
+    id uuid NOT NULL,
+    run_id uuid NOT NULL,
+    seq integer DEFAULT 0 NOT NULL,
+    kind character varying(16) NOT NULL,
+    name character varying(128) DEFAULT ''::character varying NOT NULL,
+    call_id character varying(64) DEFAULT ''::character varying NOT NULL,
+    status character varying(16) DEFAULT 'ok'::character varying NOT NULL,
+    started_at timestamp with time zone,
+    ended_at timestamp with time zone,
+    duration_ms bigint DEFAULT 0 NOT NULL,
+    input_preview text DEFAULT ''::text NOT NULL,
+    output_preview text DEFAULT ''::text NOT NULL,
+    input_truncated boolean DEFAULT false NOT NULL,
+    output_truncated boolean DEFAULT false NOT NULL,
+    error_code character varying(64) DEFAULT ''::character varying NOT NULL,
+    error_msg text DEFAULT ''::text NOT NULL,
+    meta jsonb DEFAULT '{}'::jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
 CREATE TABLE agent_skill_bindings (
     agent_id uuid CONSTRAINT agent_skills_agent_id_not_null NOT NULL,
     skill_id uuid CONSTRAINT agent_skills_skill_id_not_null NOT NULL,
@@ -291,7 +311,9 @@ CREATE TABLE llm_models (
     updated_at timestamp with time zone DEFAULT now(),
     gateway_id character varying,
     gateway_model character varying,
-    base_params jsonb DEFAULT '{}'::jsonb
+    base_params jsonb DEFAULT '{}'::jsonb,
+    input_price numeric(18,6) NULL,
+    output_price numeric(18,6) NULL
 );
 CREATE TABLE llm_providers (
     id uuid CONSTRAINT llm_sources_id_not_null NOT NULL,
@@ -438,6 +460,9 @@ CREATE TABLE user_quotas (
     user_id uuid NOT NULL,
     max_sessions int NULL,
     max_session_storage_bytes bigint NULL,
+    max_llm_tokens_daily bigint NULL,
+    max_llm_tokens_monthly bigint NULL,
+    max_llm_rpm int NULL,
     updated_by uuid NULL,
     updated_at timestamptz DEFAULT now() NOT NULL,
     CONSTRAINT user_quotas_pkey PRIMARY KEY (user_id)
@@ -576,6 +601,8 @@ ALTER TABLE ONLY svc_endpoints
     ADD CONSTRAINT agent_services_pk PRIMARY KEY (id);
 ALTER TABLE ONLY agent_skill_bindings
     ADD CONSTRAINT agent_skill_bindings_pkey1 PRIMARY KEY (agent_id, skill_id);
+ALTER TABLE ONLY run_trace_spans
+    ADD CONSTRAINT run_trace_spans_pkey PRIMARY KEY (id);
 ALTER TABLE ONLY skills
     ADD CONSTRAINT agent_skills_pkey PRIMARY KEY (id);
 ALTER TABLE ONLY agent_tool_grants
@@ -672,6 +699,7 @@ CREATE INDEX idx_pipe_run_records_pipe ON flow_run_records USING btree (flow_id,
 CREATE INDEX idx_pipe_run_records_user ON flow_run_records USING btree (user_id, started_at DESC);
 CREATE INDEX idx_pipe_run_records_session ON flow_run_records USING btree (session_id);
 CREATE INDEX idx_pipe_session_memory ON session_records USING btree (owner_id, session_id, created_at DESC);
+CREATE INDEX idx_run_trace_spans_run ON run_trace_spans USING btree (run_id, seq);
 CREATE INDEX idx_sessions_owner ON sessions USING btree (owner_type, owner_id, updated_at DESC);
 CREATE INDEX idx_sessions_user ON sessions USING btree (owner_type, owner_id, user_id, updated_at DESC);
 CREATE INDEX idx_sessions_user_latest ON sessions USING btree (owner_type, user_id, updated_at DESC);

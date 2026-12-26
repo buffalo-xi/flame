@@ -159,7 +159,7 @@ A session carries two limits, and both are enforced at write time instead of by 
 Neither limit is unlimited by default any more: the code fallbacks are 1 GiB per session workspace and 200 sessions per
 user per owner type. Unlimited turned out to be the weaker choice — `Admit` evicts instead of refusing, so a finite ceiling
 does not lock anyone out, while `-1` made the per-user check return early and never fire. The system row is seeded by
-`nexus/platform/sql/zz_limit_defaults.sql` (10 GiB / 1000), so a fresh deployment starts with a real ceiling instead of
+`nexus/platform/sql/002_seed.sql` (10 GiB / 1000), so a fresh deployment starts with a real ceiling instead of
 waiting for someone to type it in.
 
 Accounting is `Admit` → write → `Commit`: a failed write charges nothing, so the counter never inflates. A failed scan or a
@@ -266,3 +266,8 @@ Listed here so later readers do not mistake them for omissions:
 - **`schema` concatenation is spread across repositories.** Safe, but it dilutes responsibility for correctness; a
   tenant-wrapping query builder could be enforced later.
 - **`List` defaults to `limit=10` and truncates silently.** Currently avoided by the `ListAll` convention plus comments.
+- **The `http` node has unrestricted egress except link-local addresses.** Private and loopback ranges are reachable on
+  purpose — calling an internal API is a main use case, and the node is the sanctioned network path when the sandbox has
+  no `net.egress` (the agent prompt points there). Link-local addresses (`169.254.0.0/16`, `fe80::/10`, including the
+  cloud metadata endpoint) are refused at dial time; everything else is bounded only by what the host can reach, so flow
+  authoring should be treated as a privileged action.

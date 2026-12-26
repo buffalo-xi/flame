@@ -62,7 +62,7 @@ type Policy struct {
 	ExposeEndpoints bool `json:"agents_expose_endpoints"`
 }
 
-// DefaultPolicy is what an unsaved tenant gets. The column defaults in platform/sql/tenant_settings.sql carry the same
+// DefaultPolicy is what an unsaved tenant gets. The column defaults in platform/sql/001_platform.sql carry the same
 // values, so a fresh row and no row mean the same thing.
 func DefaultPolicy() Policy {
 	return Policy{

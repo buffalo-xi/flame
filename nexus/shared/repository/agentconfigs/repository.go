@@ -5,7 +5,7 @@ import "database/sql"
 // AgentConfig corresponds to one platform.agent_configs row (NULL is expressed with sql.NullInt32).
 //
 // The difference from FlowConfig: these six columns **do not allow -1** (they are all safety valves, see
-// nexus/platform/sql/agent_configs.sql).
+// nexus/platform/sql/001_platform.sql).
 type AgentConfig struct {
 	TenantID          string
 	MaxIterations     sql.NullInt32

@@ -90,12 +90,22 @@ type ToolDef struct {
 	Parameters  map[string]any
 }
 
+// Usage is the token usage of one model call, when the upstream reports it.
+type Usage struct {
+	PromptTokens     int
+	CompletionTokens int
+	TotalTokens      int
+	// Source is "provider" when the numbers came from the upstream response.
+	Source string
+}
+
 // StreamChunk is one chunk of a streaming response.
 type StreamChunk struct {
 	Content          string
 	ReasoningContent string
 	ToolCalls        []ToolCall
 	Error            error
+	Usage            *Usage
 	Done             bool
 }
 
@@ -106,6 +116,7 @@ type GenerateResponse struct {
 	// with StreamChunk.ReasoningContent: non-streaming mode must not drop the reasoning either.
 	ReasoningContent string
 	ToolCalls        []ToolCall
+	Usage            *Usage
 }
 
 // ProvisionedModel is one model record already registered on the gateway, used by the sync (comparing

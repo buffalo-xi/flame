@@ -30,7 +30,7 @@
 与实体内容改过几次无关。它不是实体的版本号（实体修订方案尚未落地，届时另立词，别复用 `build`）。
 
 **别用**：`publish` / `published` / `offline` / `publisher`；资产侧的 `version`
-（旧的 `shared_assets.version` 已改名 `build`，见 `nexus/platform/sql/asset_build_rename.sql`）。
+（平台基线 `nexus/platform/sql/001_platform.sql` 中字段即为 `build`）。
 
 ## 2. 端点（调用入口）
 
@@ -185,7 +185,7 @@
 - 新增文案、接口、表：按上表取词；
 - 存量标识符若与上表冲突，以本表为准，改的时候连带迁移脚本一起提；
 - 状态值（`'listed'` 等）是 DB CHECK 约束的一部分，改它必须同时改
-  `nexus/platform/sql/shared_assets.sql`、迁移脚本与前后端。
+  `nexus/platform/sql/001_platform.sql` 与前后端。
 
 ## 8. 注释与诊断文案的用词
 

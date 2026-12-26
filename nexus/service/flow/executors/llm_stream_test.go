@@ -10,6 +10,7 @@ import (
 
 	"flame/nexus/service/flow/core"
 	"flame/nexus/service/llm/gateway"
+	"flame/nexus/service/llm/meter"
 )
 
 // A complete call writes the three fixed variables unconditionally: content always, reasoning_content only when the
@@ -26,7 +27,7 @@ func TestExecuteCompleteWritesFixedOutputs(t *testing.T) {
 	})
 
 	nr, ctx := newLLMResult(t, llmOutputs())
-	if err := (&LLMExecutor{}).executeComplete(ctx, nr, &gateway.ModelInput{GatewayModel: "m"}, nil, "", "", 30, false); err != nil {
+	if err := (&LLMExecutor{}).executeComplete(ctx, nr, &gateway.ModelInput{GatewayModel: "m"}, nil, "", "", 30, false, meter.CallInfo{}); err != nil {
 		t.Fatalf("executeComplete = %v (code %q)", err, nr.ErrCode)
 	}
 	if nr.Status != flow.StatusSuccess {
@@ -60,7 +61,7 @@ func TestExecuteCompleteWithoutReasoning(t *testing.T) {
 	})
 
 	nr, ctx := newLLMResult(t, llmOutputs())
-	if err := (&LLMExecutor{}).executeComplete(ctx, nr, &gateway.ModelInput{}, nil, "", "", 30, false); err != nil {
+	if err := (&LLMExecutor{}).executeComplete(ctx, nr, &gateway.ModelInput{}, nil, "", "", 30, false, meter.CallInfo{}); err != nil {
 		t.Fatalf("executeComplete = %v", err)
 	}
 	if got, _ := nr.OutputVars["reasoning_content"].(string); got != "" {
@@ -76,7 +77,7 @@ func TestExecuteCompleteGatewayError(t *testing.T) {
 	})
 
 	nr, ctx := newLLMResult(t, llmOutputs())
-	if err := (&LLMExecutor{}).executeComplete(ctx, nr, &gateway.ModelInput{}, nil, "", "", 30, false); err == nil {
+	if err := (&LLMExecutor{}).executeComplete(ctx, nr, &gateway.ModelInput{}, nil, "", "", 30, false, meter.CallInfo{}); err == nil {
 		t.Fatal("executeComplete must fail when the gateway fails")
 	}
 	if nr.ErrCode != flow.ErrCodeConnection {
@@ -96,7 +97,7 @@ func TestExecuteCompleteUndeclaredFixedOutput(t *testing.T) {
 	})
 
 	nr, ctx := newLLMResult(t, map[string]any{"custom": map[string]any{"type": "string"}})
-	if err := (&LLMExecutor{}).executeComplete(ctx, nr, &gateway.ModelInput{}, nil, "", "", 30, false); err == nil {
+	if err := (&LLMExecutor{}).executeComplete(ctx, nr, &gateway.ModelInput{}, nil, "", "", 30, false, meter.CallInfo{}); err == nil {
 		t.Fatal("executeComplete must fail when content is not declared")
 	}
 	if nr.ErrCode != flow.ErrCodeVar {
@@ -121,7 +122,7 @@ func TestExecuteStreamAccumulatesAndKeepsToolCalls(t *testing.T) {
 	})
 
 	nr, ctx := newLLMResult(t, llmOutputs())
-	if err := (&LLMExecutor{}).executeStream(ctx, nr, &gateway.ModelInput{}, nil, "", "", 30, false); err != nil {
+	if err := (&LLMExecutor{}).executeStream(ctx, nr, &gateway.ModelInput{}, nil, "", "", 30, false, meter.CallInfo{}); err != nil {
 		t.Fatalf("executeStream = %v (code %q)", err, nr.ErrCode)
 	}
 	if got, _ := nr.OutputVars["content"].(string); got != "hello" {
@@ -174,7 +175,7 @@ func TestExecuteStreamErrors(t *testing.T) {
 			defer cancel()
 			ctx.StdCtx = stdCtx
 
-			if err := (&LLMExecutor{}).executeStream(ctx, nr, &gateway.ModelInput{}, nil, "", "", 30, false); err == nil {
+			if err := (&LLMExecutor{}).executeStream(ctx, nr, &gateway.ModelInput{}, nil, "", "", 30, false, meter.CallInfo{}); err == nil {
 				t.Fatal("executeStream must fail on a mid-stream error")
 			}
 			if nr.ErrCode != tc.wantCode {
@@ -198,7 +199,7 @@ func TestExecuteStreamOpenError(t *testing.T) {
 	})
 
 	nr, ctx := newLLMResult(t, llmOutputs())
-	if err := (&LLMExecutor{}).executeStream(ctx, nr, &gateway.ModelInput{}, nil, "", "", 30, false); err == nil {
+	if err := (&LLMExecutor{}).executeStream(ctx, nr, &gateway.ModelInput{}, nil, "", "", 30, false, meter.CallInfo{}); err == nil {
 		t.Fatal("executeStream must fail when the call cannot be opened")
 	}
 	if nr.ErrCode != flow.ErrCodeConnection {
@@ -217,7 +218,7 @@ func TestExecuteStreamUndeclaredFixedOutput(t *testing.T) {
 	})
 
 	nr, ctx := newLLMResult(t, map[string]any{"custom": map[string]any{"type": "string"}})
-	if err := (&LLMExecutor{}).executeStream(ctx, nr, &gateway.ModelInput{}, nil, "", "", 30, false); err == nil {
+	if err := (&LLMExecutor{}).executeStream(ctx, nr, &gateway.ModelInput{}, nil, "", "", 30, false, meter.CallInfo{}); err == nil {
 		t.Fatal("executeStream must fail when content is not declared")
 	}
 	if nr.ErrCode != flow.ErrCodeVar {
@@ -247,7 +248,7 @@ func TestToolCallsEmptyShapeMatchesAcrossModes(t *testing.T) {
 		},
 	})
 	completeNR, ctx := newLLMResult(t, llmOutputs())
-	if err := (&LLMExecutor{}).executeComplete(ctx, completeNR, &gateway.ModelInput{}, nil, "", "", 30, false); err != nil {
+	if err := (&LLMExecutor{}).executeComplete(ctx, completeNR, &gateway.ModelInput{}, nil, "", "", 30, false, meter.CallInfo{}); err != nil {
 		t.Fatalf("executeComplete = %v", err)
 	}
 
@@ -257,7 +258,7 @@ func TestToolCallsEmptyShapeMatchesAcrossModes(t *testing.T) {
 		},
 	})
 	streamNR, streamCtx := newLLMResult(t, llmOutputs())
-	if err := (&LLMExecutor{}).executeStream(streamCtx, streamNR, &gateway.ModelInput{}, nil, "", "", 30, false); err != nil {
+	if err := (&LLMExecutor{}).executeStream(streamCtx, streamNR, &gateway.ModelInput{}, nil, "", "", 30, false, meter.CallInfo{}); err != nil {
 		t.Fatalf("executeStream = %v", err)
 	}
 

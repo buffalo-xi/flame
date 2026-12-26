@@ -529,7 +529,10 @@ const quotaForm = reactive({
   max_flows: '',
   // 空间在界面上以 MiB 输入，提交时换算成字节（后端存 bigint）
   max_session_storage_bytes: '',
-  max_user_sessions: ''
+  max_user_sessions: '',
+  max_llm_tokens_daily: '',
+  max_llm_tokens_monthly: '',
+  max_llm_rpm: ''
 })
 const createForm = reactive({
   schema: '',
@@ -635,7 +638,10 @@ const clampedRows = computed(() => quotaRows.value.filter((r) => r.clamped))
 const MIB = 1024 * 1024
 const QUOTA_EXTRA = computed(() => [
   { key: 'max_session_storage_bytes', label: t('platform.tenants.quotaExtraStorage'), unit: 'mib' },
-  { key: 'max_user_sessions', label: t('platform.tenants.quotaExtraSessions'), unit: 'int' }
+  { key: 'max_user_sessions', label: t('platform.tenants.quotaExtraSessions'), unit: 'int' },
+  { key: 'max_llm_tokens_daily', label: t('platform.tenants.quotaExtraLlmDaily'), unit: 'int' },
+  { key: 'max_llm_tokens_monthly', label: t('platform.tenants.quotaExtraLlmMonthly'), unit: 'int' },
+  { key: 'max_llm_rpm', label: t('platform.tenants.quotaExtraLlmRpm'), unit: 'int' }
 ])
 
 // 字节 → 展示文本：-1 = 不限，null = 未设置，其余按整 MiB（不做小数）
@@ -1117,7 +1123,10 @@ async function submitQuota() {
   const maxFlows = toQuotaValue(quotaForm.max_flows)
   const sessMiB = toQuotaValue(quotaForm.max_session_storage_bytes)
   const maxUserSessions = toQuotaValue(quotaForm.max_user_sessions)
-  if ([maxAgents, maxSkills, maxFlows, sessMiB, maxUserSessions].some((v) => Number.isNaN(v))) {
+  const llmDaily = toQuotaValue(quotaForm.max_llm_tokens_daily)
+  const llmMonthly = toQuotaValue(quotaForm.max_llm_tokens_monthly)
+  const llmRpm = toQuotaValue(quotaForm.max_llm_rpm)
+  if ([maxAgents, maxSkills, maxFlows, sessMiB, maxUserSessions, llmDaily, llmMonthly, llmRpm].some((v) => Number.isNaN(v))) {
     ElMessage.error(t('platform.tenants.quotaIntegerAdmin'))
     return
   }
@@ -1130,7 +1139,10 @@ async function submitQuota() {
       max_skills: maxSkills,
       max_flows: maxFlows,
       max_session_storage_bytes: sessBytes,
-      max_user_sessions: maxUserSessions
+      max_user_sessions: maxUserSessions,
+      max_llm_tokens_daily: llmDaily,
+      max_llm_tokens_monthly: llmMonthly,
+      max_llm_rpm: llmRpm
     })
     ElMessage.success(t('platform.tenants.msgQuotaUpdated'))
     await load()

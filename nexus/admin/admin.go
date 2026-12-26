@@ -3,6 +3,7 @@ package admin
 import (
 	"flame/nexus/admin/agentconfigs"
 	"flame/nexus/admin/agents"
+	adminaudit "flame/nexus/admin/audit"
 	"flame/nexus/admin/customtools"
 	"flame/nexus/admin/flow"
 	"flame/nexus/admin/flowconfigs"
@@ -12,6 +13,7 @@ import (
 	"flame/nexus/admin/llmmodels"
 	"flame/nexus/admin/llmproviderpresets"
 	"flame/nexus/admin/llmproviders"
+	"flame/nexus/admin/llmusage"
 	"flame/nexus/admin/mcpconnections"
 	"flame/nexus/admin/mcpserverconfig"
 	"flame/nexus/admin/plugins"
@@ -25,6 +27,7 @@ import (
 	"flame/nexus/admin/tenantsettings"
 	"flame/nexus/admin/toolgrants"
 	"flame/nexus/admin/users"
+	"flame/nexus/shared/audit"
 	"flame/nexus/shared/auth"
 
 	"github.com/gin-gonic/gin"
@@ -48,8 +51,9 @@ func SetupRoutes(router *gin.RouterGroup) {
 	// so it authenticates with a short-lived HMAC ticket in the URL (see admin/agents/download_ticket.go).
 	router.GET("/filedl/:id", agents.DownloadByTicket)
 
-	// Auth middleware from here on.
-	router.Use(auth.AuthMiddleware())
+	// Auth middleware from here on; the audit middleware is the safety net for every mutating request
+	// (explicit audit.Record calls in high-risk handlers suppress this generic fallback).
+	router.Use(auth.AuthMiddleware(), audit.Middleware(tenantAuditActor))
 
 	// Custom tools ({schema}.custom_tools): tenant-defined custom__* tools.
 	// Separate from the plugins page: a plugin enables an implementation on disk, while this creates your own tool.
@@ -103,6 +107,8 @@ func SetupRoutes(router *gin.RouterGroup) {
 		shareGroup.POST("/listings", share.CreateListing)
 		shareGroup.GET("/mine", share.ListMine)
 		shareGroup.POST("/mine/:id/withdraw", share.Withdraw)
+		// Delist an unclaimed one-shot targeted share (ordinary market listings stay platform-only)
+		shareGroup.POST("/mine/:id/delist", share.DelistMine)
 		// My listings: delete directly (skipping the withdraw flow) and clear every unapproved one at once
 		shareGroup.DELETE("/mine", share.ClearMine)
 		shareGroup.DELETE("/mine/:id", share.DeleteMine)
@@ -120,6 +126,14 @@ func SetupRoutes(router *gin.RouterGroup) {
 		// Deletes install records only, never the entities (uninstalling uses each kind's delete API)
 		shareGroup.DELETE("/installs", share.ClearInstalls)
 		shareGroup.DELETE("/installs/:asset_id/:installed_id", share.DeleteInstall)
+
+		// One-shot targeted shares addressed to this tenant / this user (offers claimed by the first install)
+		shareGroup.GET("/target-tenants", share.ListTargetTenants)
+		shareGroup.GET("/target-tenants/:schema/users", share.ListTargetUsers)
+		shareGroup.GET("/offers", share.ListOffers)
+		shareGroup.POST("/offers/:id/read", share.MarkOfferRead)
+		// Delete a received share message (a claimable one ends the share and notifies the sender)
+		shareGroup.DELETE("/offers/:id", share.DeleteOffer)
 
 		// Remote market (pull-through): the catalog shows only peers the platform configured and made visible to this tenant;
 		// pulling is done server-side with the token - the token stays on the server and the front end never sees it.
@@ -173,6 +187,7 @@ func SetupRoutes(router *gin.RouterGroup) {
 		// Historical runs: query across flows / clean up by filter / CSV export.
 		// Two different data sets from the two APIs above: the ledger lives in Redis for the duration of a run,
 		// while this reads flow_run_records in PostgreSQL, written when a run finishes and kept long term.
+		runningGroup.GET("/trace", runs.Trace)
 		runningGroup.GET("/history", runs.ListHistory)
 		runningGroup.DELETE("/history", runs.CleanupHistory)
 		runningGroup.GET("/history/export", runs.ExportHistory)
@@ -429,6 +444,24 @@ func SetupRoutes(router *gin.RouterGroup) {
 		users.RegisterRoutes(usersGroup)
 	}
 
+	// Management audit log (own tenant schema only)
+	auditGroup := router.Group("/audit")
+	{
+		auditGroup.GET("", adminaudit.List)
+		auditGroup.GET("/:id", adminaudit.Get)
+	}
+
+	// LLM usage ledger: summary / records / the signed-in user's quota and usage
+	llmUsageGroup := router.Group("/llmusage")
+	{
+		llmUsageGroup.GET("/summary", llmusage.Summary)
+		llmUsageGroup.GET("/records", llmusage.Records)
+		llmUsageGroup.GET("/run", llmusage.RunUsage)
+		llmUsageGroup.GET("/me", llmusage.Me)
+		llmUsageGroup.GET("/purge/preview", llmusage.PurgePreview)
+		llmUsageGroup.POST("/purge", llmusage.Purge)
+	}
+
 	// Tenant-level self-service quota (the tenant row of platform.quota_configs; the system ceiling is read-only and only validated).
 	// It is /tenantquota rather than /users/quota because the latter would make a static segment and /users/:id
 	// siblings in the route tree, and this file has split APIs apart for that clash more than once (see /me/password).
@@ -492,4 +525,17 @@ func SetupRoutes(router *gin.RouterGroup) {
 	{
 		flow.RegisterRoutes(flowMetaGroup)
 	}
+}
+
+// tenantAuditActor extracts the tenant identity for the shared audit middleware.
+func tenantAuditActor(c *gin.Context) (audit.Actor, bool) {
+	v, ok := c.Get("authInfo")
+	if !ok {
+		return audit.Actor{}, false
+	}
+	info, ok := v.(*auth.AuthInfo)
+	if !ok || info == nil {
+		return audit.Actor{}, false
+	}
+	return audit.Actor{Kind: audit.ActorTenant, ID: info.ID, Name: info.Name, Schema: info.Schema}, true
 }

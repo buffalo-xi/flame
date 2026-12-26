@@ -21,6 +21,7 @@ import (
 	"flame/nexus/shared/models"
 	"flame/nexus/shared/paths"
 	"flame/nexus/shared/repository/sharedassets"
+	"flame/nexus/shared/tenants"
 	"flame/tools/xhttp"
 
 	"github.com/gin-gonic/gin"
@@ -35,6 +36,23 @@ var buildMu sync.Mutex
 type listingRequest struct {
 	Kind string `json:"kind"`
 	Ref  string `json:"ref"` // skill: id; custom_tool: name
+	// Mode decides how the snapshot is distributed:
+	//   "" / "market" -> ordinary market listing (visible according to platform visibility rules);
+	//   "targeted"    -> a one-shot offer to TargetSchema only (claimed by the first successful install there).
+	Mode         string   `json:"mode"`
+	TargetSchema string   `json:"target_schema"`
+	TargetUsers  []string `json:"target_users"` // ids of active management users of the target tenant (optional, multi-select)
+	TargetUser   string   `json:"target_user"`  // legacy single login name (kept for older clients; resolved into TargetUsers)
+	Note         string   `json:"note"`         // optional one-line note shown to the recipient
+}
+
+const offerNoteMaxLen = 500
+
+// offerPlan holds the resolved target of a one-shot targeted share (nil = normal market listing).
+type offerPlan struct {
+	TargetSchema string
+	TargetUsers  []sharedassets.OfferTargetUser
+	Note         string
 }
 
 // mergeGlobalVarDeps merges two batches of global-variable dependencies (deduplicated, sorted).
@@ -106,17 +124,130 @@ func CreateListing(c *gin.Context) {
 		xhttp.ErrCode(c, "asset.ref_required", nil, "ref is required (skill / agent / workflow take an id, custom_tool takes a name)", "")
 		return
 	}
+	offer, errCode, params, msg := resolveOfferPlan(info, &req)
+	if errCode != "" {
+		xhttp.ErrCode(c, errCode, params, msg, "")
+		return
+	}
 
 	switch kind {
 	case assetpack.KindSkill:
-		listingSkill(c, info, ref)
+		listingSkill(c, info, ref, offer)
 	case assetpack.KindTool:
-		listingTool(c, info, ref)
+		listingTool(c, info, ref, offer)
 	case assetpack.KindAgent:
-		listingAgent(c, info, ref)
+		listingAgent(c, info, ref, offer)
 	case assetpack.KindWorkflow:
-		listingWorkflow(c, info, ref)
+		listingWorkflow(c, info, ref, offer)
 	}
+}
+
+// resolveOfferPlan validates the targeted-share fields of a listing request and resolves the target
+// tenant / user. A nil plan with an empty error code means "ordinary market listing".
+//
+// The target tenant must be an active registered tenant (shared/tenants, the same allow-list that
+// guards every schema identifier); the optional target user must be an active management user of
+// that tenant (service users cannot sign in, so pointing an offer at one would leave it unseen).
+func resolveOfferPlan(info *auth.AuthInfo, req *listingRequest) (*offerPlan, string, map[string]any, string) {
+	mode := strings.ToLower(strings.TrimSpace(req.Mode))
+	switch mode {
+	case "", "market":
+		return nil, "", nil, ""
+	case "targeted":
+	default:
+		return nil, "common.invalid_params", nil, "mode must be market or targeted"
+	}
+
+	target := strings.TrimSpace(req.TargetSchema)
+	if target == "" || len(target) > 32 || target == info.Schema {
+		return nil, "asset.offer_invalid_target", map[string]any{"target": target},
+			"the target tenant is invalid or is your own tenant"
+	}
+	active, terr := tenants.IsActive(target)
+	if terr != nil {
+		return nil, "common.internal", nil, "check target tenant: " + terr.Error()
+	}
+	if !active {
+		return nil, "asset.offer_invalid_target", map[string]any{"target": target},
+			"target tenant not found or not active"
+	}
+
+	note := strings.TrimSpace(req.Note)
+	if len([]rune(note)) > offerNoteMaxLen {
+		return nil, "asset.offer_note_too_long", map[string]any{"limit": offerNoteMaxLen},
+			"note is too long (limit " + fmt.Sprintf("%d", offerNoteMaxLen) + " characters)"
+	}
+
+	users, errCode, params, msg := resolveTargetUsers(target, req.TargetUsers, req.TargetUser)
+	if errCode != "" {
+		return nil, errCode, params, msg
+	}
+	plan := &offerPlan{TargetSchema: target, TargetUsers: users, Note: note}
+	return plan, "", nil, ""
+}
+
+// resolveTargetUsers validates the notified users of the target tenant: each id must belong to an
+// active management user there; the legacy single login name (TargetUser) is still accepted when
+// no ids were sent. Unknown / inactive / service accounts and malformed ids are refused.
+func resolveTargetUsers(target string, ids []string, legacyLogin string) ([]sharedassets.OfferTargetUser, string, map[string]any, string) {
+	out := make([]sharedassets.OfferTargetUser, 0, len(ids))
+	seen := make(map[string]struct{}, len(ids))
+	lookup := func(cond, value string) (sharedassets.OfferTargetUser, bool, error) {
+		var id, name, displayName string
+		err := db.DB.QueryRow(
+			`SELECT id, name, COALESCE(display_name, '') FROM `+tenantTable(target, "users")+
+				` WHERE `+cond+` = $1 AND role = 'manage' AND status = 'active'`, value).
+			Scan(&id, &name, &displayName)
+		if err == sql.ErrNoRows {
+			return sharedassets.OfferTargetUser{}, false, nil
+		}
+		if err != nil {
+			return sharedassets.OfferTargetUser{}, false, err
+		}
+		if displayName == "" {
+			displayName = name
+		}
+		return sharedassets.OfferTargetUser{ID: id, Name: displayName}, true, nil
+	}
+
+	for _, raw := range ids {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		if _, perr := uuid.Parse(id); perr != nil {
+			return nil, "asset.offer_invalid_target", map[string]any{"target": target, "user": id},
+				"the target user id is invalid"
+		}
+		u, found, err := lookup("id", id)
+		if err != nil {
+			return nil, "common.internal", nil, "look up target user: " + err.Error()
+		}
+		if !found {
+			return nil, "asset.offer_invalid_target", map[string]any{"target": target, "user": id},
+				"the target user does not exist or is not an active management user"
+		}
+		seen[id] = struct{}{}
+		out = append(out, u)
+	}
+
+	if len(out) == 0 {
+		if login := strings.TrimSpace(legacyLogin); login != "" {
+			u, found, err := lookup("name", login)
+			if err != nil {
+				return nil, "common.internal", nil, "look up target user: " + err.Error()
+			}
+			if !found {
+				return nil, "asset.offer_invalid_target", map[string]any{"target": target, "user": login},
+					"the target user does not exist or is not an active management user"
+			}
+			out = append(out, u)
+		}
+	}
+	return out, "", nil, ""
 }
 
 // listingPlan holds every input one listing needs (assembled by the per-kind listingXxx helpers).
@@ -132,6 +263,7 @@ type listingPlan struct {
 	skipDirs []string             // subdirectories that do not travel (none of the four kinds sets one: an agent's private skills go entirely)
 	trees    []assetpack.PackTree // directory trees added to the bundle (the bodies of dependent custom tools)
 	cleanup  func()               // temporary content to remove after packing (a workflow's FLOW.json staging directory); may be nil
+	offer    *offerPlan           // non-nil = one-shot targeted share (nil = ordinary market listing)
 }
 
 // validatePlanName checks the name: every kind goes through assetpack (workflows use the wording of
@@ -262,12 +394,38 @@ func listingEntity(c *gin.Context, info *auth.AuthInfo, plan listingPlan) {
 		a.DisplayName = dn
 	}
 
+	// A targeted share is an offer attached to this snapshot: visibility is fixed to the target tenant
+	// and the first successful install there claims the offer (the repository writes both in one tx).
+	var repoOffer *sharedassets.Offer
+	if plan.offer != nil {
+		repoOffer = &sharedassets.Offer{
+			ID:           uuid.NewString(),
+			AssetID:      assetID,
+			Build:        build,
+			SourceSchema: info.Schema,
+			TargetSchema: plan.offer.TargetSchema,
+			TargetUsers:  plan.offer.TargetUsers,
+			Note:         plan.offer.Note,
+		}
+		a.Visibility = sharedassets.VisibilityAllowlist
+	}
+
 	var werr error
-	if prev != nil {
+	switch {
+	case prev != nil && repoOffer != nil:
 		// Re-listing follows the same policy: review-required tenants go back to pending (changed content cannot ride on the previous approval),
 		// exempt tenants land as listed; both clear the previous review verdict (done in UpdateListing).
+		werr = sharedassets.SaveListingWithOffer(a, repoOffer, true)
+	case prev == nil && repoOffer != nil:
+		werr = sharedassets.SaveListingWithOffer(a, repoOffer, false)
+	case prev != nil:
 		werr = sharedassets.UpdateListing(a)
-	} else {
+		if werr == nil {
+			// Re-listing an asset that used to be a targeted share as an ordinary market listing:
+			// clear the target-only allow-list so it is not stuck visible to just that tenant.
+			_ = sharedassets.ClearOfferVisibility(assetID)
+		}
+	default:
 		werr = sharedassets.Insert(a)
 	}
 	if werr != nil {
@@ -288,7 +446,7 @@ func listingEntity(c *gin.Context, info *auth.AuthInfo, plan listingPlan) {
 	// A failed delete must not fail the listing: CleanupSnapshots retries at startup.
 	_ = assetpack.PruneOldBuilds(ctx, st, assetID, build)
 
-	xhttp.OkJSON(c, "Success", gin.H{
+	body := gin.H{
 		"asset": gin.H{
 			"id": assetID, "kind": string(plan.kind), "name": plan.name,
 			"build": build, "status": status,
@@ -299,7 +457,16 @@ func listingEntity(c *gin.Context, info *auth.AuthInfo, plan listingPlan) {
 			"files": len(files), "total_size": manifest.TotalSize(), "deps": len(plan.deps.Tools),
 		},
 		"warnings": warnings,
-	}, "")
+		"targeted": plan.offer != nil,
+	}
+	if plan.offer != nil {
+		body["offer"] = gin.H{
+			"target_schema": plan.offer.TargetSchema,
+			"target_users":  plan.offer.TargetUsers,
+			"note":          plan.offer.Note,
+		}
+	}
+	xhttp.OkJSON(c, "Success", body, "")
 }
 
 // findMine looks up "a same-kind, same-name asset **listed by this tenant**" (to detect a re-listing); it returns (nil, nil) when there is none.
@@ -324,12 +491,13 @@ func findMine(kind assetpack.Kind, schema, name string) (*sharedassets.Asset, er
 
 // ===== Skills =====
 
-func listingSkill(c *gin.Context, info *auth.AuthInfo, id string) {
+func listingSkill(c *gin.Context, info *auth.AuthInfo, id string, offer *offerPlan) {
 	plan, err := planSkill(info, id)
 	if err != nil {
 		xhttp.ErrCode(c, "common.internal", nil, err.Error(), "")
 		return
 	}
+	plan.offer = offer
 	listingEntity(c, info, plan)
 }
 
@@ -539,12 +707,13 @@ func customToolNameOfRef(ref string) string {
 // Private skills **travel along**: the files in agents/<agent>/skills/** (the whole tree is packed) and their metadata in
 // payload.private_skills, rebuilt on install as private skills of the new agent (new ids, ownership pointing at it).
 // Files without metadata will not do: a directory with no skills row is invisible at run time.
-func listingAgent(c *gin.Context, info *auth.AuthInfo, id string) {
+func listingAgent(c *gin.Context, info *auth.AuthInfo, id string, offer *offerPlan) {
 	plan, err := planAgent(info, id)
 	if err != nil {
 		xhttp.ErrCode(c, "common.internal", nil, err.Error(), "")
 		return
 	}
+	plan.offer = offer
 	listingEntity(c, info, plan)
 }
 
@@ -689,12 +858,13 @@ func attachToolBundles(info *auth.AuthInfo, plan *listingPlan) error {
 // A tool's definition of record is TOOL.json in its directory (see the models.ToolFile comment), so the file wins here:
 // read the contract, validate, pack the whole directory. The payload carries only the two or three display fields; parameters, language and entry
 // all travel inside TOOL.json with the files, and the target tenant parses them back into a row.
-func listingTool(c *gin.Context, info *auth.AuthInfo, name string) {
+func listingTool(c *gin.Context, info *auth.AuthInfo, name string, offer *offerPlan) {
 	plan, err := planTool(info, name)
 	if err != nil {
 		xhttp.ErrCode(c, "common.internal", nil, err.Error(), "")
 		return
 	}
+	plan.offer = offer
 	listingEntity(c, info, plan)
 }
 
@@ -767,12 +937,13 @@ func planTool(info *auth.AuthInfo, name string) (listingPlan, error) {
 //
 // Three things are deliberately left out (see the assetpack.WorkflowSnapshot comment): id / status / endpoints,
 // and created_by. An install lands as normal; the consumer checks the dependencies and then releases a version.
-func listingWorkflow(c *gin.Context, info *auth.AuthInfo, id string) {
+func listingWorkflow(c *gin.Context, info *auth.AuthInfo, id string, offer *offerPlan) {
 	plan, err := planWorkflow(info, id)
 	if err != nil {
 		xhttp.ErrCode(c, "common.internal", nil, err.Error(), "")
 		return
 	}
+	plan.offer = offer
 	listingEntity(c, info, plan)
 }
 
@@ -796,17 +967,17 @@ func planWorkflow(info *auth.AuthInfo, id string) (listingPlan, error) {
 	}
 
 	def := map[string]any{
-		"name":                f.Name,
-		"description":         string(f.Description),
-		"diagram":             f.Diagram.Data,
-		"arguments":           f.Arguments.Data,
-		"outputs":             f.Outputs.Data,
-		"env_vars":            f.EnvVars.Data,
-		"flow_vars":           f.FlowVars.Data,
-		"timeout":             int(f.Timeout),
-		"max_exec_count":      int(f.MaxExecCount),
-		"store_runs":          f.StoreRuns,
-		"session_memory":      f.SessionMemory,
+		"name":           f.Name,
+		"description":    string(f.Description),
+		"diagram":        f.Diagram.Data,
+		"arguments":      f.Arguments.Data,
+		"outputs":        f.Outputs.Data,
+		"env_vars":       f.EnvVars.Data,
+		"flow_vars":      f.FlowVars.Data,
+		"timeout":        int(f.Timeout),
+		"max_exec_count": int(f.MaxExecCount),
+		"store_runs":     f.StoreRuns,
+		"session_memory": f.SessionMemory,
 	}
 	// The whole definition goes into FLOW.json, so credentials are scanned across all of it (env_vars and the api_key values in node configs).
 	clean, secretWarnings := assetpack.StripSecrets(assetpack.KindWorkflow, def)

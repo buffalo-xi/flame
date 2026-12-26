@@ -359,6 +359,7 @@ func Remove(schema string) error {
 	// including a "false" that turns off agent writes for someone who never touched it.
 	for _, table := range []string{
 		"tenant_plugins", "tenant_capabilities", "quota_configs", "flow_configs", "agent_configs", "tenant_settings",
+		"llm_usage_tenant_grants",
 	} {
 		if err := deleteTenantRows(tx, table, schema); err != nil {
 			return fmt.Errorf("failed to clean %s: %w", table, err)
@@ -426,7 +427,7 @@ func grantDefaultCapabilities(tx *sql.Tx, tenantID string) error {
 		tenantID, pq.Array(normalized))
 	if err != nil {
 		if strings.Contains(err.Error(), "does not exist") {
-			return fmt.Errorf("failed to write capability grants (run nexus/platform/sql/tenant_capabilities.sql first): %w", err)
+			return fmt.Errorf("failed to write capability grants (run nexus/platform/sql/001_platform.sql first): %w", err)
 		}
 		return fmt.Errorf("failed to write capability grants: %w", err)
 	}

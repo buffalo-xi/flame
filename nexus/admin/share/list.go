@@ -3,6 +3,7 @@ package share
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"sort"
 	"strconv"
 	"strings"
@@ -207,6 +208,9 @@ func ListMine(c *gin.Context) {
 	for i := range list {
 		v := assetView(&list[i], false)
 		v["review_note"] = list[i].ReviewNote
+		if offer, oerr := sharedassets.GetOfferForBuild(list[i].ID, list[i].Build); oerr == nil && offer != nil {
+			v["offer"] = offerSummary(offer, list[i].Status)
+		}
 		items = append(items, v)
 	}
 	xhttp.OkJSON(c, "Success", gin.H{"items": items, "total": len(items)}, "")
@@ -214,8 +218,8 @@ func ListMine(c *gin.Context) {
 
 // Withdraw takes a listing back: pending -> draft (resubmit once edited); draft -> deleted outright (snapshot directory included).
 //
-// A listed asset cannot be withdrawn by its author - installed entities no longer depend on the snapshot, so withdrawing
-// would only orphan the "who installed it" records; to take it off the market use delist on the platform side.
+// A listed asset is not "withdrawn" (that would turn it back into a draft): the owning tenant takes it
+// off the market with DelistMine (listed -> delisted), which leaves the snapshot and install records alone.
 func Withdraw(c *gin.Context) {
 	info, ok := mustAuth(c)
 	if !ok {
@@ -255,7 +259,69 @@ func Withdraw(c *gin.Context) {
 		xhttp.OkJSON(c, "Success", gin.H{"deleted": true}, "")
 	default:
 		xhttp.ErrCode(c, "asset.invalid_status", map[string]any{"id": a.ID, "status": a.Status},
-			"the current status ("+a.Status+") cannot be withdrawn: a listed asset is delisted by the platform", "")
+			"the current status ("+a.Status+") cannot be withdrawn: a listed asset is delisted with the delist action", "")
+	}
+}
+
+// DelistMine takes one of this tenant's own listed assets off the market (POST /admin/share/mine/:id/delist).
+//
+// Ordinary listings and unclaimed targeted shares are both delisted here; installed copies and
+// install records stay untouched, and re-listing goes through the normal review policy again.
+// A targeted share keeps its special path: CancelOffer locks the same offer row as ClaimOffer, so a
+// concurrent install and a delist cannot both win (a claimed share is refused with offer_claimed).
+func DelistMine(c *gin.Context) {
+	info, ok := mustAuth(c)
+	if !ok {
+		return
+	}
+	a, err := sharedassets.Get(c.Param("id"))
+	if err != nil {
+		xhttp.ErrCode(c, "common.internal", nil, assetErrMsg("query asset", err), "")
+		return
+	}
+	if a == nil {
+		errAssetNotFound(c, c.Param("id"))
+		return
+	}
+	if a.SourceSchema != info.Schema || a.OriginServer != "" {
+		xhttp.ErrCode(c, "asset.not_owner", map[string]any{"id": a.ID}, "only assets listed by this tenant can be delisted", "")
+		return
+	}
+	if a.Status != sharedassets.StatusListed {
+		xhttp.ErrCode(c, "asset.invalid_status", map[string]any{"id": a.ID, "status": a.Status},
+			"only a listed asset can be delisted (current status: "+a.Status+")", "")
+		return
+	}
+	offer, oerr := sharedassets.GetOfferForBuild(a.ID, a.Build)
+	if oerr != nil {
+		xhttp.ErrCode(c, "common.internal", nil, assetErrMsg("query share offer", oerr), "")
+		return
+	}
+	if offer != nil {
+		switch cerr := sharedassets.CancelOffer(a.ID, a.Build); {
+		case cerr == nil:
+			xhttp.OkJSON(c, "Success", gin.H{"id": a.ID, "status": sharedassets.StatusDelisted}, "")
+		case errors.Is(cerr, sharedassets.ErrOfferClaimed):
+			xhttp.ErrCode(c, "asset.offer_claimed", nil, "this one-time share has already been claimed", "")
+		case errors.Is(cerr, sharedassets.ErrOfferNotTargeted):
+			xhttp.ErrCode(c, "asset.invalid_status", map[string]any{"id": a.ID, "status": a.Status},
+				"this share is no longer listed", "")
+		case errors.Is(cerr, sharedassets.ErrOfferUnavailable):
+			xhttp.ErrCode(c, "asset.invalid_status", map[string]any{"id": a.ID, "status": a.Status},
+				"this share is no longer listed", "")
+		default:
+			xhttp.ErrCode(c, "common.internal", nil, assetErrMsg("delist share", cerr), "")
+		}
+		return
+	}
+	switch derr := sharedassets.DelistListing(a.ID, a.Build); {
+	case derr == nil:
+		xhttp.OkJSON(c, "Success", gin.H{"id": a.ID, "status": sharedassets.StatusDelisted}, "")
+	case errors.Is(derr, sharedassets.ErrListingNotListed):
+		xhttp.ErrCode(c, "asset.invalid_status", map[string]any{"id": a.ID, "status": a.Status},
+			"this listing is no longer listed", "")
+	default:
+		xhttp.ErrCode(c, "common.internal", nil, assetErrMsg("delist asset", derr), "")
 	}
 }
 
@@ -263,7 +329,7 @@ func Withdraw(c *gin.Context) {
 //
 // The difference from Withdraw: Withdraw moves the state (pending -> draft, draft -> deleted),
 // while this clears it directly, so drafts / pending / rejected / delisted can all go in one step.
-// listed is always refused: it may already be installed elsewhere, and deleting it would orphan those install records; delist it on the platform first.
+// listed is always refused: it may already be installed elsewhere, and deleting it would orphan those install records; delist it first (DelistMine).
 func DeleteMine(c *gin.Context) {
 	info, ok := mustAuth(c)
 	if !ok {
@@ -285,7 +351,7 @@ func DeleteMine(c *gin.Context) {
 	if a.Status == sharedassets.StatusListed {
 		xhttp.ErrCode(c, "asset.invalid_status", map[string]any{"id": a.ID, "status": a.Status},
 			"a listed asset cannot be deleted directly: another tenant may already have installed it; "+
-				"delist it on the platform first, then come back and delete", "")
+				"delist it first, then come back and delete", "")
 		return
 	}
 	if err := sharedassets.Delete(a.ID); err != nil {

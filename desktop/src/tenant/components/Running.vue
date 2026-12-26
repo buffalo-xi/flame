@@ -8,6 +8,7 @@
       <el-tab-pane :label="$t('running.tabRunning')" name="running" />
       <el-tab-pane :label="$t('running.tabHistory')" name="history" />
       <el-tab-pane :label="$t('running.tabAgentHistory')" name="agentHistory" />
+      <el-tab-pane :label="$t('running.tabLlmUsage')" name="llmUsage" />
     </el-tabs>
 
     <!-- 运行台账 = 租户里「正在跑什么」：agent 与 flow 都在这里。
@@ -36,6 +37,13 @@
         </el-select>
 
         <el-button size="small" :loading="loading" @click="load">{{ $t('running.refresh') }}</el-button>
+
+        <el-input v-model="traceLookup" size="small" style="width: 230px"
+                  :placeholder="$t('running.trace.lookupPlaceholder')" clearable
+                  @keydown.enter="openTraceLookup" />
+        <el-button size="small" :disabled="!traceLookup.trim()" @click="openTraceLookup">
+          {{ $t('running.trace.lookup') }}
+        </el-button>
 
         <!-- 页面级帮助：三个页签是三张表，以及 24 小时区间的两个坑 -->
         <HelpButton topic="page-running" />
@@ -109,6 +117,14 @@
         class="running-history"
       />
     </template>
+    <template v-if="llmUsageMounted">
+      <LlmUsage v-show="tab === 'llmUsage'" ref="llmUsageRef" :panel-anchor="pageRef" class="running-history" />
+    </template>
+
+    <HistoryDetailPanel :visible="traceVisible" :anchor="pageRef" :title="$t('running.trace.title')"
+                        :width="560" @close="traceVisible = false">
+      <RunTrace v-if="traceVisible && traceRunId" :run-id="traceRunId" />
+    </HistoryDetailPanel>
   </div>
 </template>
 
@@ -120,6 +136,9 @@ import adminApi from '../config/admin.js'
 import { api } from '../config/api.js'
 import RunHistory from './RunHistory.vue'
 import AgentHistory from './AgentHistory.vue'
+import LlmUsage from './LlmUsage.vue'
+import HistoryDetailPanel from './HistoryDetailPanel.vue'
+import RunTrace from './RunTrace.vue'
 import HelpButton from '../../help/HelpButton.vue'
 
 // 列定义与下拉选项都要跟着语言切换重算，所以它们不是常量数组而是 computed ——
@@ -137,6 +156,19 @@ const historyRef = ref(null)
 // The agent history is a separate page over a separate table: mounted lazily for the same reason
 const agentHistoryMounted = ref(false)
 const agentHistoryRef = ref(null)
+const llmUsageMounted = ref(false)
+const llmUsageRef = ref(null)
+
+// Run-id lookup: open the unified call chain of any run (flow or agent) in a detail panel
+const traceLookup = ref('')
+const traceRunId = ref('')
+const traceVisible = ref(false)
+const openTraceLookup = () => {
+  const id = traceLookup.value.trim()
+  if (!id) return
+  traceRunId.value = id
+  traceVisible.value = true
+}
 
 // Cross-page jump from the chat ("view this session's runs"): { session_id, ts }. The payload is rebuilt on every
 // request, so asking twice for the same session still reaches the child's watch.
@@ -447,6 +479,11 @@ watch(tab, (v) => {
     else agentHistoryMounted.value = true // the component fetches once on mount
     return
   }
+  if (v === 'llmUsage') {
+    if (llmUsageMounted.value) llmUsageRef.value?.reload()
+    else llmUsageMounted.value = true
+    return
+  }
   if (historyMounted.value) {
     historyRef.value?.reload()
   } else {
@@ -463,6 +500,10 @@ onActivated(() => {
   }
   if (tab.value === 'agentHistory') {
     if (agentHistoryMounted.value) agentHistoryRef.value?.reload()
+    return
+  }
+  if (tab.value === 'llmUsage') {
+    if (llmUsageMounted.value) llmUsageRef.value?.reload()
     return
   }
   if (historyMounted.value) {

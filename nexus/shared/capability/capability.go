@@ -59,7 +59,7 @@ const (
 // LegacyScript is the old key (renamed from sandbox.script to sandbox.code in 2026-10).
 //
 // It is used for **transitional reads** only: old rows may still be in the database, and Normalize takes care of them.
-// Once the migration script (nexus/platform/sql/capability_code_rename.sql) has run and no old rows remain, delete this together with the
+// The platform baseline (nexus/platform/sql/001_platform.sql) only stores the current capability keys; this normalize helper can be deleted together with the
 // legacy branch in Normalize and Valid - keeping it is a second source of truth.
 const LegacyScript = "sandbox.script"
 

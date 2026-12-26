@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Helpers shared by install.sh and dev-up.sh. Sourced, never executed.
+# Helpers shared by install.sh, rootfs.sh and dev-up.sh. Sourced, never executed.
 #
 # The only thing worth keeping in one place is render(): the executor/gateway configurations are the one set of
 # files whose placeholder set has to stay in step with what the services expect, and two copies of that list is
@@ -104,4 +104,86 @@ upstream_images() {
 # required_images <deploy/prod> <namespace> <tag> - everything `flame up -d` can ask for, on either delivery path.
 required_images() {
     { flame_runtime_images "$2" "$3"; upstream_images "$1"; } | sort -u
+}
+
+# ---------------------------------------------------------------------------
+# nsjail rootfs permissions
+# ---------------------------------------------------------------------------
+# Two host shapes, one rule each:
+#
+# - a normal Linux host honours the setuid bit on nsjail. It runs as euid 0, creates its mount targets as root and
+#   the rootfs root stays root:root 0755. Nothing is required from the installer.
+# - where setuid is not honoured (WSL2, a nosuid filesystem, a container without CAP_SETUID) nsjail falls back to an
+#   unprivileged user namespace: uid 0 inside it maps to host uid 1000, and nsjail then creates the same mount
+#   targets (/workspace, /proc, ...) inside the rootfs root as uid 1000. That one directory has to be group 1000
+#   and group-writable (0775). rootfs.sh applies it to every export, install.sh checks it and repairs it on a real
+#   install, so a new image generation cannot be forgotten.
+FLAME_ROOTFS_GID=1000
+
+# nsjail_unprivileged [nsjail-path] - true when this host cannot rely on setuid for nsjail (the WSL2 case), false on
+# the normal setuid host.
+#
+# Probed the INSTALL.md §4 way: a throwaway setuid copy of the id binary (usually /usr/bin/id), run as uid 1000, prints
+# euid=0 when setuid is honoured and euid=1000 when it is ignored (a shell copy would be unreliable: some shells drop
+# privileges). id rather than /bin/sh is the same idea with no dependency on the shell's privilege handling.
+# When the probe cannot run (not root, a read-only directory) WSL is recognised by its kernel string or the variable
+# WSL sets, and elsewhere the setuid bit on nsjail itself is the best available answer.
+nsjail_unprivileged() {
+    local bin=${1:-/usr/local/bin/nsjail} dir probe idbin out
+    # Probe on the same filesystem as the binary (that is the mount whose nosuid flag matters); a bare name in PATH
+    # is not a directory, so fall back to the install location the template uses.
+    case "$bin" in
+        */*) dir=$(dirname -- "$bin") ;;
+        *)   dir=/usr/local/bin ;;
+    esac
+    if [ "$(id -u)" -eq 0 ] && probe=$(mktemp "$dir/.flame-setuid-probe.XXXXXX" 2>/dev/null); then
+        idbin=$(command -v id 2>/dev/null || true)
+        if [ -n "$idbin" ] && cp "$idbin" "$probe" 2>/dev/null && chmod 4755 "$probe" 2>/dev/null; then
+            if command -v setpriv >/dev/null 2>&1; then
+                out=$(setpriv --reuid=1000 --regid=1000 --clear-groups "$probe" 2>/dev/null || true)
+            elif id flame >/dev/null 2>&1; then
+                out=$(runuser -u flame -- "$probe" 2>/dev/null || true)
+            else
+                out=""
+            fi
+            rm -f "$probe"
+            case "$out" in
+                *euid=0*) return 1 ;;
+                *euid=*)  return 0 ;;
+            esac
+        else
+            rm -f "$probe"
+        fi
+    fi
+    if grep -qi microsoft /proc/version 2>/dev/null || [ -n "${WSL_DISTRO_NAME:-}" ]; then
+        return 0
+    fi
+    [ -f "$bin" ] || return 1
+    [ "$(stat -c %a "$bin" 2>/dev/null | cut -c1)" != "4" ]
+}
+
+# wsl1 - true on WSL1, the syscall-translation layer: it has no Linux kernel of its own, so cgroup v2 and user
+# namespaces do not exist and nsjail cannot run at all. WSL2 (a real kernel in a VM) is the only WSL that is supported;
+# both rootfs.sh and install.sh reject WSL1 rather than letting it fall into the WSL2 fallback branch below.
+wsl1() {
+    grep -qi microsoft /proc/version 2>/dev/null || [ -n "${WSL_DISTRO_NAME:-}" ] || return 1
+    grep -qi 'microsoft-standard' /proc/version 2>/dev/null && return 1
+    uname -r 2>/dev/null | grep -qi 'wsl2' && return 1
+    return 0
+}
+
+# rootfs_perm_ok <dir> - does the rootfs root carry the permission an unprivileged nsjail needs (group 1000,
+# group rwx)? Only asked about on the nsjail_unprivileged branch; a setuid host does not care.
+rootfs_perm_ok() {
+    local r=$1 mode
+    [ -d "$r" ] || return 1
+    [ "$(stat -c %g "$r" 2>/dev/null)" = "$FLAME_ROOTFS_GID" ] || return 1
+    mode=$(stat -c %a "$r" 2>/dev/null || echo 0)
+    [ $(( 8#$mode & 8#770 )) -eq $(( 8#770 )) ]
+}
+
+# rootfs_fix_perm <dir> - give the rootfs root the permission an unprivileged nsjail needs (group 1000, mode 0775).
+rootfs_fix_perm() {
+    chgrp "$FLAME_ROOTFS_GID" "$1"
+    chmod 0775 "$1"
 }

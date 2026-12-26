@@ -211,6 +211,12 @@
         <div v-if="detail.answer_truncated" class="ah-hint">
           {{ $t('agentHistory.answerTruncated', { size: fmtSize(detail.answer_size) }) }}
         </div>
+        <div class="ah-trace-toggle">
+          <el-button size="small" link type="primary" @click="showTrace = !showTrace">
+            {{ showTrace ? $t('running.trace.hide') : $t('running.trace.show') }}
+          </el-button>
+        </div>
+        <RunTrace v-if="showTrace && detail.run_id" :run-id="detail.run_id" />
       </div>
     </HistoryDetailPanel>
   </div>
@@ -222,6 +228,7 @@ import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete } from '@element-plus/icons-vue'
 import HistoryDetailPanel from './HistoryDetailPanel.vue'
+import RunTrace from './RunTrace.vue'
 import adminApi from '@/tenant/config/admin.js'
 import { api } from '@/tenant/config/api.js'
 import { readJson } from '@/net/client.js'
@@ -291,6 +298,7 @@ const loadingMore = ref(false)
 const offset = ref(0)
 
 const detailVisible = ref(false)
+const showTrace = ref(false)
 const detail = ref(null)
 
 // Anchors the detail panel: it takes this list's top, height and right edge, the way the agent settings
@@ -445,6 +453,7 @@ const loadMore = async () => {
 
 const openDetail = async (row) => {
   detail.value = null
+  showTrace.value = false
   detailVisible.value = true
   try {
     const data = await api.request(adminApi.agentHistoryDetail(row.id))

@@ -173,6 +173,10 @@ if [ "$sandbox_mode" != "nsjail" ]; then
         note "nsjail absent - fine for the default mode: docker"
     fi
 else
+    # Among WSL hosts only WSL2 is supported: WSL1 has no Linux kernel, so cgroup v2 and namespaces do not exist and
+    # nsjail cannot run there (rootfs.sh refuses WSL1 for the same reason).
+    wsl1 && bad "WSL1 is not supported for mode: nsjail (nsjail needs a real Linux kernel; use WSL2 or a native Linux host)"
+
     nsjail_bin=$(yaml_value "$sandboxd_conf" nsjail binary)
     nsjail_bin=${nsjail_bin:-nsjail}
     nsjail_rootfs=$(yaml_value "$sandboxd_conf" nsjail rootfs)
@@ -216,6 +220,20 @@ else
                     || bad "rootfs lacks$missing_dev (codehost opens /dev/null; or add extra_args: [\"-R\", \"/dev\"])"
                 ;;
         esac
+
+        # Two host shapes (lib.sh nsjail_unprivileged). A setuid nsjail runs as root and needs nothing beyond the
+        # normal root:root 0755; on WSL2 / nosuid it falls back to an unprivileged user namespace and creates mount
+        # targets inside the rootfs root as uid 1000, so that directory must be group 1000 with group rwx. rootfs.sh
+        # sets it on every export; this check covers an older or copied tree (a real install run repairs it below).
+        if nsjail_unprivileged "$nsjail_path"; then
+            if rootfs_perm_ok "$nsjail_rootfs"; then
+                ok "rootfs is group $FLAME_ROOTFS_GID with group rwx (nsjail runs without setuid here)"
+            else
+                bad "nsjail runs without setuid here (WSL2/nosuid) but rootfs root is $(stat -c '%g %a' "$nsjail_rootfs" 2>/dev/null || echo unknown), want group $FLAME_ROOTFS_GID and group rwx - ./scripts/rootfs.sh sets it on export; for an existing tree: sudo chgrp $FLAME_ROOTFS_GID $nsjail_rootfs && sudo chmod 775 $nsjail_rootfs"
+            fi
+        else
+            ok "setuid works here: rootfs root needs only root-owned 0755"
+        fi
     fi
 
     if [ "$(stat -fc %T /sys/fs/cgroup 2>/dev/null)" = "cgroup2fs" ]; then
@@ -432,6 +450,20 @@ fi
 
 # /etc/flame is 0750 root:root; the files inside have to be readable by the unit's user.
 chown root:flame /etc/flame/*.yaml /etc/flame/redis.conf
+
+# A real install run repairs the rootfs permission an unprivileged nsjail needs (WSL2 / nosuid): new directories get
+# it from rootfs.sh, this covers trees exported by an older script or copied from another host. On a normal setuid
+# host rootfs permissions are left alone. Re-read the file: --force-config above may have just rendered it.
+if ! wsl1 && [ -f "$sandboxd_conf" ] && [ "$(yaml_value "$sandboxd_conf" "" mode)" = "nsjail" ]; then
+    cfg_bin=$(yaml_value "$sandboxd_conf" nsjail binary)
+    cfg_bin=${cfg_bin:-nsjail}
+    cfg_bin=$(command -v "$cfg_bin" 2>/dev/null || echo "$cfg_bin")
+    cfg_rootfs=$(yaml_value "$sandboxd_conf" nsjail rootfs)
+    if nsjail_unprivileged "$cfg_bin" && [ -n "$cfg_rootfs" ] && [ -d "$cfg_rootfs" ] && ! rootfs_perm_ok "$cfg_rootfs"; then
+        rootfs_fix_perm "$cfg_rootfs"
+        log "set nsjail rootfs root $cfg_rootfs to group $FLAME_ROOTFS_GID, mode 775 (nsjail runs without setuid here)"
+    fi
+fi
 
 install -m 0644 "$release/config/postgres/10-litellm-db.sql" /srv/flame/pg-init/10-litellm-db.sql
 

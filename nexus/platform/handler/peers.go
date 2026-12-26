@@ -101,7 +101,7 @@ func peerView(p *peers.Peer) gin.H {
 func ListPeers(c *gin.Context) {
 	list, err := peers.ListPeers()
 	if err != nil {
-		xhttp.ErrCode(c, "common.internal", nil, schemaErrMsg("failed to query peers", "peer_market.sql", err), "")
+		xhttp.ErrCode(c, "common.internal", nil, schemaErrMsg("failed to query peers", "001_platform.sql", err), "")
 		return
 	}
 	items := make([]gin.H, 0, len(list))
@@ -210,7 +210,7 @@ func CreatePeer(c *gin.Context) {
 	}
 	exist, err := peers.ExistsPeerName(req.Name, "")
 	if err != nil {
-		xhttp.ErrCode(c, "common.internal", nil, schemaErrMsg("failed to query peers", "peer_market.sql", err), "")
+		xhttp.ErrCode(c, "common.internal", nil, schemaErrMsg("failed to query peers", "001_platform.sql", err), "")
 		return
 	}
 	if exist {
@@ -227,7 +227,7 @@ func CreatePeer(c *gin.Context) {
 		InstallPolicy: req.InstallPolicy,
 	}
 	if err := peers.InsertPeer(p); err != nil {
-		xhttp.ErrCode(c, "common.internal", nil, schemaErrMsg("failed to create the peer", "peer_market.sql", err), "")
+		xhttp.ErrCode(c, "common.internal", nil, schemaErrMsg("failed to create the peer", "001_platform.sql", err), "")
 		return
 	}
 	xhttp.OkJSON(c, "Success", gin.H{"peer": peerView(p)}, "")
@@ -237,7 +237,7 @@ func CreatePeer(c *gin.Context) {
 func UpdatePeer(c *gin.Context) {
 	p, err := peers.GetPeer(c.Param("id"))
 	if err != nil {
-		xhttp.ErrCode(c, "common.internal", nil, schemaErrMsg("failed to query peers", "peer_market.sql", err), "")
+		xhttp.ErrCode(c, "common.internal", nil, schemaErrMsg("failed to query peers", "001_platform.sql", err), "")
 		return
 	}
 	if p == nil {
@@ -261,7 +261,7 @@ func UpdatePeer(c *gin.Context) {
 	}
 	exist, err := peers.ExistsPeerName(req.Name, p.ID)
 	if err != nil {
-		xhttp.ErrCode(c, "common.internal", nil, schemaErrMsg("failed to query peers", "peer_market.sql", err), "")
+		xhttp.ErrCode(c, "common.internal", nil, schemaErrMsg("failed to query peers", "001_platform.sql", err), "")
 		return
 	}
 	if exist {
@@ -274,7 +274,7 @@ func UpdatePeer(c *gin.Context) {
 		p.Enabled = *req.Enabled
 	}
 	if err := peers.UpdatePeer(p); err != nil {
-		xhttp.ErrCode(c, "common.internal", nil, schemaErrMsg("failed to update the peer", "peer_market.sql", err), "")
+		xhttp.ErrCode(c, "common.internal", nil, schemaErrMsg("failed to update the peer", "001_platform.sql", err), "")
 		return
 	}
 	xhttp.OkJSON(c, "Success", gin.H{"peer": peerView(p)}, "")
@@ -283,7 +283,7 @@ func UpdatePeer(c *gin.Context) {
 // DeletePeer DELETE /platform/peers/:id
 func DeletePeer(c *gin.Context) {
 	if err := peers.DeletePeer(c.Param("id")); err != nil {
-		xhttp.ErrCode(c, "common.internal", nil, schemaErrMsg("failed to delete the peer", "peer_market.sql", err), "")
+		xhttp.ErrCode(c, "common.internal", nil, schemaErrMsg("failed to delete the peer", "001_platform.sql", err), "")
 		return
 	}
 	xhttp.OkJSON(c, "Success", gin.H{}, "")
@@ -465,7 +465,7 @@ func ImportFromPeer(c *gin.Context) {
 func mustPeer(c *gin.Context) (*peers.Peer, bool) {
 	p, err := peers.GetPeer(c.Param("id"))
 	if err != nil {
-		xhttp.ErrCode(c, "common.internal", nil, schemaErrMsg("failed to query peers", "peer_market.sql", err), "")
+		xhttp.ErrCode(c, "common.internal", nil, schemaErrMsg("failed to query peers", "001_platform.sql", err), "")
 		return nil, false
 	}
 	if p == nil {
@@ -499,7 +499,7 @@ func peerGet(p *peers.Peer, path string) (*http.Response, error) {
 func GetMarketSettings(c *gin.Context) {
 	s, err := peers.GetMarketSetting()
 	if err != nil {
-		xhttp.ErrCode(c, "common.internal", nil, schemaErrMsg("failed to query the market settings", "peer_market.sql", err), "")
+		xhttp.ErrCode(c, "common.internal", nil, schemaErrMsg("failed to query the market settings", "001_platform.sql", err), "")
 		return
 	}
 	v := gin.H{"open": s.Open}
@@ -532,7 +532,7 @@ func SetMarketSettings(c *gin.Context) {
 		return
 	}
 	if err := peers.SetMarketOpen(*req.Open, info.ID); err != nil {
-		xhttp.ErrCode(c, "common.internal", nil, schemaErrMsg("failed to save the market settings", "peer_market.sql", err), "")
+		xhttp.ErrCode(c, "common.internal", nil, schemaErrMsg("failed to save the market settings", "001_platform.sql", err), "")
 		return
 	}
 	xhttp.OkJSON(c, "Success", gin.H{"open": *req.Open}, "")
@@ -557,7 +557,7 @@ func marketTokenView(t *peers.MarketToken) gin.H {
 func ListMarketTokens(c *gin.Context) {
 	list, err := peers.ListMarketTokens()
 	if err != nil {
-		xhttp.ErrCode(c, "common.internal", nil, schemaErrMsg("failed to query market tokens", "peer_market.sql", err), "")
+		xhttp.ErrCode(c, "common.internal", nil, schemaErrMsg("failed to query market tokens", "001_platform.sql", err), "")
 		return
 	}
 	items := make([]gin.H, 0, len(list))

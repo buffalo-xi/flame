@@ -46,8 +46,11 @@ type LLMModel struct {
 	IsDefault    xsql.Bool   `json:"is_default"`
 	ExtraParams  xsql.JSONB  `json:"extra_params"`
 	Capabilities xsql.JSONB  `json:"capabilities"`
-	CreatedAt    xsql.Time   `json:"created_at"`
-	UpdatedAt    xsql.Time   `json:"updated_at"`
+	// Optional tenant-entered prices per 1M tokens (0 = not configured -> cost is not computed).
+	InputPrice  xsql.Float64 `json:"input_price"`
+	OutputPrice xsql.Float64 `json:"output_price"`
+	CreatedAt   xsql.Time    `json:"created_at"`
+	UpdatedAt   xsql.Time    `json:"updated_at"`
 }
 
 // bpFloat reads a float64 parameter value from the map decoded out of jsonb.

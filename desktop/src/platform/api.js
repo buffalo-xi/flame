@@ -230,6 +230,14 @@ export const api = {
   setSystemFlowConfigs: (body) => request('/system/flowconfigs', { method: 'PUT', body }),
   getSystemQuota: () => request('/system/quota'),
   setSystemQuota: (body) => request('/system/quota', { method: 'PUT', body }),
+  // LLM usage ledger across tenants (read-only)
+  getLlmUsageSummary: (params) => request(`/llm-usage/summary${qs(params)}`),
+  getLlmUsageSettings: () => request('/llm-usage/settings'),
+  setLlmUsageSettings: (body) => request('/llm-usage/settings', { method: 'PUT', body }),
+  setLlmUsagePurgePermission: (schema, body) =>
+    request(`/llm-usage/tenants/${seg(schema)}/purge`, { method: 'PUT', body }),
+  llmUsagePurgePreview: (body) => request('/llm-usage/purge/preview', { method: 'POST', body }),
+  llmUsagePurge: (body) => request('/llm-usage/purge', { method: 'POST', body }),
   // 智能体运行参数的系统行（platform.agent_configs，tenant_id = ''）
   getSystemAgentConfigs: () => request('/system/agentconfigs'),
   setSystemAgentConfigs: (body) => request('/system/agentconfigs', { method: 'PUT', body }),
@@ -245,6 +253,10 @@ export const api = {
   getRuntimeSandbox: () => request('/runtime/sandbox'),
   getRuntimeBrowser: () => request('/runtime/browser'),
   getRuntimeRuns: (params) => request(`/runtime/runs${qs(params)}`),
+
+  // 管理审计（platform.audit_logs）
+  listAudit: (params) => request(`/audit${qs(params)}`),
+  getAudit: (id) => request(`/audit/${seg(id)}`),
 
   // 平台用户管理（管理员）
   listUsers: (params) => request(`/users${qs(params)}`),

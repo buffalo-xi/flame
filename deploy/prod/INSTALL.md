@@ -216,17 +216,31 @@ no image needed at runtime, and no nested-Docker question — but it charges a d
 v2, and a rootfs you export from the same sandbox image. The mode lives in one host's `/etc/flame/sandboxd.yaml`, so the
 two can be mixed in one pool; pick per host, not per deployment.
 
-**Check setuid on the host before anything else.** The unit runs `sandboxd` as `flame`, so `nsjail` only gets to build
-its mount tree because it is setuid root. Some hosts disable setuid on the root filesystem — WSL2 is the one this was
-tested on — and then nsjail falls back to an unprivileged user namespace, where it cannot create a bind-mount target
-under `/run/user/<uid>/nsjail/root`. The failure is easy to misread, because it only hits calls that mount something
-(nexus's `/workspace`) while `/v1/code` keeps working:
+Among WSL hosts only **WSL2** is supported: WSL1 is a syscall translation layer without a Linux kernel of its own, so
+cgroup v2 and namespaces do not exist there and nsjail cannot run; `rootfs.sh` and `install.sh --check` both reject
+WSL1.
+
+**Check setuid on the host before anything else.** The unit runs `sandboxd` as `flame`, so `nsjail` gets to build its
+mount tree without extra privileges only because it is setuid root. Some hosts do not honour the setuid bit — WSL2 is
+the one this was tested on, and a `nosuid` filesystem behaves the same way — and then nsjail falls back to an
+unprivileged user namespace, where uid 0 maps to host uid 1000. That fallback works with one requirement on the rootfs
+(§4.2): its root directory must be group `1000` and group-writable so nsjail can create its mount targets there as
+uid 1000. `./scripts/rootfs.sh` applies that automatically on every export and `install.sh --check` verifies it; on a
+host where setuid works the rootfs stays `root:root 0755` and nothing extra is needed.
+
+If the fallback cannot create its per-run staging directory under `/run/user/<uid>/nsjail/root` either — for example
+because no user session exists for `flame` — calls that mount something (nexus's `/workspace`) still fail while
+`/v1/code` keeps working:
 
 ```
 createMountTarget():161 mkdir('/run/user/<uid>/nsjail/root//workspace'): Permission denied
 ```
 
-Verify the host first; this is also the check to run when the message above appears:
+In that case this mode is not for this host: keep `mode: docker` and run nsjail where setuid works or the fallback can
+create its staging directory (e.g. a normal Linux host, or a WSL2 distro with a user session for `flame`).
+
+Verify which shape the host is; the scripts branch on the same probe (`lib.sh: nsjail_unprivileged`, using a throwaway
+setuid copy of `/usr/bin/id` run as uid 1000):
 
 ```bash
 sudo cp /bin/sh /usr/local/bin/nsjail-setuid-probe
@@ -235,8 +249,8 @@ runuser -u flame -- /usr/local/bin/nsjail-setuid-probe -c 'id -u'   # 0 = setuid
 sudo rm -f /usr/local/bin/nsjail-setuid-probe
 ```
 
-If it prints the caller's uid, this mode is not for this host: keep `mode: docker` and run nsjail on a machine that
-allows setuid.
+`0` is the normal Linux host: nothing further to do. The caller's uid is the unprivileged fallback (WSL2 / `nosuid`):
+the rootfs root needs group `1000`, mode `0775` — handled by `rootfs.sh` and checked by `install.sh --check` (§4.2).
 
 ### 4.1 What an nsjail node needs
 
@@ -244,7 +258,7 @@ allows setuid.
 |---|---|
 | `nsjail` | built from source (Ubuntu 26.04 packages none) and installed **setuid root** — it must be able to change namespaces while `sandboxd` keeps running as `flame` |
 | cgroup v2 | `stat -fc %T /sys/fs/cgroup` prints `cgroup2fs`; memory limits go through `--cgroup_mem_max` |
-| rootfs | `/opt/flame/rootfs/<tag>`, exported from `flame/sandbox:<tag>` by `./scripts/rootfs.sh` (§4.2) — one per image generation, ~600 MB |
+| rootfs | `/opt/flame/rootfs/<tag>`, exported from `flame/sandbox:<tag>` by `./scripts/rootfs.sh` (§4.2) — one per image generation, ~600 MB; its root directory's group/mode is set by the script for the host shape (§4.2) |
 | `codehost` | inside that rootfs at `/usr/local/bin/codehost`, taken from the same image, never copied by hand |
 | `/dev` | `null`, `zero`, `random`, `urandom`, `tty` inside the rootfs — `docker export` carries none (`codehost` opens `/dev/null` for every child) |
 
@@ -265,7 +279,8 @@ then fails on a hardened host.
 
 `install.sh --check` reads this host's `/etc/flame/sandboxd.yaml`: while that says `mode: docker`, a missing `nsjail` is
 only a warning; once it says `nsjail`, the same command **fails** on a missing binary, a missing or stale rootfs, absent
-device nodes, or cgroup v1. That makes it the acceptance check for this mode as well as for the install.
+device nodes, cgroup v1, WSL1, or — where nsjail has to run without setuid (WSL2 / `nosuid`) — a rootfs root directory
+that is not group `1000` mode `0775`. That makes it the acceptance check for this mode as well as for the install.
 
 ### 4.2 On the single host
 
@@ -281,6 +296,17 @@ sudo ./scripts/rootfs.sh --tag v2026.11.25 --check  # verify an existing tree, c
 The directory is versioned by tag on purpose: one rootfs per image generation, or nsjail keeps running last
 generation's interpreters while the image moves on and nothing reports it. For the same reason the script refuses to
 write into a non-empty directory — a rollback needs the old tree.
+
+`rootfs.sh` also pins the root directory's owner/group/mode for the host shape it runs on (§4.1): on a normal Linux host
+where setuid works it is `root:root 0755`; where setuid is ignored (WSL2 / `nosuid`) it is group `1000` — the `flame`
+user's group — with mode `0775`. The second form is what lets the unprivileged nsjail create its mount targets
+(`/workspace`, `/proc`, ...) inside the rootfs root as uid 1000. Do not repeat a manual `chgrp 1000 && chmod 775` after
+an upgrade: every `--tag` export sets it, `install.sh --check` verifies it, and a real `install.sh` run repairs the
+configured tree. On such a host (setuid ignored), a directory exported before this behaviour can be fixed once with:
+
+```bash
+sudo chgrp 1000 /opt/flame/rootfs/<tag> && sudo chmod 775 /opt/flame/rootfs/<tag>
+```
 
 Then the host policy file. The installer rendered it once and will not touch it again, and the `nsjail:` block is
 already filled in, so on a host installed by **this** release the edit is one line:
@@ -373,6 +399,10 @@ sudo sed -i 's/^FLAME_TAG=.*/FLAME_TAG=v2026.11.26/' /etc/flame/flame.env
 flame up -d && sudo systemctl restart flame-sandboxd
 ```
 
+`rootfs.sh --tag <new>` sets the new directory's root group/mode for this host automatically (§4.2), so the permission
+step never has to be repeated per generation; `install.sh --check` reports a wrong one and a real `install.sh` run
+repairs the configured tree, which covers a directory exported by an older script or copied from another host.
+
 Rolling back is pointing `rootfs:` at the previous directory and restarting — which is why the old one is kept until the
 new generation has taken traffic. Deleting it makes the rollback a rebuild.
 
@@ -385,6 +415,7 @@ new generation has taken traffic. Deleting it makes the rollback a rebuild.
 | `codehost: start python3: open /dev/null: no such file or directory` | the device nodes are missing — 4.2, or `-R /dev` — 4.3 |
 | the language is reported unavailable, nsjail exits `255` | the interpreter path inside the rootfs is wrong, or `/usr/local/bin/lua` exists without its `/usr/bin/lua5.4` target |
 | the node registers, then every exec fails with `EPERM` / `ENOSYS` | cgroup v1, a kernel without user namespaces, or a nsjail that lost its setuid bit: check `stat -fc %T /sys/fs/cgroup` and `stat -c %a /usr/local/bin/nsjail`, then run `nsjail -Mo -q -R / -- /bin/true` by hand (nsjail has no `--version`) |
+| `mkdir(...): Permission denied` when the jail mounts `/workspace` on WSL2 / a `nosuid` host | the rootfs root is not group `1000` mode `0775` — the unprivileged nsjail creates its mount targets there as uid 1000 (4.2: `rootfs.sh` sets it and `--check` verifies it; on an existing tree run `sudo chgrp 1000 <rootfs> && sudo chmod 775 <rootfs>`) |
 | egress requests get no network while `network: on-request` | `--disable_clone_newnet` is missing from `extra_args` (4.2) |
 
 ## 5. Upgrade and rollback

@@ -256,8 +256,15 @@ nsjail:
 
 - **一份 rootfs 对应一代镜像。** 只换 `docker.image` 不重建 rootfs，nsjail 就还在跑旧解释器，而 docker 模式跑的是
   新镜像——而且没有任何地方会报这个差异。
+- **rootfs 根目录的属组/模式按宿主形态而定。** setuid 生效的 `nsjail` 下保持 `root:root 0755`；setuid 不生效的机器
+  （WSL2、`nosuid` 文件系统）上 nsjail 退回非特权 user namespace，以 uid 1000 在 rootfs 根目录下创建挂载点，所以该
+  目录必须属于组 `1000`（`flame` 用户的组）且组可写（模式 `0775`）。`rootfs.sh` 会探测宿主并在每次导出时钉死，
+  `--check` 校验，`install.sh` 在 `--check` 里检查、正式运行时自动修复；早于此行为导出的目录可一次性执行
+  `sudo chgrp 1000 <rootfs> && sudo chmod 775 <rootfs>`。
 - **`/usr/local/bin/lua` 是指向 `/usr/bin/lua5.4` 的绝对路径符号链接。** 两边都要留：只留目标或只留链接，该语言会
   在启动时被上报为不可用，nsjail 只给一个 `exit 255`，看不出原因。
+- **WSL 只支持 WSL2。** WSL1 没有自己的 Linux 内核，不存在 cgroup v2 与命名空间，nsjail 跑不起来；`rootfs.sh` 与
+  `install.sh --check` 都会拒绝 WSL1。WSL2 上 setuid 通常不生效，对应上面 rootfs 权限那条说的非特权回退。
 - **Ubuntu 26.04 没有 nsjail 包。** 源码编译（`bison flex libprotobuf-dev protobuf-compiler libnl-3-dev
   libnl-route-3-dev libcap-dev pkg-config`），装到 `/usr/local/bin/nsjail`。
 - 每份 rootfs 预留约 600 MB，并且上一代要留到新一代确认接流量之后再删。
@@ -372,7 +379,7 @@ services:
 
 同一份文件里还有两个一次性任务，`up -d` 不会启动它们——它们挂在 `jobs` profile 后面，只能用
 `flame --profile jobs run --rm <name>` 调用：`migrate`——用 `postgres` 镜像跑 `releases/<ver>/sql` 里的 psql，
-顺序由 `scripts/migrate-apply.sh` 里的清单决定；以及 `bootstrap`——`flame/nexus` 镜像加上覆盖的 entrypoint 跑种子
+按文件名数字顺序执行，并把已应用文件记录在 `platform.schema_migrations`；以及 `bootstrap`——`flame/nexus` 镜像加上覆盖的 entrypoint 跑种子
 脚本。两者都必须带 nexus 的 `user: "1000:1000"` 和 `/srv/flame/data` 挂载，否则它们写出的文件属主既不是 nexus
 也不是沙箱能读的 uid。
 
@@ -461,7 +468,7 @@ sudo ./scripts/install.sh --tag "$FLAME_TAG" --images /srv/flame/dist
 flame up -d consul postgres redis litellm
 
 # 4) 平台 SQL，然后 t0 种子——两个都是一次性 compose 服务，都可重复执行
-./scripts/migrate.sh --check                # 文件集合与执行清单必须相等
+./scripts/migrate.sh --check                # 列出待执行脚本，校验和不一致时报错
 ./scripts/migrate.sh
 flame --profile jobs run --rm bootstrap     # 写出 /etc/flame/initial-credentials.txt，0600，属主 flame
 
@@ -748,7 +755,7 @@ systemctl restart flame-sandboxd flame-browserd
 | 真的能答一次 | `./scripts/smoke.sh`（需真实的 `FLAME_LLM_*`） | 回答里含脚本发出去的那个随机串——这是唯一能证明"能用"的检查 |
 | 容器 | `flame ps` | 全部 running / healthy |
 | 当前 tag 的镜像 | `docker image inspect flame/nexus:$FLAME_TAG flame/gateway:$FLAME_TAG flame/web:$FLAME_TAG flame/sandbox:$FLAME_TAG` | 四个都在 |
-| 平台 SQL | `./scripts/migrate.sh --check` | 文件集合与执行清单完全一致 |
+| 平台 SQL | `./scripts/migrate.sh --check` | 没有待执行脚本，且校验和无漂移 |
 | 入口 | `curl -sI http://localhost:27001/` | 200 |
 | 接口健康 | `curl -s http://localhost:27001/health` | `db` / `redis` / `litellm` / `sandbox` 全部就绪时才是 200；503 的响应体会点名缺哪个 |
 | 服务注册 | `curl -s 'localhost:8500/v1/health/service/sandboxd?passing=1'` | 每台执行器一条，全部 passing |
@@ -787,8 +794,7 @@ systemctl restart flame-sandboxd flame-browserd
 ## 15. 已知缺口
 
 1. `bootstrap` 仍由 `nexus/cmd/seedpoc` 编译、以正式名字装进镜像：行为与 §7 的契约一致，待做的只是重命名。
-2. 平台 SQL 没有版本表（每次按清单全量执行，靠幂等），租户 schema 完全没有升级机制；见 `deployment.md` §11 第
-   7、8 项。
+2. 本大版本只提供平台全新基线与租户模板：租户 schema 在开通时创建，旧版本数据库需重建（无升级路径），见 `deployment.md` §11 第 8 项。
 3. 第 3 档有产物但没有端到端验证——哪台起哪些服务仍靠人工挑选；v1 只验证第 1、2 档。
 4. Consul ACL 不由任何脚本生成；PostgreSQL / Redis 无 TLS；跨机 nexus 未验证。
 5. `nexus` 自己的注册默认关闭，且把 `registry.service_addr` 原样透传，不像执行器那样过一遍 `ResolveAdvertise`

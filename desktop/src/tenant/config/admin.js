@@ -24,6 +24,9 @@ const adminApi = {
   // 运行历史：跨流程查 flow_run_records（跑完才落库、长期保留），flow_id 可空。
   // 列表 / 导出 / 清理共用一个查询串（flow_id / status / run_type / start_from / start_to / limit / offset），
   // 三方必须同参，否则「看到的」「导出的」「删掉的」不是一批
+  audit: (qs = '') => `${apiBase}/admin/audit${qs ? `?${qs}` : ''}`,
+  auditDetail: (id) => `${apiBase}/admin/audit/${encodeURIComponent(id)}`,
+  runningTrace: (runId) => `${apiBase}/admin/running/trace?run_id=${encodeURIComponent(runId)}`,
   runningHistory: (qs = '') => `${apiBase}/admin/running/history${qs ? `?${qs}` : ''}`,
   runningHistoryExport: (qs = '') => `${apiBase}/admin/running/history/export${qs ? `?${qs}` : ''}`,
 
@@ -357,6 +360,36 @@ const adminApi = {
   // 租户级配额自助（platform.quota_configs 的租户行；GET 回原始行+系统顶+生效值+用量，PUT 五项）
   tenantQuota: `${apiBase}/admin/tenantquota`,
 
+  // LLM usage ledger (metadata only; no prompt/completion text)
+  llmUsage: {
+    summary: (params = {}) => {
+      const p = new URLSearchParams()
+      for (const k of ['from', 'to', 'group_by', 'user_id', 'agent_id', 'flow_id', 'model_id', 'run_id', 'session_id', 'status']) {
+        if (params[k]) p.set(k, String(params[k]))
+      }
+      const qs = p.toString()
+      return `${apiBase}/admin/llmusage/summary${qs ? `?${qs}` : ''}`
+    },
+    records: (params = {}) => {
+      const p = new URLSearchParams()
+      for (const k of ['from', 'to', 'user_id', 'agent_id', 'flow_id', 'model_id', 'run_id', 'session_id', 'status', 'limit', 'offset']) {
+        if (params[k] !== undefined && params[k] !== '') p.set(k, String(params[k]))
+      }
+      const qs = p.toString()
+      return `${apiBase}/admin/llmusage/records${qs ? `?${qs}` : ''}`
+    },
+    me: `${apiBase}/admin/llmusage/me`,
+    purgePreview: (params = {}) => {
+      const p = new URLSearchParams()
+      for (const k of ['from', 'to', 'include_daily']) {
+        if (params[k] !== undefined && params[k] !== '') p.set(k, String(params[k]))
+      }
+      const qs = p.toString()
+      return `${apiBase}/admin/llmusage/purge/preview${qs ? `?${qs}` : ''}`
+    },
+    purge: `${apiBase}/admin/llmusage/purge`
+  },
+
   // 跨租户资源分发（上架 → 平台审核 → 安装；复制式，装完与快照无关）
   // kind: skill / custom_tool / agent; a duplicate name on install answers 400 + error + data.suggested_name
   share: {
@@ -374,11 +407,23 @@ const adminApi = {
       return `${apiBase}/admin/share/assets${qs ? `?${qs}` : ''}`
     },
     asset: (id) => `${apiBase}/admin/share/assets/${id}`,
-    // 上架：{kind, ref}（skill / agent 传 id，custom_tool 传名字）→ 进 pending 等平台审核
+    // 上架：{kind, ref}（skill / agent 传 id，custom_tool 传名字）→ 进 pending 等平台审核；
+    // 定向分享再加 {mode:'targeted', target_schema, target_user?, note?}（只给目标租户看，首次安装领取后下架）
     listings: `${apiBase}/admin/share/listings`,
+    // Active tenants (other than this one) for the target-tenant picker in targeted shares
+    targetTenants: `${apiBase}/admin/share/target-tenants`,
+    // Active management users of one target tenant (for the notify-users multi-select)
+    targetUsers: (schema) => `${apiBase}/admin/share/target-tenants/${encodeURIComponent(schema)}/users`,
+    // One-shot targeted shares received (to this tenant / to this user), with claim state and history
+    offers: `${apiBase}/admin/share/offers`,
+    markOfferRead: (id) => `${apiBase}/admin/share/offers/${id}/read`,
+    // Delete a received share message; a still-claimable one ends the share and notifies the sender
+    deleteOffer: (id) => `${apiBase}/admin/share/offers/${id}`,
     mine: `${apiBase}/admin/share/mine`,
     // 撤回：pending → draft；draft → 直接删除（含快照目录）；已通过的只能平台下架
     withdraw: (id) => `${apiBase}/admin/share/mine/${id}/withdraw`,
+    // Cancel an unclaimed one-shot targeted share (ordinary market listings stay platform-only)
+    delistMine: (id) => `${apiBase}/admin/share/mine/${id}/delist`,
     // 直接删除一条资产（草稿/待审/被驳回/已下架都行，已上架的不行）
     deleteMine: (id) => `${apiBase}/admin/share/mine/${id}`,
     // 一键清空未上架的资产（已上架的保留）

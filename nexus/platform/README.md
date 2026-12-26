@@ -25,7 +25,7 @@ nexus/platform/
 │                                 template/schema.sql  tables
 │                                 template/seed.sql    main + protected skills + grants / bindings + the DeepSeek provider/model
 │                                 template/files/      definition-domain files (AGENT.md / SKILL.md)
-└─ sql/                           platform.sql (the two platform tables, run by a DBA)
+└─ sql/                           001_platform.sql + 002_seed.sql (platform baseline, applied in filename order)
 ```
 
 ## How it is mounted
@@ -194,7 +194,7 @@ bar (domain navigation on the left, cards on the right).
 
 Plugins are **open to every tenant by default** (since 2026-11-02): a tenant only has to enable one and configure an
 implementation on its own "plugins" page. The platform side no longer enables them one by one, and
-`platform.tenant_plugins` (created by `sql/tenant_plugins.sql`, idempotent) degrades into a **disable record** — only a row with
+`platform.tenant_plugins` (created by `sql/001_platform.sql`) degrades into a **disable record** — only a row with
 an explicit `is_allowed = false` means "disabled for this tenant", and no row means open. The tenant side's `{schema}.plugins`
 still owns "which implementation, which key, enabled or not"; both have to allow it.
 
@@ -215,8 +215,7 @@ Why it was flipped: the plugin itself is trusted code the platform puts on disk,
 side (`{schema}.plugins.configs` holds the tenant's own key), so enabling them one by one was pure operations overhead. You can
 still disable per tenant, or pull the global switch to stop the bleeding.
 
-Upgrade note: on an old database, running the 2026-11-02 section of `sql/tenant_plugins.sql` deletes the redundant rows with
-`is_allowed = true`; rows that were already `is_allowed = false` keep meaning "disabled" and behave the same (still unavailable).
+This major version ships a fresh baseline only; databases from earlier versions are not upgraded in place.
 
 > History: this table used to carry `daily_limit` / `concurrency_limit`, but the counters only lived inside a process (reset on
 > restart, counted per replica), so "at most N per day" was not true and they were removed. A real quota has to be redesigned on
@@ -277,10 +276,10 @@ Same source as `/platform/me/tenants` (`tenantsrepo.ListByOwner`, which already 
 
 ## Tables and bootstrap
 
-1. `psql ... -f nexus/platform/sql/platform.sql` (the two tables + indexes)
-   - cross-tenant asset distribution has its own `sql/shared_assets.sql` (snapshots / visibility / install records), which
-     **must run after `platform.sql`** (its foreign key references `platform.tenants`). Design:
-     [docs/asset-sharing.md](../docs/asset-sharing.md).
+1. Run `nexus/platform/sql/001_platform.sql` then `002_seed.sql` (or let `deploy/prod/scripts/migrate-apply.sh` / the PoC
+   entrypoint apply the directory in filename order and record them in `platform.schema_migrations`). The baseline
+   creates every platform table, including the cross-tenant asset distribution tables (`shared_assets` / installs /
+   offers); design: [docs/asset-sharing.md](../docs/asset-sharing.md).
 2. Load the **environment's initial data**: it must contain a `users` row that is active, has role `admin` and the fixed login
    name `plat`. The platform admin is no longer bootstrapped by nexus — `nexus/cmd/main.go` has no platform startup bootstrap and
    the config no longer has `platform.bootstrap_admin` / `platform.ddl_dsn`. Without that row the console has no account to sign

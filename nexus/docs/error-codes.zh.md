@@ -34,16 +34,17 @@
 
 | 域 | 示例 | 说明 |
 |---|---|---|
+| `audit` | `audit.not_found` | 管理审计流水条目查询 |
 | `auth` | `auth.invalid_credentials` | 登录失败（不与「用户不存在」区分） |
 | `tenant` | `tenant.not_found`、`tenant.schema_taken` | `schema_taken` 对应 409 |
 | `endpoint` | `endpoint.not_found`、`endpoint.not_exposed`、`endpoint.not_released` | 端点域用 expose/retract 用词；`not_released` = 目标没有正式发布过版本，管理接口拒绝对外开放（超级智能体除外：它始终按草稿运行） |
-| `asset` | `asset.not_found`、`asset.not_available`、`asset.storage_unavailable`、`asset.build_conflict`（`params.build`、`data.existing`） | `not_available` = 存在但未对本租户开放 |
+| `asset` | `asset.not_found`、`asset.not_available`、`asset.storage_unavailable`、`asset.build_conflict`（`params.build`、`data.existing`）、`asset.offer_claimed`、`asset.offer_invalid_target`（`params.target`、`params.user`）、`asset.offer_note_too_long`（`params.limit`）、`asset.offer_not_found`（`params.id`）、`asset.offer_unavailable`（`params.id`）、`asset.visibility_locked`（`params.id`） | `not_available` = 存在但未对本租户开放；`offer_*` = 一次性定向分享（已被领取、目标租户/用户无效、附言过长、分享不存在、已失效）；`visibility_locked` = 平台不能修改定向分享快照的可见范围 |
 | `flow` | `flow.not_released`、`flow.deprecated`、`flow.node_limit_exceeded`（`params.count`、`params.limit`）、`flow.endpoint_exposed`（`params.names`）、`flow.last_version_undeletable`（`params.version`） | 与 `models.StatusDeprecated`「废弃」同词，界面也叫废弃。`node_limit_exceeded` = 图里的节点数超过租户配额（`flow_configs.max_node_count`），在保存与资产导入时校验。`endpoint_exposed` = 端点仍处于「对外开放」时拒绝删除（这是外部调用方可能正在用的入口）：请先「收回对外」；未对外开放的端点是流程的派生数据，随流程一起级联删除 |
 | `agent` | `agent.call_depth_exceeded`、`agent.not_found` | |
 | `skill` | `skill.not_found`、`skill.not_invocable`、`skill.invalid_command` | `not_invocable` = 技能存在但没开放为用户命令（`user_invocable` 未开）；`invalid_command` = `command_dispatch` 与 `command_tool` 不配套（只接受空值与 `tool`，选 `tool` 必须填目标工具） |
 | `tool` | `tool.not_found`、`tool.contract_readonly` | 自定义工具（`customtools`）；`contract_readonly` 覆盖 TOOL.json 的建 / 改 / 删 / 上传 |
 | `version` | `version.not_found` | 版本域，与 release / rollback / apply 同域 |
-| `llm` | `llm.model_not_found`、`llm.provider_not_found`、`llm.no_default_model`、`llm.default_model_not_enabled` | 后两个表示「这一轮跑不起来，因为租户没有可用的默认模型」；属于 `ConfigError`，见「高频路径先改」里的说明。`no_default_model` = 没有任何 `is_default` 的行；`default_model_not_enabled` = 默认行在、但没配置到网关（`gateway_id` 为空） |
+| `llm` | `llm.model_not_found`、`llm.provider_not_found`、`llm.no_default_model`、`llm.default_model_not_enabled`、`llm.purge_not_allowed`、`llm.purge_range_invalid` | 后两个表示「这一轮跑不起来，因为租户没有可用的默认模型」；属于 `ConfigError`，见「高频路径先改」里的说明。`no_default_model` = 没有任何 `is_default` 的行；`default_model_not_enabled` = 默认行在、但没配置到网关（`gateway_id` 为空） |
 | `user` | `user.not_found`、`user.invalid_role`、`user.invalid_status`、`user.password_too_long` | 平台用户 / 租户用户 |
 | `session` | `session.not_found` | 会话本身；令牌失效是 `auth.session_expired` |
 | `run` | `run.not_found` | 运行台账的记录 |
@@ -54,7 +55,7 @@
 | `globalvar` | `globalvar.not_found`、`globalvar.in_use` | `in_use` = 引用面扫不出来；`referenced` = 扫出来了且确实有引用（带 `params.count`） |
 | `peer` | `peer.not_found`、`peer.unreachable` | 对端市场（`platform/handler/peers.go`）；`unreachable` = 连不上或令牌不对 |
 | `capability` | `capability.dependency_missing` | 能力开闭的依赖准入（`params.deps` 是「 / 」连接的候选清单） |
-| `quota` | `quota.session_storage_exceeded`、`quota.user_sessions_exceeded`、`quota.exceeded` | 对应 507；前两个由 `quotaErrCode` 按 metric 选出，最后一个是兜底 |
+| `quota` | `quota.session_storage_exceeded`、`quota.user_sessions_exceeded`、`quota.exceeded`、`quota.llm_tokens_exceeded`（`params.scope`、`params.used`、`params.limit`）、`quota.llm_rate_limited`（`params.scope`、`params.limit`） | 对应 507；前两个由 `quotaErrCode` 按 metric 选出，最后一个是兜底。`llm_*` 是 LLM 用量计量的准入错误（租户/用户级每日/每月 token 与每分钟调用上限；在智能体/工作流运行内产生，记为运行错误） |
 | `sandbox` | `sandbox.not_ready` | |
 | `agentconfig` | `agentconfig.invalid_value`、`agentconfig.exceeds_system_limit` | 智能体运行参数（`platform/handler/agentconfigs.go` 与 `admin/agentconfigs`），形状同 `quota.*`：`params.field` / `params.min` / `params.limit`；本表没有 `-1`，所以 `min` 恒为 1 |
 | `common` | `common.invalid_params`、`common.internal` | |

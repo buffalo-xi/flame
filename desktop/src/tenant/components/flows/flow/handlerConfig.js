@@ -58,7 +58,7 @@ export function useHandlerConfig({
   const handleHandlerTimeoutToggle = () => onChange()
   const handleHandlerTimeoutChange = (value) => {
     const num = parseInt(value)
-    if (!isNaN(num) && num > 0) handlerTimeoutSeconds.value = num
+    if (!isNaN(num) && num > 0) handlerTimeoutSeconds.value = Math.min(300, Math.max(1, num))
     onChange()
   }
 

@@ -27,8 +27,8 @@ import (
 //
 //	FLAME_TEST_DSN='postgres://postgres:pg@localhost:5432/postgres?sslmode=disable' go test ./shared/repository/sharedassets
 //
-// It applies platform/sql/shared_assets.sql (plus asset_pack_digest.sql, which adds the install digest column) into a
-// throwaway schema of that database and drops it again; the platform schema itself is never touched.
+// It applies the platform baseline (platform/sql/001_platform.sql) into a throwaway schema of that database and drops it
+// again; the platform schema itself is never touched.
 
 type marketDrill struct {
 	conn   *sql.DB
@@ -66,19 +66,16 @@ func setupMarketDrill(t *testing.T) *marketDrill {
 		conn.Close()
 	})
 
-	// shared_assets.sql declares foreign keys into platform.users / platform.tenants, so the drill schema carries a stub
-	// of each. Rewriting the prefix is the whole difference from a real platform schema - the keys still resolve, and the
-	// alternative (running against the real schema) would leave test rows in a developer's market.
-	exec(`CREATE TABLE ` + schema + `.users (id uuid PRIMARY KEY)`)
-	exec(`CREATE TABLE ` + schema + `.tenants (schema_name varchar(32) PRIMARY KEY, display_name varchar(64) NOT NULL DEFAULT '')`)
-	exec(`INSERT INTO ` + schema + `.tenants (schema_name, display_name) VALUES ('t0', 'Tenant Zero'), ('t1', 'Tenant One')`)
-	for _, name := range []string{"shared_assets.sql", "asset_pack_digest.sql"} {
-		ddl, err := os.ReadFile("../../../platform/sql/" + name)
-		if err != nil {
-			t.Fatalf("failed to read platform/sql/%s: %v", name, err)
-		}
-		exec(string(bytes.ReplaceAll(ddl, []byte("platform."), []byte(schema+"."))))
+	// The baseline creates the whole platform schema; rewrite the prefix so every table and foreign key resolves
+	// inside the throwaway schema instead of touching a developer's real platform tables.
+	ddl, err := os.ReadFile("../../../platform/sql/001_platform.sql")
+	if err != nil {
+		t.Fatalf("failed to read platform/sql/001_platform.sql: %v", err)
 	}
+	base := bytes.ReplaceAll(ddl, []byte("platform."), []byte(schema+"."))
+	base = bytes.Replace(base, []byte("CREATE SCHEMA IF NOT EXISTS platform;"), nil, 1)
+	exec(string(base))
+	exec(`INSERT INTO ` + schema + `.tenants (schema_name, display_name) VALUES ('t0', 'Tenant Zero'), ('t1', 'Tenant One')`)
 
 	prevCfg, prevDB := config.Cfg, db.DB
 	config.Cfg = &config.Config{Database: config.DatabaseConfig{PlatformSchema: schema}}

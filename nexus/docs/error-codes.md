@@ -38,16 +38,17 @@ defines the shape of `error + params` and how a code is added.
 
 | Domain | Examples | Notes |
 |---|---|---|
+| `audit` | `audit.not_found` | management audit log entry lookup |
 | `auth` | `auth.invalid_credentials` | login failure (not distinguished from "user does not exist") |
 | `tenant` | `tenant.not_found`, `tenant.schema_taken` | `schema_taken` maps to 409 |
 | `endpoint` | `endpoint.not_found`, `endpoint.not_exposed`, `endpoint.not_released` | the endpoint domain uses expose / retract; `not_released` = the target was never released, so the admin API refuses to expose its endpoint (the supervisor is exempt: it always runs the draft) |
-| `asset` | `asset.not_found`, `asset.not_available`, `asset.storage_unavailable`, `asset.build_conflict` (`params.build`, `data.existing`) | `not_available` = exists but is not listed to this tenant |
+| `asset` | `asset.not_found`, `asset.not_available`, `asset.storage_unavailable`, `asset.build_conflict` (`params.build`, `data.existing`), `asset.offer_claimed`, `asset.offer_invalid_target` (`params.target`, `params.user`), `asset.offer_note_too_long` (`params.limit`), `asset.offer_not_found` (`params.id`), `asset.offer_unavailable` (`params.id`), `asset.visibility_locked` (`params.id`) | `not_available` = exists but is not listed to this tenant; `offer_*` = a one-shot targeted share (offer claimed, invalid target tenant/user, note too long, unknown offer, no longer claimable); `visibility_locked` = the platform cannot edit visibility of a snapshot that is a targeted share |
 | `flow` | `flow.not_released`, `flow.deprecated`, `flow.node_limit_exceeded` (`params.count`, `params.limit`), `flow.endpoint_exposed` (`params.names`), `flow.last_version_undeletable` (`params.version`) | same word as `models.StatusDeprecated`; the UI says "deprecated" too. `node_limit_exceeded` = the diagram is larger than the tenant quota (`flow_configs.max_node_count`), checked on save and on asset install. `endpoint_exposed` = the delete is refused while an endpoint is still exposed (a public entrance outside callers may be using): retract it first; a not-exposed endpoint is derived data of the flow and is cascaded with it |
 | `agent` | `agent.call_depth_exceeded`, `agent.not_found` | |
 | `skill` | `skill.not_found`, `skill.not_invocable`, `skill.invalid_command` | `not_invocable` = the skill exists but is not open as a user command (`user_invocable` is off); `invalid_command` = `command_dispatch` / `command_tool` disagree (only an empty value and `tool` are valid, and `tool` needs a target) |
 | `tool` | `tool.not_found`, `tool.contract_readonly` | custom tools (`customtools`); `contract_readonly` covers create / update / delete / upload of TOOL.json |
 | `version` | `version.not_found` | the version domain, same domain as release / rollback / apply |
-| `llm` | `llm.model_not_found`, `llm.provider_not_found`, `llm.no_default_model`, `llm.default_model_not_enabled` | the last two mean "this run cannot start because the tenant has no usable default model"; they are a `ConfigError`, see the note under "high-frequency paths". `no_default_model` = no row is marked `is_default`; `default_model_not_enabled` = the default row exists but was never provisioned (empty `gateway_id`) |
+| `llm` | `llm.model_not_found`, `llm.provider_not_found`, `llm.no_default_model`, `llm.default_model_not_enabled`, `llm.purge_not_allowed`, `llm.purge_range_invalid` | the last two mean "this run cannot start because the tenant has no usable default model"; they are a `ConfigError`, see the note under "high-frequency paths". `no_default_model` = no row is marked `is_default`; `default_model_not_enabled` = the default row exists but was never provisioned (empty `gateway_id`) |
 | `user` | `user.not_found`, `user.invalid_role`, `user.invalid_status`, `user.password_too_long` | platform users / tenant users |
 | `session` | `session.not_found` | the session itself; token expiry is `auth.session_expired` |
 | `run` | `run.not_found` | a runtime ledger record |
@@ -58,7 +59,7 @@ defines the shape of `error + params` and how a code is added.
 | `globalvar` | `globalvar.not_found`, `globalvar.in_use` | `in_use` = the reference surface could not be scanned; `referenced` = it was scanned and references do exist (with `params.count`) |
 | `peer` | `peer.not_found`, `peer.unreachable` | peer market (`platform/handler/peers.go`); `unreachable` = cannot connect or the token is wrong |
 | `capability` | `capability.dependency_missing` | dependency admission for capability toggles (`params.deps` is the candidate list joined with " / ") |
-| `quota` | `quota.session_storage_exceeded`, `quota.user_sessions_exceeded`, `quota.exceeded` | maps to 507; the first two are picked by metric in `quotaErrCode`, the last one is the fallback |
+| `quota` | `quota.session_storage_exceeded`, `quota.user_sessions_exceeded`, `quota.exceeded`, `quota.llm_tokens_exceeded` (`params.scope`, `params.used`, `params.limit`), `quota.llm_rate_limited` (`params.scope`, `params.limit`) | maps to 507; the first two are picked by metric in `quotaErrCode`, the last one is the fallback. `llm_*` are the LLM usage meter's admission errors (per-tenant/per-user daily/monthly tokens and calls per minute; produced inside agent/flow runs and recorded as the run's error) |
 | `sandbox` | `sandbox.not_ready` | |
 | `agentconfig` | `agentconfig.invalid_value`, `agentconfig.exceeds_system_limit` | agent run limits (`platform/handler/agentconfigs.go` and `admin/agentconfigs`), same shape as `quota.*`: `params.field` / `params.min` / `params.limit`; this table has no `-1`, so `min` is always 1 |
 | `common` | `common.invalid_params`, `common.internal` | |

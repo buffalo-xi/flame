@@ -26,6 +26,22 @@ type Config struct {
 	Sandbox  SandboxConfig  `yaml:"sandbox"`
 	Browser  BrowserConfig  `yaml:"browser"`
 	Plugin   PluginConfig   `yaml:"plugin"`
+	LLM      LLMConfig      `yaml:"llm"`
+}
+
+// LLMConfig controls LLM usage-ledger housekeeping (platform.llm_usage_records retention).
+type LLMConfig struct {
+	// UsageRetentionDays is how long raw per-call usage rows are kept; daily rollups stay
+	// permanently. 0/negative falls back to 90 days.
+	UsageRetentionDays int `yaml:"usage_retention_days"`
+}
+
+// RetentionDays returns the effective raw-ledger retention window in days.
+func (c LLMConfig) RetentionDays() int {
+	if c.UsageRetentionDays <= 0 {
+		return 90
+	}
+	return c.UsageRetentionDays
 }
 
 // PluginConfig is the host configuration of the on-disk plugins
@@ -43,7 +59,7 @@ type PluginConfig struct {
 
 	// The call quota is not here: it is a "tenant × plugin" platform policy stored in
 	// {platform_schema}.tenant_plugins (see shared/pluginpolicy and
-	// platform/sql/tenant_plugins.sql). In a config file it would become one global number,
+	// platform/sql/001_platform.sql). In a config file it would become one global number,
 	// neither per-tenant nor able to stop a tenant from raising its own quota.
 }
 

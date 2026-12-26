@@ -1,7 +1,7 @@
 # The Running screen
 
-Three tabs at the top, **three different data sources that cannot query each other**: running, flow
-history, agent history.
+Four tabs at the top, **different data sources that cannot query each other**: running, flow
+history, agent history, LLM usage.
 
 ## Running
 
@@ -39,10 +39,36 @@ in the flow editor's run panel. Export to CSV and conditional bulk cleanup are a
 
 "Cleanup" starts disabled: the default 24 hours does not count as a filter, so you must actually pick one.
 
+## LLM usage
+
+Model calls through this tenant (metadata and token counts only — prompts and replies are never stored).
+The date range defaults to the last 30 days and applies to both views; pick Today / 7 days / 30 days or a custom
+range. **Summary** shows total calls / tokens / cost, a breakdown by user, agent, workflow or model, and today /
+this month's consumption against the tenant quota (plus the signed-in user's own quota line). Click a group row
+(or "All details") to open **Details**: one row per model call — time, user, source, agent/workflow/node, model,
+status + error code, token split, latency, cost and run id — filterable by status, run id and session id, with
+"load more" pagination. Clicking a row opens the call's metadata panel (no prompt/completion text exists to show;
+an "estimated" usage source means the upstream did not report usage). The three LLM limits themselves (daily /
+monthly tokens, calls per minute) are configured under Settings → Tenant quota, not here.
+
+When "Clean up records" is shown (allowed by default; the platform can revoke it per tenant), a dialog clears
+usage records older than N days or within a date range. It rolls each affected day up into the daily summary
+first, then deletes the raw per-call rows; "also delete daily rollups" removes the summaries for the same range
+too. Only complete UTC days before the current month can be purged, and the dialog previews how many rows will
+be deleted before you confirm.
+
 ## Agent history
 
 Agent-side history, queried separately from flow history. To see which nodes ran and what the variables
 held, go to the corresponding editor.
+
+## Call chain (run trace)
+
+The run detail panels (flow history, agent history and an LLM usage record with a run id) and the run-id box on
+the Running tab open the unified call chain of one run: tool calls, LLM calls and flow nodes merged and sorted
+by start time, with duration, status, error and bounded input/output previews. Tokens and cost come from the
+LLM usage ledger; agent tool calls are recorded per run with secrets masked. Flow nodes come from the node run
+records. Copies of prompts or tool output longer than 4 KiB are truncated in the preview.
 
 ## Do not expect to see live runs here
 

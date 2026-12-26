@@ -117,14 +117,10 @@ fi
 # ---------------------------------------------------------------------------
 # 4) Databases and platform SQL
 #
-# The script order is the dependency order from scripts/verify-sql.ps1 (alphabetical does not work: the asset_* scripts
-# need shared_assets first). Every script is applied on every boot: they are all idempotent, and re-running them is the
-# only thing that carries an existing /data volume across an image upgrade.
-#
-# The invariant that makes this safe: **everything in the SQL directory must be correct when re-run**. A statement that
-# is only right once - a data fix-up tied to an older shape, like the builtin:exec -> builtin:shell/builtin:script
-# expansion that used to sit in tenant_capabilities.sql - must not live here: it turned into one dirty row per boot until
-# it was removed.
+# The shared migration runner (migrate-platform.sh) walks the SQL directory in filename order and records each
+# applied file with its sha256 in platform.schema_migrations, so an existing /data volume only runs newly added
+# scripts. This major version ships a fresh baseline (001_platform.sql + 002_seed.sql); volumes from earlier
+# versions are recreated rather than upgraded.
 # ---------------------------------------------------------------------------
 export PGHOST=127.0.0.1 PGPORT=5432 PGUSER=postgres
 
@@ -144,17 +140,11 @@ if ! psql -tAc "SELECT 1 FROM pg_database WHERE datname='flame'" | grep -q 1; th
     psql -q -v ON_ERROR_STOP=1 -d postgres -c "CREATE DATABASE flame"
 fi
 
-psql -q -v ON_ERROR_STOP=1 -d flame -c "CREATE SCHEMA IF NOT EXISTS platform"
-for f in "$SQL_DIR"/*.sql; do
-    case "$f" in
-        */90-admin.sql) continue ;;   # applied on every boot, below
-    esac
-    psql -q -v ON_ERROR_STOP=1 -d flame -f "$f"
-done
-log "platform SQL applied"
+SQL_DIR="$SQL_DIR" PGDATABASE=flame /opt/flame/migrate-platform.sh
+log "platform SQL applied (schema_migrations tracked)"
 
-if [ -f "$SQL_DIR/90-admin.sql" ]; then
-    psql -q -v ON_ERROR_STOP=1 -d flame -f "$SQL_DIR/90-admin.sql"
+if [ -f "/opt/flame/seed/90-admin.sql" ]; then
+    psql -q -v ON_ERROR_STOP=1 -d flame -f /opt/flame/seed/90-admin.sql
 fi
 
 # ---------------------------------------------------------------------------

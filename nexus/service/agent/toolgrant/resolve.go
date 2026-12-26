@@ -10,7 +10,7 @@ import (
 
 // DefaultMaxTools is the cap on how many tools end up bound (beyond it the list is truncated with a warning).
 //
-// It mirrors shared/agentconfig's code fallback and the seeded system row (platform/sql/zz_limit_defaults.sql). It is
+// It mirrors shared/agentconfig's code fallback and the seeded system row (platform/sql/002_seed.sql). It is
 // sized above the worst case one run can reach: the supervisor's 20 resident tools plus every shipped on-demand group
 // (72; flow-admin alone is 20) is 92, so a cap below 92 truncates a group the skill was activated for. 200 leaves room
 // for the next groups; the cap is a safety net - what actually costs is the context budget of the schemas a run

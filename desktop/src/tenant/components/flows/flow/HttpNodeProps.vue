@@ -58,7 +58,7 @@
           <div class="request-config">
             <!-- Method + URL -->
             <div class="request-line">
-              <el-select v-model="method" class="method-select" size="small">
+              <el-select v-model="method" class="method-select" size="small" @change="saveHttpConfig">
                 <el-option v-for="m in HTTP_METHODS" :key="m" :label="m" :value="m" />
               </el-select>
               <input type="text" :value="url" class="url-input" placeholder="https://api.example.com/path"
@@ -274,6 +274,8 @@ const url = ref('')
 const params = ref([])
 const headers = ref([])
 const bodyType = ref('json')
+// Body type before the current change, so the panel knows which direction to convert (form -> json/raw).
+const prevBodyType = ref('json')
 const body = ref('')
 const formBody = ref([])
 
@@ -355,25 +357,34 @@ const handleDeleteKV = (type, idx) => {
 }
 
 const handleBodyTypeChange = () => {
+  const prev = prevBodyType.value
   if (bodyType.value === 'form') {
-    // 尝试将 JSON body 解析为 form
-    if (body.value) {
-      try {
-        const obj = JSON.parse(body.value)
-        formBody.value = Object.keys(obj).map(k => ({ key: k, value: String(obj[k] ?? '') }))
-      } catch {
-        formBody.value = []
+    // json / raw -> form: a JSON object becomes rows, anything else is parsed as raw key=value pairs
+    if (prev !== 'form') {
+      formBody.value = []
+      if (body.value) {
+        try {
+          const obj = JSON.parse(body.value)
+          if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+            formBody.value = Object.keys(obj).map(k => ({ key: k, value: String(obj[k] ?? '') }))
+          }
+        } catch {
+          formBody.value = parseFormPairs(body.value)
+        }
       }
     }
-  } else if (bodyType.value === 'json') {
-    // 将 form 转回 JSON
-    if (formBody.value.length > 0) {
+  } else if (prev === 'form') {
+    // form -> json / raw: write the rows back into body so nothing is lost
+    if (bodyType.value === 'json') {
       const obj = {}
       formBody.value.forEach(item => { if (item.key) obj[item.key] = item.value })
       body.value = JSON.stringify(obj, null, 2)
-      formBody.value = []
+    } else {
+      body.value = formBody.value.filter(f => f.key).map(f => `${f.key}=${f.value}`).join('&')
     }
+    formBody.value = []
   }
+  prevBodyType.value = bodyType.value
   saveHttpConfig()
 }
 
@@ -409,12 +420,16 @@ const handleTimeoutToggle = () => {
 
 const handleTimeoutChange = (value) => {
   const num = parseInt(value)
-  if (!isNaN(num) && num > 0) timeoutSeconds.value = num
+  if (!isNaN(num) && num > 0) timeoutSeconds.value = Math.min(300, Math.max(1, num))
   saveHttpConfig()
 }
 
 // ── 保存 ──
 const saveHttpConfig = () => {
+  // Form rows are saved twice: body_fields keeps the raw key / value pairs, so a literal "&" in a value cannot
+  // be mistaken for the pair separator; body keeps the joined text for display and for older backends. The
+  // executor renders each key / value as a template first and form-encodes the rendered result.
+  const formRows = formBody.value.filter(f => f.key).map(f => ({ key: f.key, value: f.value }))
   // 构建 http 配置
   const httpCfg = {
     method: method.value,
@@ -423,13 +438,16 @@ const saveHttpConfig = () => {
     headers: headers.value.filter(h => h.key),
     body_type: bodyType.value,
     body: bodyType.value === 'form'
-      ? formBody.value.filter(f => f.key).map(f => `${encodeURIComponent(f.key)}=${encodeURIComponent(f.value)}`).join('&')
+      ? formRows.map(f => `${f.key}=${f.value}`).join('&')
       : body.value,
     response_mode: responseMode.value,
     timeout: {
       enabled: timeoutEnabled.value,
       seconds: timeoutSeconds.value
     }
+  }
+  if (bodyType.value === 'form') {
+    httpCfg.body_fields = formRows
   }
 
   httpCfg.handler = handlerBuild()
@@ -443,6 +461,24 @@ const saveHttpConfig = () => {
 }
 
 // ── 工具函数 ──
+
+// Old flows stored form pairs percent-encoded; decode them on load when possible, leave raw text (including
+// templates and a bare "%") as it is. Saving writes the decoded raw pairs, so the executor encodes them once.
+const safeDecode = (s) => {
+  try {
+    return decodeURIComponent(s)
+  } catch {
+    return s
+  }
+}
+
+// Parse a raw key=value&... body (the stored form format) into the form editor rows.
+const parseFormPairs = (raw) => raw.split('&').filter(Boolean).map(pair => {
+  const eq = pair.indexOf('=')
+  const k = eq === -1 ? pair : pair.slice(0, eq)
+  const v = eq === -1 ? '' : pair.slice(eq + 1)
+  return { key: safeDecode(k), value: safeDecode(v) }
+})
 
 // 变量来源图标：实现在 nodeSourceIcons.js（12 个面板共用，避免 source 类型再漂移）
 const getSourceIcon = (sourceType, sourceRef) =>
@@ -473,10 +509,13 @@ watch(() => props.selectedNode, (node) => {
     params.value = (httpCfg.params || []).map(p => ({ key: p.key || '', value: p.value || '' }))
     headers.value = (httpCfg.headers || []).map(h => ({ key: h.key || '', value: h.value || '' }))
     bodyType.value = httpCfg.body_type || 'json'
+    prevBodyType.value = bodyType.value
     body.value = httpCfg.body || ''
     responseMode.value = httpCfg.response_mode || ''
 
-    // 超时
+    // 超时（没有 timeout 配置时同样重置，避免残留上一个节点的开关和秒数）
+    timeoutEnabled.value = false
+    timeoutSeconds.value = 30
     if (httpCfg.timeout) {
       timeoutEnabled.value = !!httpCfg.timeout.enabled
       timeoutSeconds.value = httpCfg.timeout.seconds || 30
@@ -485,14 +524,15 @@ watch(() => props.selectedNode, (node) => {
     // Handler（没有 handler 时同样重置，避免残留上一个节点的脚本）
     handlerLoad(httpCfg.handler)
 
-    // Body type 为 form 时尝试解析
-    if (bodyType.value === 'form' && body.value) {
-      try {
-        formBody.value = body.value.split('&').filter(Boolean).map(pair => {
-          const [k, v] = pair.split('=')
-          return { key: decodeURIComponent(k || ''), value: decodeURIComponent(v || '') }
-        })
-      } catch { formBody.value = [] }
+    // Body type 为 form 时尝试解析；其它类型清空，避免沿用上一个节点的表单字段
+    formBody.value = []
+    if (bodyType.value === 'form') {
+      if (Array.isArray(httpCfg.body_fields)) {
+        // The structured rows are authoritative: a literal "&" in a value survives only here.
+        formBody.value = httpCfg.body_fields.map(f => ({ key: (f && f.key) || '', value: (f && f.value) ?? '' }))
+      } else if (body.value) {
+        formBody.value = parseFormPairs(body.value)
+      }
     }
   }
 }, { immediate: true })

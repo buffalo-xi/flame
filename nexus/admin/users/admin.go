@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 
+	"flame/nexus/shared/audit"
 	"flame/nexus/shared/auth"
 	"flame/nexus/shared/db"
 	"flame/nexus/shared/quota"
@@ -71,7 +72,8 @@ func listUsers(c *gin.Context) {
 	withQuota := true
 	rows, err := db.DB.Query(
 		`SELECT u.id, u.name, COALESCE(u.display_name, ''), COALESCE(u.email, ''), COALESCE(u.phone, ''),
-		        COALESCE(u.role, ''), COALESCE(u.status, ''), q.max_sessions, q.max_session_storage_bytes
+		        COALESCE(u.role, ''), COALESCE(u.status, ''), q.max_sessions, q.max_session_storage_bytes,
+		        q.max_llm_tokens_daily, q.max_llm_tokens_monthly, q.max_llm_rpm
 		   FROM ` + info.Schema + `.users u
 		   LEFT JOIN ` + info.Schema + `.user_quotas q ON q.user_id = u.id
 		  ORDER BY u.role, u.name`)
@@ -95,7 +97,10 @@ func listUsers(c *gin.Context) {
 		if withQuota {
 			var maxSessions sql.NullInt32
 			var maxStorage sql.NullInt64
-			if err := rows.Scan(&id, &name, &displayName, &email, &phone, &role, &status, &maxSessions, &maxStorage); err != nil {
+			var llmDaily, llmMonthly sql.NullInt64
+			var llmRPM sql.NullInt32
+			if err := rows.Scan(&id, &name, &displayName, &email, &phone, &role, &status, &maxSessions, &maxStorage,
+				&llmDaily, &llmMonthly, &llmRPM); err != nil {
 				xhttp.ErrCode(c, "common.internal", nil, "failed to scan user: "+err.Error(), "")
 				return
 			}
@@ -105,6 +110,9 @@ func listUsers(c *gin.Context) {
 				// null = follow the tenant; a number = this user's override
 				"max_sessions":              nullableInt(maxSessions),
 				"max_session_storage_bytes": nullableInt64(maxStorage),
+				"max_llm_tokens_daily":      nullableInt64(llmDaily),
+				"max_llm_tokens_monthly":    nullableInt64(llmMonthly),
+				"max_llm_rpm":               nullableInt(llmRPM),
 			})
 			continue
 		}
@@ -130,6 +138,9 @@ func listUsers(c *gin.Context) {
 		"defaults": gin.H{
 			"sessions":              lim.MaxUserSessions,
 			"session_storage_bytes": lim.MaxSessionStorageBytes,
+			"llm_tokens_daily":      lim.MaxLLMTokensDaily,
+			"llm_tokens_monthly":    lim.MaxLLMTokensMonthly,
+			"llm_rpm":               lim.MaxLLMRPM,
 		},
 	}, "")
 }
@@ -172,6 +183,9 @@ func setUserQuota(c *gin.Context) {
 	var body struct {
 		MaxSessions            *int   `json:"max_sessions"`
 		MaxSessionStorageBytes *int64 `json:"max_session_storage_bytes"`
+		MaxLLMTokensDaily      *int64 `json:"max_llm_tokens_daily"`
+		MaxLLMTokensMonthly    *int64 `json:"max_llm_tokens_monthly"`
+		MaxLLMRPM              *int   `json:"max_llm_rpm"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		xhttp.ErrCode(c, "common.invalid_params", nil, "Invalid request body: "+err.Error(), "")
@@ -226,14 +240,66 @@ func setUserQuota(c *gin.Context) {
 		}
 	}
 
-	in := quota.UserQuotaInput{MaxSessions: body.MaxSessions, MaxSessionStorageBytes: body.MaxSessionStorageBytes}
+	llmDailyCeil := quota.UserLLMTokensDailyCeiling(info.Schema)
+	if v := body.MaxLLMTokensDaily; v != nil {
+		if *v < -1 {
+			xhttp.ErrCode(c, "quota.invalid_value", gin.H{"field": "max_llm_tokens_daily", "min": -1}, "daily LLM tokens cannot be below -1 (-1 means unlimited)", "")
+			return
+		}
+		if llmDailyCeil != -1 && *v != -1 && *v > llmDailyCeil {
+			xhttp.ErrCode(c, "quota.exceeds_tenant_limit", gin.H{"field": "max_llm_tokens_daily", "limit": llmDailyCeil},
+				fmt.Sprintf("daily LLM tokens cannot exceed the tenant ceiling (%d)", llmDailyCeil), "")
+			return
+		}
+	}
+	llmMonthlyCeil := quota.UserLLMTokensMonthlyCeiling(info.Schema)
+	if v := body.MaxLLMTokensMonthly; v != nil {
+		if *v < -1 {
+			xhttp.ErrCode(c, "quota.invalid_value", gin.H{"field": "max_llm_tokens_monthly", "min": -1}, "monthly LLM tokens cannot be below -1 (-1 means unlimited)", "")
+			return
+		}
+		if llmMonthlyCeil != -1 && *v != -1 && *v > llmMonthlyCeil {
+			xhttp.ErrCode(c, "quota.exceeds_tenant_limit", gin.H{"field": "max_llm_tokens_monthly", "limit": llmMonthlyCeil},
+				fmt.Sprintf("monthly LLM tokens cannot exceed the tenant ceiling (%d)", llmMonthlyCeil), "")
+			return
+		}
+	}
+	llmRPMCeil := quota.UserLLMRPMCeiling(info.Schema)
+	if v := body.MaxLLMRPM; v != nil {
+		if *v < -1 {
+			xhttp.ErrCode(c, "quota.invalid_value", gin.H{"field": "max_llm_rpm", "min": -1}, "LLM calls per minute cannot be below -1 (-1 means unlimited)", "")
+			return
+		}
+		if llmRPMCeil != -1 && *v != -1 && *v > llmRPMCeil {
+			xhttp.ErrCode(c, "quota.exceeds_tenant_limit", gin.H{"field": "max_llm_rpm", "limit": llmRPMCeil},
+				fmt.Sprintf("LLM calls per minute cannot exceed the tenant ceiling (%d)", llmRPMCeil), "")
+			return
+		}
+	}
+
+	in := quota.UserQuotaInput{
+		MaxSessions: body.MaxSessions, MaxSessionStorageBytes: body.MaxSessionStorageBytes,
+		MaxLLMTokensDaily: body.MaxLLMTokensDaily, MaxLLMTokensMonthly: body.MaxLLMTokensMonthly, MaxLLMRPM: body.MaxLLMRPM,
+	}
+	beforeSessions := quota.ResolveUserSessions(info.Schema, id)
+	beforeStorage := quota.ResolveUserSessionStorage(info.Schema, id)
+	beforeDaily, beforeMonthly, beforeRPM := quota.ResolveUserLLMQuota(info.Schema, id)
 	if err := quota.SetUserQuota(info.Schema, id, in, info.ID); err != nil {
 		xhttp.ErrCode(c, "common.internal", nil, "failed to set quota: "+err.Error(), "")
 		return
 	}
+	audit.Record(c, audit.Entry{
+		Action: "user.quota.set", TargetType: "user", TargetID: id, TargetName: curName,
+		Before: map[string]any{"max_sessions": beforeSessions, "max_session_storage_bytes": beforeStorage,
+			"max_llm_tokens_daily": beforeDaily, "max_llm_tokens_monthly": beforeMonthly, "max_llm_rpm": beforeRPM},
+		After: body,
+	})
 	xhttp.OkJSON(c, "Success", gin.H{
 		"max_sessions":              body.MaxSessions,
 		"max_session_storage_bytes": body.MaxSessionStorageBytes,
+		"max_llm_tokens_daily":      body.MaxLLMTokensDaily,
+		"max_llm_tokens_monthly":    body.MaxLLMTokensMonthly,
+		"max_llm_rpm":               body.MaxLLMRPM,
 		"effective_sessions":        quota.ResolveUserSessions(info.Schema, id),
 		"effective_storage_bytes":   quota.ResolveUserSessionStorage(info.Schema, id),
 	}, "")

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Runs the platform SQL through the `migrate` compose job.
 #
-#   ./scripts/migrate.sh            # apply every script, in dependency order
-#   ./scripts/migrate.sh --check    # only verify that the file set matches the execution list
+#   ./scripts/migrate.sh            # apply unapplied scripts in filename order (tracked in platform.schema_migrations)
+#   ./scripts/migrate.sh --check    # list pending scripts and fail on checksum drift
 #
 # The actual work happens inside the job (scripts/migrate-apply.sh), so the host needs no psql and the
 # database never has to be reachable from here - only from the compose network.

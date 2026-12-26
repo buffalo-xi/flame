@@ -44,7 +44,10 @@ const FIELDS = computed(() => [
   { key: 'max_skills', label: t('platform.system.quota.max_skills') },
   { key: 'max_flows', label: t('platform.system.quota.max_flows') },
   { key: 'max_session_storage_bytes', label: t('platform.system.quota.max_session_storage_bytes'), unit: 'mib' },
-  { key: 'max_user_sessions', label: t('platform.system.quota.max_user_sessions') }
+  { key: 'max_user_sessions', label: t('platform.system.quota.max_user_sessions') },
+  { key: 'max_llm_tokens_daily', label: t('platform.system.quota.max_llm_tokens_daily') },
+  { key: 'max_llm_tokens_monthly', label: t('platform.system.quota.max_llm_tokens_monthly') },
+  { key: 'max_llm_rpm', label: t('platform.system.quota.max_llm_rpm') }
 ])
 
 // 兜底值展示：字节字段换算成 MiB

@@ -9,7 +9,8 @@
       "globalVarsCount": "Tenant-wide",
       "quotaCount": "System cap + tenant",
       "configCount": "System default + tenant",
-      "permissionsCount": "Write delegation"
+      "permissionsCount": "Write delegation",
+      "auditCount": "Read-only"
     },
     "tabs": {
       "llm": {
@@ -59,6 +60,10 @@
       "agentPermissions": {
         "title": "Agent permissions",
         "desc": "Which write operations the super agent may perform for you: global variables, version drafts, releases, endpoint slots and exposure. All on by default; a change applies to the next tool call."
+      },
+      "audit": {
+        "title": "Audit log",
+        "desc": "Recorded management actions of this tenant: who changed what, when, with before/after snapshots."
       }
     },
     "groups": {
@@ -68,15 +73,46 @@
       "users": "Users"
     },
     "pages": {
-      "llm": { "hint": "Providers · models · API keys", "kw": "llm model provider apikey api key secret provider model" },
-      "mcp": { "hint": "Remote MCP services", "kw": "mcp connection outbound client remote tool client" },
-      "rpc": { "hint": "Remote RPC services", "kw": "rpc connection outbound client remote tool client" },
-      "mcpserverconfig": { "hint": "Inbound auth method", "kw": "mcp auth inbound server apikey oauth secret" },
-      "rpcserverconfig": { "hint": "Inbound auth method", "kw": "rpc auth inbound server apikey oauth secret" },
-      "svcauthbindings": { "hint": "API key / OAuth bindings", "kw": "credential binding service auth user apikey oauth secret" },
-      "users": { "hint": "Accounts · roles · passwords · quotas", "kw": "user account role password quota reset" },
-      "tenantQuota": { "hint": "Tenant resource limits · bounded by the platform cap", "kw": "tenant quota limit agent skill workflow session space storage quota" },
-      "agentPermissions": { "hint": "Write operations the super agent may perform, endpoints included", "kw": "agent permission grant write global variable version draft release rollback endpoint slot expose retract" }
+      "llm": {
+        "hint": "Providers · models · API keys",
+        "kw": "llm model provider apikey api key secret provider model"
+      },
+      "mcp": {
+        "hint": "Remote MCP services",
+        "kw": "mcp connection outbound client remote tool client"
+      },
+      "rpc": {
+        "hint": "Remote RPC services",
+        "kw": "rpc connection outbound client remote tool client"
+      },
+      "mcpserverconfig": {
+        "hint": "Inbound auth method",
+        "kw": "mcp auth inbound server apikey oauth secret"
+      },
+      "rpcserverconfig": {
+        "hint": "Inbound auth method",
+        "kw": "rpc auth inbound server apikey oauth secret"
+      },
+      "svcauthbindings": {
+        "hint": "API key / OAuth bindings",
+        "kw": "credential binding service auth user apikey oauth secret"
+      },
+      "users": {
+        "hint": "Accounts · roles · passwords · quotas",
+        "kw": "user account role password quota reset"
+      },
+      "tenantQuota": {
+        "hint": "Tenant resource limits · bounded by the platform cap",
+        "kw": "tenant quota limit agent skill workflow session space storage quota"
+      },
+      "agentPermissions": {
+        "hint": "Write operations the super agent may perform, endpoints included",
+        "kw": "agent permission grant write global variable version draft release rollback endpoint slot expose retract"
+      },
+      "audit": {
+        "hint": "Who changed what and when",
+        "kw": "audit log trace change history actor action"
+      }
     },
     "mcpUrlPlaceholder": "MCP service URL, e.g. {'http://localhost:8080/service/mcp/{schema}'}",
     "rpcUrlPlaceholder": "RPC service URL, e.g. {'http://localhost:8080/service/rpc/{schema}'}",
@@ -85,29 +121,86 @@
     "flowHint": "Tenant config: empty = fall back to the system level, -1 = unlimited; a tenant max_* cannot exceed the system level",
     "agentHint": "Tenant config: empty = fall back to the system level; this group has no -1 (all six are safety valves, and \"unlimited\" removes the guard); tenant values cannot exceed the system level",
     "flowFields": {
-      "max_timeout": { "label": "Max timeout (s)", "desc": "Total run-time limit for a single run; it is terminated when reached" },
-      "max_recursion_depth": { "label": "Max recursion depth", "desc": "How many levels deep function recursion and cross-flow calls may nest" },
-      "max_node_count": { "label": "Max nodes", "desc": "Number of nodes allowed in one flow graph" },
-      "max_exec_count": { "label": "Max executions", "desc": "Cumulative node executions in a single run" },
-      "max_loop_times": { "label": "Max loop iterations", "desc": "Iteration cap for loop nodes" },
-      "max_run_records": { "label": "Max run records", "desc": "How many historical runs are kept per workflow" },
-      "max_session_records": { "label": "Max session memory", "desc": "How many context records are kept in a session" },
-      "max_concurrency": { "label": "Max concurrency", "desc": "Concurrent members one flow segment / loop scope may run at once; this one has no \"unlimited\" - empty or -1 both fall back to the system value" }
+      "max_timeout": {
+        "label": "Max timeout (s)",
+        "desc": "Total run-time limit for a single run; it is terminated when reached"
+      },
+      "max_recursion_depth": {
+        "label": "Max recursion depth",
+        "desc": "How many levels deep function recursion and cross-flow calls may nest"
+      },
+      "max_node_count": {
+        "label": "Max nodes",
+        "desc": "Number of nodes allowed in one flow graph"
+      },
+      "max_exec_count": {
+        "label": "Max executions",
+        "desc": "Cumulative node executions in a single run"
+      },
+      "max_loop_times": {
+        "label": "Max loop iterations",
+        "desc": "Iteration cap for loop nodes"
+      },
+      "max_run_records": {
+        "label": "Max run records",
+        "desc": "How many historical runs are kept per workflow"
+      },
+      "max_session_records": {
+        "label": "Max session memory",
+        "desc": "How many context records are kept in a session"
+      },
+      "max_concurrency": {
+        "label": "Max concurrency",
+        "desc": "Concurrent members one flow segment / loop scope may run at once; this one has no \"unlimited\" - empty or -1 both fall back to the system value"
+      }
     },
     "agentFields": {
-      "max_iterations": { "label": "Max iterations", "desc": "Max rounds of think → call tool → think in one conversation" },
-      "max_call_depth": { "label": "Max call depth", "desc": "How deeply agents may call each other" },
-      "max_tools": { "label": "Max tools", "desc": "How many tools a single agent may bind" },
-      "max_output_bytes": { "label": "Max output bytes", "desc": "Truncation length for a single command or tool output" },
-      "max_run_records": { "label": "Max run records", "desc": "How many runs one agent keeps in its history; the oldest are trimmed beyond that" },
-      "max_session_records": { "label": "Max session memory", "desc": "How many memory records are kept per session; the oldest are trimmed beyond that" }
+      "max_iterations": {
+        "label": "Max iterations",
+        "desc": "Max rounds of think → call tool → think in one conversation"
+      },
+      "max_call_depth": {
+        "label": "Max call depth",
+        "desc": "How deeply agents may call each other"
+      },
+      "max_tools": {
+        "label": "Max tools",
+        "desc": "How many tools a single agent may bind"
+      },
+      "max_output_bytes": {
+        "label": "Max output bytes",
+        "desc": "Truncation length for a single command or tool output"
+      },
+      "max_run_records": {
+        "label": "Max run records",
+        "desc": "How many runs one agent keeps in its history; the oldest are trimmed beyond that"
+      },
+      "max_session_records": {
+        "label": "Max session memory",
+        "desc": "How many memory records are kept per session; the oldest are trimmed beyond that"
+      }
     },
     "quotaFields": {
-      "max_agents": { "label": "Max agents", "desc": "How many agents this tenant may create" },
-      "max_skills": { "label": "Max skills", "desc": "How many skills this tenant may create" },
-      "max_flows": { "label": "Max workflows", "desc": "How many workflows this tenant may create" },
-      "max_session_storage_bytes": { "label": "Max session storage (tenant default)", "desc": "Storage limit for one session workspace (MiB)" },
-      "max_user_sessions": { "label": "Max sessions per user (tenant default)", "desc": "How many sessions each user may own by default; agent and workflow sessions are counted separately, each getting this many" }
+      "max_agents": {
+        "label": "Max agents",
+        "desc": "How many agents this tenant may create"
+      },
+      "max_skills": {
+        "label": "Max skills",
+        "desc": "How many skills this tenant may create"
+      },
+      "max_flows": {
+        "label": "Max workflows",
+        "desc": "How many workflows this tenant may create"
+      },
+      "max_session_storage_bytes": {
+        "label": "Max session storage (tenant default)",
+        "desc": "Storage limit for one session workspace (MiB)"
+      },
+      "max_user_sessions": {
+        "label": "Max sessions per user (tenant default)",
+        "desc": "How many sessions each user may own by default; agent and workflow sessions are counted separately, each getting this many"
+      }
     },
     "userOverrides": {
       "sessions": {
@@ -170,11 +263,38 @@
       "saved": "Tenant quota saved and effective immediately",
       "saveFailed": "Failed to save",
       "fields": {
-        "max_agents": { "label": "Agents (count)", "short": "Agents" },
-        "max_skills": { "label": "Skills (count)", "short": "Skills" },
-        "max_flows": { "label": "Workflows (count)", "short": "Workflows" },
-        "max_session_storage_bytes": { "label": "Session storage cap (MiB)", "short": "Session storage" },
-        "max_user_sessions": { "label": "Sessions per user cap (each type, count)", "short": "Sessions" }
+        "max_agents": {
+          "label": "Agents (count)",
+          "short": "Agents"
+        },
+        "max_skills": {
+          "label": "Skills (count)",
+          "short": "Skills"
+        },
+        "max_flows": {
+          "label": "Workflows (count)",
+          "short": "Workflows"
+        },
+        "max_session_storage_bytes": {
+          "label": "Session storage cap (MiB)",
+          "short": "Session storage"
+        },
+        "max_user_sessions": {
+          "label": "Sessions per user cap (each type, count)",
+          "short": "Sessions"
+        },
+        "max_llm_tokens_daily": {
+          "label": "LLM tokens per day (tenant default)",
+          "short": "LLM daily"
+        },
+        "max_llm_tokens_monthly": {
+          "label": "LLM tokens per month (tenant default)",
+          "short": "LLM monthly"
+        },
+        "max_llm_rpm": {
+          "label": "LLM calls per minute (tenant default)",
+          "short": "LLM RPM"
+        }
       }
     },
     "configTable": {
@@ -337,6 +457,10 @@
       "storageLabel": "Session storage cap (MiB)",
       "sessionsPlaceholder": "Empty = follow tenant ({text}); -1 = unlimited",
       "storagePlaceholder": "Empty = follow tenant ({text}); -1 = unlimited",
+      "llmDailyLabel": "LLM tokens per day",
+      "llmMonthlyLabel": "LLM tokens per month",
+      "llmRpmLabel": "LLM calls per minute",
+      "llmPlaceholder": "Empty = follow tenant; -1 = unlimited",
       "quotaHint": "Cannot exceed the tenant cap: sessions {sessions} / storage {storage}. Leaving a field empty makes it follow the tenant; 0 means the user cannot create sessions or write files.",
       "unlimited": "Unlimited",
       "countUnit": "{n}",
@@ -591,6 +715,9 @@
       "providerPlaceholder": "Select an LLM provider",
       "gatewayModelId": "Gateway model ID",
       "gatewayModelName": "Gateway model name",
+      "inputPrice": "Input price (per 1M tokens)",
+      "outputPrice": "Output price (per 1M tokens)",
+      "priceHint": "Optional; cost is computed only when both prices are set. Prices can be edited even while the model is enabled.",
       "gatewayModelPlaceholder": "Model name registered in the gateway; it cannot be changed once enabled",
       "gatewayModelLocked": "The model is enabled, so its gateway model name is locked; disable it first to change the name",
       "modelLocked": "The model is enabled, so its fields are read-only; disable it first to edit. The default model can be switched straight from the list.",
@@ -652,6 +779,30 @@
     },
     "kwFlow": "workflow run limit config {key}",
     "kwAgent": "agent run limit config {key}",
-    "kwQuota": "tenant quota limit config {key}"
+    "kwQuota": "tenant quota limit config {key}",
+    "audit": {
+      "from": "From",
+      "to": "To",
+      "actionPlaceholder": "Action prefix (e.g. user.)",
+      "actorPlaceholder": "Actor id",
+      "statusPlaceholder": "Result",
+      "statusOk": "ok",
+      "statusError": "error",
+      "query": "Query",
+      "colTime": "Time",
+      "colActor": "Actor",
+      "colAction": "Action",
+      "colTarget": "Target",
+      "colStatus": "Result",
+      "colPath": "Request",
+      "empty": "No audit entries",
+      "total": "{n} entries",
+      "detailTitle": "Audit entry",
+      "schema": "Tenant schema",
+      "http": "HTTP",
+      "before": "Before",
+      "after": "After",
+      "loadFailed": "Failed to load the audit log"
+    }
   }
 }

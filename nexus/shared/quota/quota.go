@@ -33,6 +33,12 @@ type Limits struct {
 	MaxSessionStorageBytes int64
 	// MaxUserSessions is the number of sessions one user may own (over the limit, new ones are refused; old ones are not deleted).
 	MaxUserSessions int
+
+	// LLM usage limits (per tenant, overridden per user in user_quotas): -1 means unlimited.
+	// Zero is valid (blocks all LLM calls, e.g. pausing a user/tenant).
+	MaxLLMTokensDaily   int64
+	MaxLLMTokensMonthly int64
+	MaxLLMRPM           int
 }
 
 // fallback holds the code defaults (used when the table does not exist or has nothing configured).
@@ -63,6 +69,11 @@ var fallback = Limits{
 	MaxFlows:               100,
 	MaxSessionStorageBytes: 1 << 30, // 1 GiB per session workspace
 	MaxUserSessions:        200,     // sessions per user, counted per owner type
+	// LLM limits default to unlimited: existing tenants keep working until an administrator
+	// configures a ceiling (BYOK tenants pay their own provider bills).
+	MaxLLMTokensDaily:   -1,
+	MaxLLMTokensMonthly: -1,
+	MaxLLMRPM:           -1,
 }
 
 // row corresponds to one quota_configs row; NULL is expressed with the Null types.
@@ -72,6 +83,9 @@ type row struct {
 	MaxFlows               sql.NullInt32
 	MaxSessionStorageBytes sql.NullInt64
 	MaxUserSessions        sql.NullInt32
+	MaxLLMTokensDaily      sql.NullInt64
+	MaxLLMTokensMonthly    sql.NullInt64
+	MaxLLMRPM              sql.NullInt32
 }
 
 func tableName() string {
@@ -105,6 +119,18 @@ func Resolve(tenantID string) Limits {
 			pick(field(t, "MaxUserSessions"), field(s, "MaxUserSessions"), fallback.MaxUserSessions),
 			pick(sql.NullInt32{}, field(s, "MaxUserSessions"), fallback.MaxUserSessions),
 		),
+		MaxLLMTokensDaily: clampMax64(
+			pick64(field64(t, "MaxLLMTokensDaily"), field64(s, "MaxLLMTokensDaily"), fallback.MaxLLMTokensDaily),
+			pick64(sql.NullInt64{}, field64(s, "MaxLLMTokensDaily"), fallback.MaxLLMTokensDaily),
+		),
+		MaxLLMTokensMonthly: clampMax64(
+			pick64(field64(t, "MaxLLMTokensMonthly"), field64(s, "MaxLLMTokensMonthly"), fallback.MaxLLMTokensMonthly),
+			pick64(sql.NullInt64{}, field64(s, "MaxLLMTokensMonthly"), fallback.MaxLLMTokensMonthly),
+		),
+		MaxLLMRPM: clampMax(
+			pick(field(t, "MaxLLMRPM"), field(s, "MaxLLMRPM"), fallback.MaxLLMRPM),
+			pick(sql.NullInt32{}, field(s, "MaxLLMRPM"), fallback.MaxLLMRPM),
+		),
 	}
 }
 
@@ -121,10 +147,12 @@ func loadRow(tenantID string) (*row, error) {
 	}
 	var r row
 	err := db.DB.QueryRow(
-		`SELECT max_agents, max_skills, max_flows, max_session_storage_bytes, max_user_sessions
+		`SELECT max_agents, max_skills, max_flows, max_session_storage_bytes, max_user_sessions,
+		        max_llm_tokens_daily, max_llm_tokens_monthly, max_llm_rpm
 		   FROM `+tableName()+` WHERE tenant_id = $1`,
 		tenantID,
-	).Scan(&r.MaxAgents, &r.MaxSkills, &r.MaxFlows, &r.MaxSessionStorageBytes, &r.MaxUserSessions)
+	).Scan(&r.MaxAgents, &r.MaxSkills, &r.MaxFlows, &r.MaxSessionStorageBytes, &r.MaxUserSessions,
+		&r.MaxLLMTokensDaily, &r.MaxLLMTokensMonthly, &r.MaxLLMRPM)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -143,6 +171,9 @@ type Row struct {
 	MaxFlows               *int
 	MaxUserSessions        *int
 	MaxSessionStorageBytes *int64
+	MaxLLMTokensDaily      *int64
+	MaxLLMTokensMonthly    *int64
+	MaxLLMRPM              *int
 }
 
 // GetRow reads a tenant's raw quota row (an empty string = the system row); with no such row it returns an all-nil structure.
@@ -160,6 +191,9 @@ func GetRow(tenantID string) (*Row, error) {
 		MaxFlows:               nullIntPtr(r.MaxFlows),
 		MaxUserSessions:        nullIntPtr(r.MaxUserSessions),
 		MaxSessionStorageBytes: nullInt64Ptr(r.MaxSessionStorageBytes),
+		MaxLLMTokensDaily:      nullInt64Ptr(r.MaxLLMTokensDaily),
+		MaxLLMTokensMonthly:    nullInt64Ptr(r.MaxLLMTokensMonthly),
+		MaxLLMRPM:              nullIntPtr(r.MaxLLMRPM),
 	}, nil
 }
 
@@ -180,10 +214,12 @@ func SetRow(tenantID string, v *Row) error {
 	}
 	if _, err := tx.Exec(
 		`INSERT INTO `+tableName()+`
-		   (tenant_id, max_agents, max_skills, max_flows, max_session_storage_bytes, max_user_sessions)
-		 VALUES ($1,$2,$3,$4,$5,$6)`,
+		   (tenant_id, max_agents, max_skills, max_flows, max_session_storage_bytes, max_user_sessions,
+		    max_llm_tokens_daily, max_llm_tokens_monthly, max_llm_rpm)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
 		id, nilIfNil(v.MaxAgents), nilIfNil(v.MaxSkills), nilIfNil(v.MaxFlows),
-		nilIfNil64(v.MaxSessionStorageBytes), nilIfNil(v.MaxUserSessions)); err != nil {
+		nilIfNil64(v.MaxSessionStorageBytes), nilIfNil(v.MaxUserSessions),
+		nilIfNil64(v.MaxLLMTokensDaily), nilIfNil64(v.MaxLLMTokensMonthly), nilIfNil(v.MaxLLMRPM)); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -241,6 +277,8 @@ func field(r *row, name string) sql.NullInt32 {
 		return r.MaxFlows
 	case "MaxUserSessions":
 		return r.MaxUserSessions
+	case "MaxLLMRPM":
+		return r.MaxLLMRPM
 	}
 	return sql.NullInt32{}
 }
@@ -253,6 +291,10 @@ func field64(r *row, name string) sql.NullInt64 {
 	switch name {
 	case "MaxSessionStorageBytes":
 		return r.MaxSessionStorageBytes
+	case "MaxLLMTokensDaily":
+		return r.MaxLLMTokensDaily
+	case "MaxLLMTokensMonthly":
+		return r.MaxLLMTokensMonthly
 	}
 	return sql.NullInt64{}
 }
@@ -322,12 +364,18 @@ func clampMax64(v, ceiling int64) int64 {
 type UserQuota struct {
 	MaxSessions            sql.NullInt32
 	MaxSessionStorageBytes sql.NullInt64
+	MaxLLMTokensDaily      sql.NullInt64
+	MaxLLMTokensMonthly    sql.NullInt64
+	MaxLLMRPM              sql.NullInt32
 }
 
 // UserQuotaInput is the override input: nil = follow the tenant; when both are nil the override row is deleted.
 type UserQuotaInput struct {
 	MaxSessions            *int
 	MaxSessionStorageBytes *int64
+	MaxLLMTokensDaily      *int64
+	MaxLLMTokensMonthly    *int64
+	MaxLLMRPM              *int
 }
 
 // ResolveUserSessions returns a user's finally effective session count ceiling.
@@ -358,6 +406,36 @@ func ResolveUserSessionStorage(schema, userID string) int64 {
 	return clampMax64(q.MaxSessionStorageBytes.Int64, base)
 }
 
+// ResolveUserLLMQuota returns the effective LLM limits for a user: the tenant/system value is the
+// ceiling and a user_quotas row may tighten it (never loosen it); -1 means unlimited.
+func ResolveUserLLMQuota(schema, userID string) (daily, monthly int64, rpm int) {
+	lim := Resolve(schema)
+	daily, monthly, rpm = lim.MaxLLMTokensDaily, lim.MaxLLMTokensMonthly, lim.MaxLLMRPM
+	if userID == "" {
+		return
+	}
+	q, ok, err := loadUserQuota(schema, userID)
+	if err != nil || !ok {
+		return
+	}
+	if q.MaxLLMTokensDaily.Valid {
+		daily = clampMax64(q.MaxLLMTokensDaily.Int64, daily)
+	}
+	if q.MaxLLMTokensMonthly.Valid {
+		monthly = clampMax64(q.MaxLLMTokensMonthly.Int64, monthly)
+	}
+	if q.MaxLLMRPM.Valid {
+		rpm = clampMax(int(q.MaxLLMRPM.Int32), rpm)
+	}
+	return
+}
+
+// UserLLMTokensDailyCeiling / monthly / RPM return the tenant ceilings for user LLM quota overrides
+// (UI hints and backend validation).
+func UserLLMTokensDailyCeiling(schema string) int64   { return Resolve(schema).MaxLLMTokensDaily }
+func UserLLMTokensMonthlyCeiling(schema string) int64 { return Resolve(schema).MaxLLMTokensMonthly }
+func UserLLMRPMCeiling(schema string) int             { return Resolve(schema).MaxLLMRPM }
+
 // UserSessionsCeiling returns the hard ceiling for what this user may configure (= the tenant value), for UI hints and backend validation.
 func UserSessionsCeiling(schema string) int {
 	return Resolve(schema).MaxUserSessions
@@ -370,20 +448,26 @@ func UserSessionStorageCeiling(schema string) int64 {
 
 // SetUserQuota writes / clears a user's overrides (both nil = delete the row, back to following the tenant).
 func SetUserQuota(schema, userID string, in UserQuotaInput, updatedBy string) error {
-	if in.MaxSessions == nil && in.MaxSessionStorageBytes == nil {
+	if in.MaxSessions == nil && in.MaxSessionStorageBytes == nil &&
+		in.MaxLLMTokensDaily == nil && in.MaxLLMTokensMonthly == nil && in.MaxLLMRPM == nil {
 		_, err := db.DB.Exec(`DELETE FROM `+schema+`.user_quotas WHERE user_id = $1`, userID)
 		return err
 	}
 	_, err := db.DB.Exec(
 		`INSERT INTO `+schema+`.user_quotas
-		     (user_id, max_sessions, max_session_storage_bytes, updated_by, updated_at)
-		 VALUES ($1, $2, $3, $4, now())
+		     (user_id, max_sessions, max_session_storage_bytes,
+		      max_llm_tokens_daily, max_llm_tokens_monthly, max_llm_rpm, updated_by, updated_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, now())
 		 ON CONFLICT (user_id) DO UPDATE
 		    SET max_sessions              = EXCLUDED.max_sessions,
 		        max_session_storage_bytes = EXCLUDED.max_session_storage_bytes,
+		        max_llm_tokens_daily      = EXCLUDED.max_llm_tokens_daily,
+		        max_llm_tokens_monthly    = EXCLUDED.max_llm_tokens_monthly,
+		        max_llm_rpm               = EXCLUDED.max_llm_rpm,
 		        updated_by                = EXCLUDED.updated_by,
 		        updated_at                = now()`,
-		userID, in.MaxSessions, in.MaxSessionStorageBytes, nullUUID(updatedBy))
+		userID, in.MaxSessions, in.MaxSessionStorageBytes,
+		in.MaxLLMTokensDaily, in.MaxLLMTokensMonthly, in.MaxLLMRPM, nullUUID(updatedBy))
 	return err
 }
 
@@ -396,9 +480,11 @@ func loadUserQuota(schema, userID string) (*UserQuota, bool, error) {
 	}
 	var q UserQuota
 	err := db.DB.QueryRow(
-		`SELECT max_sessions, max_session_storage_bytes
+		`SELECT max_sessions, max_session_storage_bytes,
+		        max_llm_tokens_daily, max_llm_tokens_monthly, max_llm_rpm
 		   FROM `+schema+`.user_quotas WHERE user_id = $1`, userID,
-	).Scan(&q.MaxSessions, &q.MaxSessionStorageBytes)
+	).Scan(&q.MaxSessions, &q.MaxSessionStorageBytes,
+		&q.MaxLLMTokensDaily, &q.MaxLLMTokensMonthly, &q.MaxLLMRPM)
 	if err == sql.ErrNoRows {
 		return nil, false, nil
 	}

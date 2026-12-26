@@ -56,14 +56,16 @@ func CreateLLMModel(c *gin.Context) {
 	}
 
 	var req struct {
-		Name          string     `json:"name"`
-		ContextWindow xsql.Int   `json:"context_window"`
-		BaseParams    xsql.JSONB `json:"base_params"`
-		ProviderID    string     `json:"provider_id"`
-		GatewayModel  string     `json:"gateway_model"`
-		IsDefault     bool       `json:"is_default"`
-		ExtraParams   xsql.JSONB `json:"extra_params"`
-		Capabilities  xsql.JSONB `json:"capabilities"`
+		Name          string       `json:"name"`
+		ContextWindow xsql.Int     `json:"context_window"`
+		BaseParams    xsql.JSONB   `json:"base_params"`
+		ProviderID    string       `json:"provider_id"`
+		GatewayModel  string       `json:"gateway_model"`
+		IsDefault     bool         `json:"is_default"`
+		ExtraParams   xsql.JSONB   `json:"extra_params"`
+		Capabilities  xsql.JSONB   `json:"capabilities"`
+		InputPrice    xsql.Float64 `json:"input_price"`
+		OutputPrice   xsql.Float64 `json:"output_price"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		xhttp.ErrCode(c, "common.invalid_params", nil, "Invalid request body", "")
@@ -79,6 +81,8 @@ func CreateLLMModel(c *gin.Context) {
 		IsDefault:     xsql.Bool(req.IsDefault),
 		ExtraParams:   req.ExtraParams,
 		Capabilities:  req.Capabilities,
+		InputPrice:    req.InputPrice,
+		OutputPrice:   req.OutputPrice,
 	}
 
 	id, err := repo.Create(authInfo.(*auth.AuthInfo), &llmModel)
@@ -102,14 +106,16 @@ func UpdateLLMModel(c *gin.Context) {
 	id := c.Param("id")
 
 	var req struct {
-		Name          string     `json:"name"`
-		ContextWindow xsql.Int   `json:"context_window"`
-		BaseParams    xsql.JSONB `json:"base_params"`
-		ProviderID    string     `json:"provider_id"`
-		GatewayModel  string     `json:"gateway_model"`
-		IsDefault     bool       `json:"is_default"`
-		ExtraParams   xsql.JSONB `json:"extra_params"`
-		Capabilities  xsql.JSONB `json:"capabilities"`
+		Name          string       `json:"name"`
+		ContextWindow xsql.Int     `json:"context_window"`
+		BaseParams    xsql.JSONB   `json:"base_params"`
+		ProviderID    string       `json:"provider_id"`
+		GatewayModel  string       `json:"gateway_model"`
+		IsDefault     bool         `json:"is_default"`
+		ExtraParams   xsql.JSONB   `json:"extra_params"`
+		Capabilities  xsql.JSONB   `json:"capabilities"`
+		InputPrice    xsql.Float64 `json:"input_price"`
+		OutputPrice   xsql.Float64 `json:"output_price"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		xhttp.ErrCode(c, "common.invalid_params", nil, "Invalid request body", "")
@@ -145,6 +151,8 @@ func UpdateLLMModel(c *gin.Context) {
 		IsDefault:     xsql.Bool(req.IsDefault),
 		ExtraParams:   req.ExtraParams,
 		Capabilities:  req.Capabilities,
+		InputPrice:    req.InputPrice,
+		OutputPrice:   req.OutputPrice,
 	}
 
 	err = repo.Update(authInfo.(*auth.AuthInfo), id, &llmModel)
@@ -163,6 +171,8 @@ func UpdateLLMModel(c *gin.Context) {
 // sameExceptDefault reports whether the submitted fields match the stored row in everything but is_default.
 func sameExceptDefault(name string, contextWindow xsql.Int, providerID, gatewayModel string,
 	baseParams, extraParams, capabilities xsql.JSONB, existing *models.LLMModel) bool {
+	// Prices are deliberately excluded: they are only used by the usage meter for cost calculation and
+	// never go to the gateway, so they stay editable while the model is enabled.
 	return name == existing.Name &&
 		contextWindow == existing.ContextWindow &&
 		providerID == existing.ProviderID &&

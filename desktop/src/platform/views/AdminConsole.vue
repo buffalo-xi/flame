@@ -26,6 +26,7 @@
     />
     <AdminSystemView v-else-if="tab === 'system'" />
     <AdminRuntimeView v-else-if="tab === 'runtime'" />
+    <AdminAuditView v-else-if="tab === 'audit'" />
   </div>
 </template>
 
@@ -37,6 +38,7 @@ import AdminPluginsView from './AdminPluginsView.vue'
 import AdminUsersView from './AdminUsersView.vue'
 import AdminSystemView from './AdminSystemView.vue'
 import AdminRuntimeView from './AdminRuntimeView.vue'
+import AdminAuditView from './AdminAuditView.vue'
 
 defineProps({
   // 由 PlatformApp 的顶栏导航驱动：'tenants' | 'assets' | 'plugins' | 'users' | 'system' | 'runtime'

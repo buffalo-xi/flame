@@ -135,7 +135,7 @@ func (redisStore) Reset(_ context.Context, _ string, scopeKey string) error {
 //
 // The table lives in the tenant schema:
 //   {schema}.session_usage(scope_key text PRIMARY KEY, used_bytes bigint, verified_at timestamptz)
-// The DDL is in platform/sql/quota_storage.sql.
+// The DDL is in platform/sql/001_platform.sql.
 // A session usually has a single writer (the agent runs tools serially), so row-lock contention is not a concern.
 // ---------------------------------------------------------------------------
 

@@ -22,7 +22,8 @@
          costs one Redis read per tenant — letting both run behind a hidden tab was the whole reason to split them. -->
     <div class="rt-body">
       <PoolsTab v-if="active === 'pools'" @go-runs="active = 'runs'" />
-      <RunsTab v-else />
+      <RunsTab v-else-if="active === 'runs'" />
+      <LlmUsageTab v-else-if="active === 'llmUsage'" />
     </div>
   </div>
 </template>
@@ -33,6 +34,7 @@ import { useI18n } from 'vue-i18n'
 import HelpButton from '../../help/HelpButton.vue'
 import PoolsTab from './runtime/PoolsTab.vue'
 import RunsTab from './runtime/RunsTab.vue'
+import LlmUsageTab from './runtime/LlmUsageTab.vue'
 
 const { t } = useI18n()
 
@@ -41,7 +43,8 @@ const active = ref('pools')
 
 const tabs = computed(() => [
   { key: 'pools', label: t('platform.runtime.tabPools') },
-  { key: 'runs', label: t('platform.runtime.runsTitle') }
+  { key: 'runs', label: t('platform.runtime.runsTitle') },
+  { key: 'llmUsage', label: t('platform.runtime.tabLlmUsage') }
 ])
 </script>
 

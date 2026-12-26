@@ -11,6 +11,7 @@ import (
 	"flame/nexus/platform/auth"
 	tenantsrepo "flame/nexus/platform/repository/tenants"
 	"flame/nexus/shared/assetpack"
+	"flame/nexus/shared/audit"
 	"flame/nexus/shared/paths"
 	"flame/nexus/shared/repository/sharedassets"
 	"flame/tools/xhttp"
@@ -148,6 +149,34 @@ func GetAsset(c *gin.Context) {
 			v["allowlist"] = schemas
 		}
 	}
+	if offers, oerr := sharedassets.OffersByAsset(a.ID); oerr == nil && len(offers) > 0 {
+		list := make([]gin.H, 0, len(offers))
+		for i := range offers {
+			o := &offers[i]
+			item := gin.H{
+				"id":            o.ID,
+				"build":         o.Build,
+				"target_schema": o.TargetSchema,
+				"target_tenant": sharedassets.TenantDisplayName(o.TargetSchema),
+				"target_users":  o.TargetUsers,
+				"note":          o.Note,
+				"created_at":    o.CreatedAt,
+			}
+			if o.ReadAt.Valid {
+				item["read_at"] = o.ReadAt.Time
+			}
+			if o.ClaimedAt.Valid {
+				item["claimed_at"] = o.ClaimedAt.Time
+				item["claimed_by_name"] = o.ClaimedByName
+			}
+			if o.DismissedAt.Valid {
+				item["dismissed_at"] = o.DismissedAt.Time
+				item["dismissed_by_name"] = o.DismissedByName
+			}
+			list = append(list, item)
+		}
+		v["offers"] = list
+	}
 	xhttp.OkJSON(c, "Success", gin.H{"asset": v}, "")
 }
 
@@ -216,6 +245,11 @@ func ReviewAsset(c *gin.Context) {
 		xhttp.ErrCode(c, "common.internal", nil, "review: "+err.Error(), "")
 		return
 	}
+	audit.Record(c, audit.Entry{
+		Action: "asset.review", TargetType: "asset", TargetID: a.ID, TargetName: a.Name,
+		Before: map[string]any{"status": a.Status, "review_note": a.ReviewNote},
+		After:  map[string]any{"status": next, "review_note": strings.TrimSpace(req.Note)},
+	})
 	xhttp.OkJSON(c, "Success", gin.H{"id": a.ID, "status": next}, "")
 }
 
@@ -273,6 +307,16 @@ func SetAssetVisibility(c *gin.Context) {
 		xhttp.ErrCode(c, "asset.not_found", nil, "asset not found", "")
 		return
 	}
+	// A one-shot targeted share owns its visibility (allowlist = the target tenant); letting the
+	// platform widen it to "all" would turn a single recipient's offer into a public listing.
+	if locked, lerr := sharedassets.HasOfferForBuild(a.ID, a.Build); lerr != nil {
+		xhttp.ErrCode(c, "common.internal", nil, "check share offer: "+lerr.Error(), "")
+		return
+	} else if locked {
+		xhttp.ErrCode(c, "asset.visibility_locked", map[string]any{"id": a.ID},
+			"this listing is a one-shot targeted share; its visibility is fixed by the offer", "")
+		return
+	}
 
 	// Every tenant in the allow-list must really exist: writing a misspelled schema in means "it looks
 	// open, but nobody can install it"
@@ -292,10 +336,16 @@ func SetAssetVisibility(c *gin.Context) {
 		}
 	}
 
+	beforeSchemas, _ := sharedassets.VisibleSchemas(a.ID)
 	if err := sharedassets.SetVisibility(a.ID, vis, req.Schemas); err != nil {
 		xhttp.ErrCode(c, "common.internal", nil, "set visibility: "+err.Error(), "")
 		return
 	}
+	audit.Record(c, audit.Entry{
+		Action: "asset.visibility.set", TargetType: "asset", TargetID: a.ID, TargetName: a.Name,
+		Before: map[string]any{"visibility": a.Visibility, "schemas": beforeSchemas},
+		After:  map[string]any{"visibility": vis, "schemas": req.Schemas},
+	})
 	xhttp.OkJSON(c, "Success", gin.H{"visibility": vis, "schemas": req.Schemas}, "")
 }
 
@@ -385,6 +435,10 @@ func DeleteAsset(c *gin.Context) {
 		xhttp.ErrCode(c, "common.internal", nil, "delete failed: "+derr.Error(), "")
 		return
 	}
+	audit.Record(c, audit.Entry{
+		Action: "asset.delete", TargetType: "asset", TargetID: a.ID, TargetName: a.Name,
+		Before: map[string]any{"status": a.Status, "visibility": a.Visibility, "kind": a.Kind, "source_schema": a.SourceSchema},
+	})
 
 	if store, serr := tenantStorage(); serr != nil {
 		xlog.Error("[platform] asset %s deleted, but storage is unavailable so the snapshot was not cleaned: %v", a.ID, serr)

@@ -37,9 +37,10 @@ Sends one HTTP request, supporting JSON / form bodies and SSE streaming response
 | `http.headers` | — | `[]` | a **`[{key,value}]` array**, not an object; values support templates |
 | `http.params` | — | `[]` | appended to the query string; same array shape |
 | `http.body` | — | empty | templates supported |
-| `http.body_type` | — | `json` | `json` / `form`; only decides the default `Content-Type` |
+| `http.body_type` | — | `json` | `json` / `form` (the UI also offers `raw`); decides the default `Content-Type`. For `form` each key and value is rendered as a template first, then form-encoded, so templates work in values and `&` / `=` / spaces in the rendered value cannot break the body. The pairs come from `http.body_fields` when present, otherwise from `http.body` as raw `key=value` pairs joined by `&` (not pre-encoded) — in that raw text `&` is always the separator, so a literal `&` inside a value has to go through `http.body_fields`. `raw` (or any unknown value) sends the body as-is and sets no default `Content-Type` |
+| `http.body_fields` | — | — | `form` only; optional `[{key,value}]` array (same shape as `headers`), written by the UI. Takes precedence over `http.body`; each key and value is rendered as a template, then form-encoded. Keys / values are raw (not percent-encoded), so a literal `&` in a value stays part of the value |
 | `http.response_mode` | — | empty = automatic | when empty, decided by the response `Content-Type: text/event-stream`; may also force `complete` / `sse_stream` |
-| `http.timeout` | — | off | `{enabled, seconds}`; when off (or unset) there is no node-level timeout and the run limit applies |
+| `http.timeout` | — | off | `{enabled, seconds}`; when off (or unset) there is no node-level timeout and the run limit applies. The limit covers the whole exchange (including reading the response body or SSE stream), and reaching it reports `timeout` |
 | `http.handler` | — | — | post-processing script `{script, lang, timeout{enabled,seconds}}`; **`template` is not supported** |
 | `config.inputs` | — | — | source of template values |
 | `config.outputs` | recommended to write in full | filled in by the executor | the six fixed variables; it still runs if they are missing |
@@ -82,6 +83,17 @@ another tenant the target tenant's value fills it in.
 Do not put tokens or passwords directly into `headers` / `params` / `body` — they are cleared by key name when listing (the
 installer has to fill them in again), and carrying them across tenants is a leak.
 
+## Response limits and network rules
+
+- The kept response is capped at **50 MiB** in both modes: a complete body past that fails with `other`
+  (`response body exceeds …`), and an SSE stream whose collected event data passes it fails the same way. One SSE line
+  is limited to 10 MiB; a longer line fails the node with `other`.
+- A non-text response body (by `Content-Type`) is **base64-encoded** into `body`; there is no separate flag, so check the
+  response `headers` for the `Content-Type` when the value looks encoded.
+- **Link-local addresses** (`169.254.0.0/16`, `fe80::/10`, including the `169.254.169.254` cloud metadata endpoint) are
+  refused at dial time, for the initial host and every redirect alike. Private and loopback addresses stay reachable on
+  purpose — calling an internal service is a main use of the node (see `docs/design-highlights.md`, Known trade-offs).
+
 ## Common errors
 
 - `url is required` — `url` is missing (or renders empty).
@@ -90,6 +102,8 @@ installer has to fill them in again), and carrying them across tenants is a leak
 - `connection` / `timeout` — a network failure, a name that does not resolve, or a timeout. A bad host is reported as
   `host not found: <host>` within a few seconds (resolution and dial have their own limits, they do not wait for the node
   timeout). To retry either one, list both codes in `on_error.retry.codes`.
+- `failed to render the headers template for "…"` / `params template` — a template in a header or param value failed to
+  render (`config`). It is an error, not a silent fallback to the literal text.
 - Downstream cannot get `body` in an SSE scenario — when streaming, the payload is in `sse_events` and `body` is a fixed
   empty string.
 

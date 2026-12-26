@@ -151,6 +151,15 @@
             <el-input v-model="quotaForm.storageMiB"
                       :placeholder="t('settings.users.storagePlaceholder', { text: quotaDefaults.storageText })" />
           </el-form-item>
+          <el-form-item :label="t('settings.users.llmDailyLabel')">
+            <el-input v-model="quotaForm.llmDaily" :placeholder="t('settings.users.llmPlaceholder')" />
+          </el-form-item>
+          <el-form-item :label="t('settings.users.llmMonthlyLabel')">
+            <el-input v-model="quotaForm.llmMonthly" :placeholder="t('settings.users.llmPlaceholder')" />
+          </el-form-item>
+          <el-form-item :label="t('settings.users.llmRpmLabel')">
+            <el-input v-model="quotaForm.llmRpm" :placeholder="t('settings.users.llmPlaceholder')" />
+          </el-form-item>
         </template>
         <div class="quota-hint">
           {{ t('settings.users.quotaHint', { sessions: quotaDefaults.sessionsText, storage: quotaDefaults.storageText }) }}
@@ -241,14 +250,16 @@ const quotaStorageText = (row) =>
 const quotaVisible = ref(false)
 const quotaSaving = ref(false)
 const quotaTarget = ref(null)
-const quotaForm = ref({ mode: 'follow', sessions: '', storageMiB: '' })
+const quotaForm = ref({ mode: 'follow', sessions: '', storageMiB: '', llmDaily: '', llmMonthly: '', llmRpm: '' })
 
 const openQuotaDialog = (row) => {
   if (isPrimaryRow(row)) {
     return ElMessage.warning(t('settings.users.primaryQuotaOnly'))
   }
   quotaTarget.value = row
-  const hasOverride = row.max_sessions != null || row.max_session_storage_bytes != null
+  const hasOverride = row.max_sessions != null || row.max_session_storage_bytes != null ||
+    row.max_llm_tokens_daily != null || row.max_llm_tokens_monthly != null || row.max_llm_rpm != null
+  const numText = (v) => (v == null ? '' : String(v))
   quotaForm.value = {
     mode: hasOverride ? 'custom' : 'follow',
     sessions: row.max_sessions == null ? '' : String(row.max_sessions),
@@ -258,6 +269,9 @@ const openQuotaDialog = (row) => {
         : row.max_session_storage_bytes === -1
           ? '-1'
           : String(Math.round(row.max_session_storage_bytes / MIB)),
+    llmDaily: numText(row.max_llm_tokens_daily),
+    llmMonthly: numText(row.max_llm_tokens_monthly),
+    llmRpm: numText(row.max_llm_rpm),
   }
   quotaVisible.value = true
 }
@@ -266,12 +280,24 @@ const openQuotaDialog = (row) => {
 const saveQuota = async () => {
   const row = quotaTarget.value
   if (!row) return
-  const body = { max_sessions: null, max_session_storage_bytes: null }
+  const body = {
+    max_sessions: null, max_session_storage_bytes: null,
+    max_llm_tokens_daily: null, max_llm_tokens_monthly: null, max_llm_rpm: null
+  }
   if (quotaForm.value.mode === 'custom') {
     const sRaw = String(quotaForm.value.sessions ?? '').trim()
     const mRaw = String(quotaForm.value.storageMiB ?? '').trim()
-    if (sRaw === '' && mRaw === '') {
+    const lRaw = String(quotaForm.value.llmDaily ?? '').trim()
+    const mmRaw = String(quotaForm.value.llmMonthly ?? '').trim()
+    const rRaw = String(quotaForm.value.llmRpm ?? '').trim()
+    if (sRaw === '' && mRaw === '' && lRaw === '' && mmRaw === '' && rRaw === '') {
       return ElMessage.warning(t('settings.users.customAtLeastOne'))
+    }
+    for (const [field, raw] of [['max_llm_tokens_daily', lRaw], ['max_llm_tokens_monthly', mmRaw], ['max_llm_rpm', rRaw]]) {
+      if (raw === '') continue
+      const n = Number(raw)
+      if (!Number.isInteger(n) || n < -1) return ElMessage.warning(t('settings.quota.invalidInt'))
+      body[field] = n
     }
     if (sRaw !== '') {
       const n = Number(sRaw)

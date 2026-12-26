@@ -26,7 +26,7 @@ type FlowLimits struct {
 // falls back).
 //
 // The numbers are the "no one configured this tenant" values, not the smallest allowed ones: a tenant must be able to run
-// an ordinary workflow out of the box. The run counters match the system row in zz_limit_defaults.sql (3000 / 3000) - a
+// an ordinary workflow out of the box. The run counters match the system row in 002_seed.sql (3000 / 3000) - a
 // fallback an order of magnitude lower makes an unconfigured environment behave differently from a configured one, and the
 // difference only shows up as a mysterious "exceeded max exec count". max_loop_times is pinned to max_exec_count: every
 // iteration records a node execution, so a larger loop ceiling could never be reached and would only look generous.

@@ -13,7 +13,7 @@
 > | 表读写 | `shared/repository/sharedassets` |
 > | 租户侧接口 | `admin/share`（`/admin/share/*`） |
 > | 平台侧接口 | `platform/handler/assets.go`（`/platform/assets/*`） |
-> | 建表 | `platform/sql/shared_assets.sql`（**需先执行**，否则上述接口报缺表） |
+> | 建表 | `platform/sql/001_platform.sql` + `002_seed.sql`（平台基线，按文件名顺序先于服务执行） |
 >
 > `kind` 支持 `skill` / `custom_tool` / `agent`。智能体的装法见 §7 第 4 步：
 > 技能按**名字**重绑、工具授权按 `ref` 重建、三个开关（`is_supervisor` 等）按包设置、
@@ -73,19 +73,20 @@ P0 规则：
 
 ## 4. 数据模型
 
-建表脚本：`nexus/platform/sql/shared_assets.sql`（幂等，风格对齐 `platform/sql/platform.sql`）。三张表：
+建表脚本：`nexus/platform/sql/001_platform.sql`（平台基线，种子数据在 `002_seed.sql`）。四张表：
 
 | 表 | 作用 |
 |---|---|
 | `platform.shared_assets` | 一行 = 一个已上架快照（`payload` 实体行快照 + `manifest` 依赖与文件清单 + 上架人） |
 | `platform.shared_asset_tenants` | 可见范围 allowlist（仅 `visibility='allowlist'` 时读；有行 = 允许） |
 | `platform.shared_asset_installs` | 谁从哪个版本装过（P1「上游有新的快照」的依据） |
+| `platform.shared_asset_offers` | 一次性定向分享：一行 = 把某个快照定向提供（offer）给某租户/某用户（`claimed_at` 即是否已被领取） |
 
 关键口径：
 
 - **文件内容不进 DB**，只在 `manifest.files` 里放清单（path / size / sha256）。
 - 同名重复上架 = 覆盖同一行并 `build + 1`，新快照写新目录 `platform-assets/<id>/<newver>/`，旧版本目录保留（回滚与审计用）。
-- `status`：`draft`（保存未提交）/ `pending`（待审）/ `listed` / `rejected` / `delisted`。租户侧只能 `pending ⇄ draft`（撤回），其余只能平台改。
+- `status`：`draft`（保存未提交）/ `pending`（待审）/ `listed` / `rejected` / `delisted`。租户侧可以 `pending ⇄ draft`（撤回），也可以把自己本地上架的 `listed` 下架为 `delisted`（`POST /admin/share/mine/:id/delist`）；审核通过 / 驳回以及下架别人的资产仍只能平台改。
 - 上架人是**租户侧账号**（`{schema}.users`），不是平台用户；平台审核人是 `reviewed_by`（`platform.users`）。两者不可混用。
 
 ### 上架人字段
@@ -148,6 +149,19 @@ P0 规则：
 - 重新上架同样按策略走：免审直接 `listed` 且版本 +1；
 - 只影响「上架」，**不影响「从远端拉取」**——后者看 `peer_servers.install_policy`，两码事；
 - 读不到策略时按「必须审核」处理（fail closed），改回必须审核不追溯已上架内容。
+
+### 一次性定向分享（offers）
+
+上架也可以是一次**定向分享**（`POST /admin/share/listings` 额外带 `mode:'targeted'`、`target_schema`、可选的 `target_users` 用户 id 数组、`note`）：
+
+- 目标必须是除自己以外、处于 active 的已注册租户；`target_users` 中的每个 id（可选、可多个；旧的单个 `target_user` 登录名仍兼容）必须是该租户中处于 active 的管理用户，以 `{id, name}`（展示名快照）存进 `target_users` jsonb；空数组表示全租户（目标租户所有管理用户都能在「收到的分享」看到），否则只有列出的用户能看到。两个下拉的数据来自 `GET /admin/share/target-tenants` 与 `GET /admin/share/target-tenants/:schema/users`；
+- 资产以 `visibility='allowlist'`（白名单只有目标租户）写入，并写一行 `platform.shared_asset_offers`（`source_schema`、`target_schema`、`target_users`、`note`、`build`）。审核策略照旧：要求审核的发送方仍然先进 `pending`；
+- 目标租户的管理用户能在本地市场看到该资产；在「收到的分享」（`GET /admin/share/offers`、`POST /admin/share/offers/:id/read`）里，`target_users` 为空的全租户分享所有管理用户都能看到，指定了用户的分享只有被指定的用户能看到。其它租户看不到；
+- 安装即领取（`sharedassets.ClaimOffer`）：同一事务里锁定分享行并写 `claimed_at/claimed_by`，同时把资产行置为 `delisted`。并发安装只有一个能成功；安装失败（同名冲突还在等确认覆盖、存储错误等）会把分享恢复为可领取、资产恢复为 `listed`；
+- 领取成功后资产从市场下架，但资产行、快照、白名单和安装记录作为历史保留。重新上架会产生新的 `build` 和新的分享；以普通市场上架重新上架会清掉定向白名单；
+- 发送方可以撤回**尚未被领取**的分享（`POST /admin/share/mine/:id/delist`）：和 `ClaimOffer` 锁同一行 offer，再把资产置为 `delisted`；已被领取的拒绝撤回。普通市场上架走同一接口（没有 offer 行）：`sharedassets.DelistListing` 按当前 build 条件更新为 `delisted`；已安装的副本和安装记录保留，重新上架仍按审核策略走；
+- 接收方可以删除任意收到的分享消息（`DELETE /admin/share/offers/:id`）。删除仍可领取的 offer 时，同一事务里写 `dismissed_at/by/name` 和 `hidden_at` 并把资产置为 `delisted`（和 `ClaimOffer` / `CancelOffer` 锁同一行 offer），发送方会看到「对方已删除」（`dismissed` 状态，含谁、什么时候），过期页面再安装返回 `asset.offer_unavailable`；删除已领取或已失效的消息只写 `hidden_at`，安装记录和发送方的 `claimed` / `unavailable` 状态不变；`GET /admin/share/offers` 不返回 `hidden_at` 的行；
+- 平台不能修改定向分享快照的可见范围（`asset.visibility_locked`），审核详情里会列出分享记录。
 
 ## 6. 审核（平台侧）
 
@@ -232,6 +246,7 @@ P0 规则：
 | POST | `/admin/share/listings` | 上架 `{kind, ref}` |
 | GET | `/admin/share/mine` | 我上架的（含状态、驳回原因） |
 | POST | `/admin/share/mine/:id/withdraw` | 撤回（pending→draft）或删除 draft |
+| POST | `/admin/share/mine/:id/delist` | 下架本租户自己已上架的资产（普通上架或未领取的定向分享）；已安装副本与安装记录保留 |
 | POST | `/admin/share/install` | 安装 |
 | GET | `/admin/share/installs` | 已安装记录（含「有新版本」标记） |
 

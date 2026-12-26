@@ -12,7 +12,7 @@
 // demand, and max_run_records / max_session_records = -1 let the run log (agent_run_records) and the session memory
 // (session_records) grow until the disk fills.
 // The write entry points therefore refuse -1 outright (see the CHECK constraints in
-// nexus/platform/sql/agent_configs.sql), and
+// nexus/platform/sql/001_platform.sql), and
 // this package normalises <= 0 into the fallback, so a weird value cannot be written by editing the database directly
 // and bypassing the API.
 //
@@ -61,14 +61,14 @@ type Limits struct {
 //	                    carries 20 resident (required) tools and the shipped groups add 72 more (flow-admin alone is
 //	                    20), so 92 can be bound in one run - at 30 the flow group was truncated before read_flow /
 //	                    run_flow / validate_flow, i.e. the tools the skill is used for. 200 matches the seeded system
-//	                    row (platform/sql/zz_limit_defaults.sql) and leaves room for the next groups without another
+//	                    row (platform/sql/002_seed.sql) and leaves room for the next groups without another
 //	                    edit; the cap is a safety net - what actually costs is the schema context a run activates.
 //	max_output_bytes 64 KiB  already about 16k tokens for one record, and it is a quarter of the 256 KB session-history
 //	                    budget, so a single truncation cannot swallow the conversation.
 //	max_run_records 100 / max_session_records 50  match the flow side, so the two owner types agree on one order of
 //	                    magnitude instead of the old 10000 / 100 under the same name.
 //
-// The upper bounds a tenant may reach are the system row's job (see platform/sql/agent_configs.sql); these numbers are
+// The upper bounds a tenant may reach are the system row's job (see platform/sql/001_platform.sql); these numbers are
 // the floor a fresh tenant inherits.
 var fallback = Limits{
 	MaxIterations:     40,

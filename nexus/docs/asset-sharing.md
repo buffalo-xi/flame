@@ -14,7 +14,7 @@
 > | Table access | `shared/repository/sharedassets` |
 > | Tenant-side API | `admin/share` (`/admin/share/*`) |
 > | Platform-side API | `platform/handler/assets.go` (`/platform/assets/*`) |
-> | DDL | `platform/sql/shared_assets.sql` (**must be executed first**, otherwise those endpoints report a missing table) |
+> | DDL | `platform/sql/001_platform.sql` + `002_seed.sql` (the platform baseline; applied in filename order before the service starts) |
 >
 > `kind` supports `skill` / `custom_tool` / `agent`. How an agent is installed is in §7 step 4: skills are rebound **by name**,
 > tool grants are rebuilt by `ref`, the three switches (`is_supervisor` etc.) follow the package, and `agent_relations` are not
@@ -87,13 +87,14 @@ P0 rules:
 
 ## 4. Data model
 
-DDL: `nexus/platform/sql/shared_assets.sql` (idempotent, styled after `platform/sql/platform.sql`). Three tables:
+DDL: `nexus/platform/sql/001_platform.sql` (platform baseline: schema + seed in `002_seed.sql`). Four tables:
 
 | Table | Purpose |
 |---|---|
 | `platform.shared_assets` | one row = one listed snapshot (`payload` entity row snapshot + `manifest` dependencies and file list + who listed it) |
 | `platform.shared_asset_tenants` | visibility allowlist (read only when `visibility='allowlist'`; a row = allowed) |
 | `platform.shared_asset_installs` | who installed which version (the basis of P1's "upstream has a newer snapshot") |
+| `platform.shared_asset_offers` | one-shot targeted shares: one row = one offer of a snapshot to one tenant/user (`claimed_at` is the one-time claim) |
 
 Key conventions:
 
@@ -101,7 +102,8 @@ Key conventions:
 - listing the same name again = overwrite the same row with `build + 1`, the new snapshot goes to a new directory
   `platform-assets/<id>/<newver>/`, and the old version directory is kept (for rollback and audit);
 - `status`: `draft` (saved, not submitted) / `pending` (awaiting review) / `listed` / `rejected` / `delisted`. The tenant side
-  can only do `pending ⇄ draft` (withdraw); everything else is platform-only;
+  can do `pending ⇄ draft` (withdraw) and `listed → delisted` for its own locally listed rows (`POST /admin/share/mine/:id/delist`);
+  approve / reject and delisting other rows stay platform-only;
 - the lister is a **tenant-side account** (`{schema}.users`), not a platform user; the platform reviewer is `reviewed_by`
   (`platform.users`). The two must not be mixed.
 
@@ -178,6 +180,45 @@ UI: platform "local market → listing policy".
   thing;
 - when the policy cannot be read, treat it as "review required" (fail closed); switching back to review required does not
   retroactively affect already-listed content.
+
+### One-shot targeted shares (offers)
+
+A listing can instead be a **targeted share** (`POST /admin/share/listings` adds `mode:'targeted'`,
+`target_schema`, optional `target_users` array of user ids, `note`):
+
+- the target must be an active registered tenant other than the sender; each `target_users` id (optional,
+  multiple; the legacy single `target_user` login name is still accepted) must be an active management user
+  of that tenant and is stored as `{id, name}` (display-name snapshot) in `target_users` jsonb; an empty
+  array means tenant-wide (every management user of the target tenant sees the offer in "Received shares"),
+  otherwise only the listed users do — the option lists come from `GET /admin/share/target-tenants` and
+  `GET /admin/share/target-tenants/:schema/users`;
+- the asset is written with `visibility='allowlist'` and exactly that target tenant, plus one
+  `platform.shared_asset_offers` row (`source_schema`, `target_schema`, `target_users`, `note`, `build`).
+  Listing policy applies unchanged: a review-required sender still goes to `pending` first;
+- the target tenant's management users see the asset in the local market; in **Received shares**
+  (`GET /admin/share/offers`, `POST /admin/share/offers/:id/read`) tenant-wide offers (empty `target_users`)
+  are visible to every management user of the tenant while offers naming users are visible only to those
+  users. Other tenants never see it;
+- install is the claim (`sharedassets.ClaimOffer`): in one transaction the offer row is locked and
+  marked `claimed_at/claimed_by`, and the asset row is flipped to `delisted`. Two concurrent installs
+  cannot both win; a failed install (a name clash waiting for overwrite confirmation, storage error)
+  restores the offer to claimable and the asset to `listed`;
+- after a successful claim the asset leaves the market, while the asset row, snapshot, allowlist and
+  install record stay as history. Re-listing creates a new `build` and a new offer; re-listing as a
+  market asset clears the target-only allowlist;
+- the sender may cancel an **unclaimed** share (`POST /admin/share/mine/:id/delist`), which locks the
+  same offer row as `ClaimOffer` and flips the asset to `delisted`; a claimed share is refused. Ordinary
+  market listings use the same endpoint (no offer row): `sharedassets.DelistListing` conditionally flips the
+  current listed snapshot to `delisted`; installed copies and install records stay, and re-listing goes
+  through the normal review policy again;
+- the recipient may delete any received share message (`DELETE /admin/share/offers/:id`). Deleting a
+  still-claimable offer sets `dismissed_at/by/name` and `hidden_at` and delists the asset in the same
+  transaction (same offer-row lock as `ClaimOffer` / `CancelOffer`), so the sender sees the dismissal
+  (`dismissed` state, sender UI shows who + when) and a stale install is refused (`asset.offer_unavailable`);
+  deleting a claimed or already-unavailable message only sets `hidden_at` — the install record and the
+  sender's `claimed` / `unavailable` state stay untouched; `GET /admin/share/offers` hides `hidden_at` rows;
+- the platform cannot edit the visibility of a snapshot that is an offer (`asset.visibility_locked`), and
+  the review detail lists the offers.
 
 ## 6. Review (platform side)
 
@@ -279,6 +320,7 @@ Tenant side (`nexus/admin/assets/`, prefix `/admin/share`):
 | POST | `/admin/share/listings` | list `{kind, ref}` |
 | GET | `/admin/share/mine` | what I listed (with status and rejection reason) |
 | POST | `/admin/share/mine/:id/withdraw` | withdraw (pending→draft) or delete a draft |
+| POST | `/admin/share/mine/:id/delist` | delist one of this tenant's own listed assets (ordinary listing or unclaimed targeted share); installed copies and install records stay |
 | POST | `/admin/share/install` | install |
 | GET | `/admin/share/installs` | install records (including the "newer version available" flag) |
 

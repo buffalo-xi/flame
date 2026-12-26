@@ -83,7 +83,7 @@ func (r *PostgresRepository) ListFlowVersions(authInfo *auth.AuthInfo, flowID st
 //
 // The version number is taken as last_version+1 under a row lock: two concurrent releases queue up instead of computing
 // the same number, and a pruned row never hands its number to different content later (see FlowVersionState and
-// entity_version_counter.sql for why max+1 was not enough). Historical versions only have is_current set to false;
+// the platform baseline for why max+1 was not enough). Historical versions only have is_current set to false;
 // their content is untouched.
 func (r *PostgresRepository) ReleaseFlowVersion(authInfo *auth.AuthInfo, flowID, note string) (*FlowVersion, error) {
 	tx, err := db.DB.Begin()

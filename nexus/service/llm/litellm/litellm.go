@@ -167,8 +167,34 @@ type chatToolCall struct {
 	} `json:"function"`
 }
 
+type chatUsage struct {
+	PromptTokens     int `json:"prompt_tokens"`
+	CompletionTokens int `json:"completion_tokens"`
+	TotalTokens      int `json:"total_tokens"`
+}
+
+func toGatewayUsage(u *chatUsage) *gateway.Usage {
+	if u == nil {
+		return nil
+	}
+	total := u.TotalTokens
+	if total == 0 {
+		total = u.PromptTokens + u.CompletionTokens
+	}
+	if u.PromptTokens == 0 && u.CompletionTokens == 0 && total == 0 {
+		return nil
+	}
+	return &gateway.Usage{
+		PromptTokens:     u.PromptTokens,
+		CompletionTokens: u.CompletionTokens,
+		TotalTokens:      total,
+		Source:           "provider",
+	}
+}
+
 type chatResponse struct {
 	Choices []chatChoice `json:"choices"`
+	Usage   *chatUsage   `json:"usage,omitempty"`
 }
 
 // ---- chat/completions SSE streaming response ----
@@ -187,6 +213,7 @@ type streamChoice struct {
 
 type streamChunk struct {
 	Choices []streamChoice `json:"choices"`
+	Usage   *chatUsage     `json:"usage,omitempty"`
 }
 
 // ---- interface implementation ----
@@ -696,6 +723,8 @@ func (g *ProxyGateway) readSSEStream(body io.ReadCloser, ch chan<- gateway.Strea
 	var acc strings.Builder
 	emitted := 0
 	inDSML := false
+	finished := false
+	var usage *gateway.Usage
 
 	// pushContent accumulates a text increment and pushes as much of the "certainly marker-free" part as
 	// possible right away.
@@ -747,8 +776,14 @@ func (g *ProxyGateway) readSSEStream(body io.ReadCloser, ch chan<- gateway.Strea
 		}
 		data := strings.TrimPrefix(line, "data: ")
 		if data == "[DONE]" {
-			if calls := flushTail(); len(calls) > 0 {
-				ch <- gateway.StreamChunk{ToolCalls: calls}
+			if !finished {
+				if calls := flushTail(); len(calls) > 0 {
+					ch <- gateway.StreamChunk{ToolCalls: calls}
+				}
+				finished = true
+			}
+			if usage != nil {
+				ch <- gateway.StreamChunk{Usage: usage}
 			}
 			ch <- gateway.StreamChunk{Done: true}
 			return
@@ -759,8 +794,14 @@ func (g *ProxyGateway) readSSEStream(body io.ReadCloser, ch chan<- gateway.Strea
 			ch <- gateway.StreamChunk{Error: fmt.Errorf("unmarshal stream chunk: %w", err)}
 			return
 		}
+		if u := toGatewayUsage(chunk.Usage); u != nil {
+			usage = u
+		}
 
 		for _, choice := range chunk.Choices {
+			if finished {
+				continue
+			}
 			// Handle the content (including the delayed push of |DSML| markers).
 			pushContent(choice.Delta.Content)
 			// Handle the reasoning content.
@@ -826,8 +867,9 @@ func (g *ProxyGateway) readSSEStream(body io.ReadCloser, ch chan<- gateway.Strea
 				if len(calls) > 0 {
 					ch <- gateway.StreamChunk{ToolCalls: calls}
 				}
-				ch <- gateway.StreamChunk{Done: true}
-				return
+				// Do not finish here: with stream_options.include_usage the upstream sends a
+				// separate trailing chunk carrying `usage` (empty choices) after finish_reason.
+				finished = true
 			}
 		}
 	}
@@ -837,8 +879,13 @@ func (g *ProxyGateway) readSSEStream(body io.ReadCloser, ch chan<- gateway.Strea
 		return
 	}
 	// The stream ended normally without a [DONE].
-	if calls := flushTail(); len(calls) > 0 {
-		ch <- gateway.StreamChunk{ToolCalls: calls}
+	if !finished {
+		if calls := flushTail(); len(calls) > 0 {
+			ch <- gateway.StreamChunk{ToolCalls: calls}
+		}
+	}
+	if usage != nil {
+		ch <- gateway.StreamChunk{Usage: usage}
 	}
 	ch <- gateway.StreamChunk{Done: true}
 }
@@ -909,6 +956,7 @@ func (g *ProxyGateway) Generate(ctx context.Context, model gateway.ModelInput, m
 			response.ToolCalls = append(response.ToolCalls, dsmlCalls...)
 		}
 	}
+	response.Usage = toGatewayUsage(result.Usage)
 
 	return response, nil
 }
@@ -920,6 +968,10 @@ func (g *ProxyGateway) buildChatRequest(model gateway.ModelInput, messages []gat
 		"model":    model.GatewayModel,
 		"messages": messages,
 		"stream":   stream,
+	}
+	if stream {
+		// Ask OpenAI-compatible upstreams / LiteLLM to send token usage in the final chunk.
+		req["stream_options"] = map[string]any{"include_usage": true}
 	}
 
 	// Optional parameters.

@@ -32,6 +32,9 @@ image=""
 dir=""
 check_only=0
 dev_nodes=1
+# Where nsjail lives on the host: read by the setuid probe (lib.sh nsjail_unprivileged). The default matches the
+# sandboxd.yaml template; override with NSJAIL_BIN when the binary was installed elsewhere.
+nsjail_bin=${NSJAIL_BIN:-/usr/local/bin/nsjail}
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -44,6 +47,10 @@ while [ $# -gt 0 ]; do
         *) die "unknown argument: $1" ;;
     esac
 done
+
+# nsjail needs a real Linux kernel (cgroups + namespaces). WSL1 is only a syscall translation layer without either;
+# among WSL hosts only WSL2 is supported (same rule as install.sh).
+wsl1 && die "WSL1 is not supported: nsjail needs a real Linux kernel (use WSL2 or a native Linux host)"
 
 # The host's env file is the default source of the tag and the namespace, so nobody repeats what the machine already
 # knows. It is not required: a build machine may export the two variables, and --tag overrides both.
@@ -103,6 +110,18 @@ verify() {
         note "lua5.4 present but /usr/local/bin/lua is not a link (the image's contract is the link)"
     else
         bad "no lua in $t"
+    fi
+
+    if nsjail_unprivileged "$nsjail_bin"; then
+        # WSL2 / nosuid: nsjail runs in an unprivileged user namespace (uid 0 maps to host uid 1000) and creates its
+        # mount targets inside the rootfs root, so that one directory must be group 1000 and group-writable.
+        if rootfs_perm_ok "$t"; then
+            ok "nsjail runs without setuid here: rootfs root is group $FLAME_ROOTFS_GID with group rwx"
+        else
+            bad "nsjail runs without setuid here (WSL2/nosuid) but rootfs root is group $(stat -c %g "$t" 2>/dev/null || echo ?) mode $(stat -c %a "$t" 2>/dev/null || echo ?), want group $FLAME_ROOTFS_GID and group rwx (fix an existing tree: sudo chgrp $FLAME_ROOTFS_GID $t && sudo chmod 775 $t)"
+        fi
+    else
+        ok "setuid works here: rootfs root needs only root-owned 0755 (no group write)"
     fi
 
     if [ "$dev_nodes" -eq 0 ]; then
@@ -176,6 +195,19 @@ if [ "$dev_nodes" -eq 1 ]; then
         note "on a production host, re-run this script as root instead"
         dev_nodes=0
     fi
+fi
+
+# Two host shapes (lib.sh nsjail_unprivileged). A setuid nsjail runs as root and needs only the usual root:root 0755;
+# on WSL2 / nosuid it falls back to an unprivileged user namespace and creates mount targets inside the rootfs root
+# as uid 1000, so that one directory has to be group 1000 and group-writable. Pinned on every export - the tar's own
+# metadata and a root umask are not trustworthy - so a new tag cannot be exported without what its host needs.
+if nsjail_unprivileged "$nsjail_bin"; then
+    log "nsjail runs without setuid here: setting rootfs root to group $FLAME_ROOTFS_GID, mode 775"
+    rootfs_fix_perm "$target"
+else
+    log "setuid works here: setting rootfs root to root:root, mode 755"
+    chown root:root "$target"
+    chmod 0755 "$target"
 fi
 
 log "verifying $target"

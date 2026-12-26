@@ -81,7 +81,7 @@ func GetSystemFlowConfigs(c *gin.Context) {
 }
 
 // UpdateSystemFlowConfigs PUT /platform/system/flowconfigs
-// Writes the tenant_id = '' row. There is **no "must not exceed the parent" check** here (it is the top level); only the
+// Writes the tenant_id = ” row. There is **no "must not exceed the parent" check** here (it is the top level); only the
 // validity of the values is checked.
 func UpdateSystemFlowConfigs(c *gin.Context) {
 	var req updateFlowConfigsRequest
@@ -140,6 +140,9 @@ func GetSystemQuota(c *gin.Context) {
 			"max_flows":                 row.MaxFlows,
 			"max_session_storage_bytes": row.MaxSessionStorageBytes,
 			"max_user_sessions":         row.MaxUserSessions,
+			"max_llm_tokens_daily":      row.MaxLLMTokensDaily,
+			"max_llm_tokens_monthly":    row.MaxLLMTokensMonthly,
+			"max_llm_rpm":               row.MaxLLMRPM,
 		},
 		"fallback": gin.H{
 			"max_agents":                fb.MaxAgents,
@@ -147,6 +150,9 @@ func GetSystemQuota(c *gin.Context) {
 			"max_flows":                 fb.MaxFlows,
 			"max_session_storage_bytes": fb.MaxSessionStorageBytes,
 			"max_user_sessions":         fb.MaxUserSessions,
+			"max_llm_tokens_daily":      fb.MaxLLMTokensDaily,
+			"max_llm_tokens_monthly":    fb.MaxLLMTokensMonthly,
+			"max_llm_rpm":               fb.MaxLLMRPM,
 		},
 	}, "")
 }
@@ -174,9 +180,25 @@ func UpdateSystemQuota(c *gin.Context) {
 			"max_session_storage_bytes must be -1 (unlimited) or a non-negative number", "")
 		return
 	}
+	if req.MaxLLMTokensDaily != nil && *req.MaxLLMTokensDaily < -1 {
+		xhttp.ErrCode(c, "quota.invalid_value", gin.H{"field": "max_llm_tokens_daily", "min": -1},
+			"max_llm_tokens_daily must be -1 (unlimited) or a non-negative number", "")
+		return
+	}
+	if req.MaxLLMTokensMonthly != nil && *req.MaxLLMTokensMonthly < -1 {
+		xhttp.ErrCode(c, "quota.invalid_value", gin.H{"field": "max_llm_tokens_monthly", "min": -1},
+			"max_llm_tokens_monthly must be -1 (unlimited) or a non-negative number", "")
+		return
+	}
+	if req.MaxLLMRPM != nil && *req.MaxLLMRPM < -1 {
+		xhttp.ErrCode(c, "quota.invalid_value", gin.H{"field": "max_llm_rpm", "min": -1},
+			"max_llm_rpm must be -1 (unlimited) or a non-negative number", "")
+		return
+	}
 
 	if err := tenantsrepo.SetSystemQuota(req.MaxAgents, req.MaxSkills, req.MaxFlows,
-		req.MaxSessionStorageBytes, req.MaxUserSessions); err != nil {
+		req.MaxSessionStorageBytes, req.MaxUserSessions,
+		req.MaxLLMTokensDaily, req.MaxLLMTokensMonthly, req.MaxLLMRPM); err != nil {
 		xhttp.ErrCode(c, "common.internal", nil, "Failed to set system quota: "+err.Error(), "")
 		return
 	}
@@ -194,6 +216,9 @@ func UpdateSystemQuota(c *gin.Context) {
 			"max_flows":                 row.MaxFlows,
 			"max_session_storage_bytes": row.MaxSessionStorageBytes,
 			"max_user_sessions":         row.MaxUserSessions,
+			"max_llm_tokens_daily":      row.MaxLLMTokensDaily,
+			"max_llm_tokens_monthly":    row.MaxLLMTokensMonthly,
+			"max_llm_rpm":               row.MaxLLMRPM,
 		},
 	}, "")
 }

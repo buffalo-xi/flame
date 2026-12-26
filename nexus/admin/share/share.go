@@ -76,9 +76,9 @@ func assetErrMsg(prefix string, err error) string {
 	if errors.As(err, &pe) {
 		switch pe.Code {
 		case "42P01":
-			return prefix + ": " + err.Error() + " (platform tables missing; run nexus/platform/sql/shared_assets.sql)"
+			return prefix + ": " + err.Error() + " (platform tables missing; run nexus/platform/sql/001_platform.sql)"
 		case "42703":
-			return prefix + ": " + err.Error() + " (the schema lags the code; run the migration scripts under nexus/platform/sql/, such as asset_pack_digest.sql)"
+			return prefix + ": " + err.Error() + " (the schema lags the code; run the platform baseline under nexus/platform/sql/ (001_platform.sql then 002_seed.sql))"
 		}
 	}
 	return prefix + ": " + err.Error()

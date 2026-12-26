@@ -231,7 +231,7 @@ deploy/prod/
 │  ├─ build.sh     images.sh           cross-compile + four images; images.sh also pushes, and saves / loads for offline delivery
 │  ├─ release.sh                       one entry point: products, images, both tarballs and SHA256SUMS in one directory
 │  ├─ install.sh                       preflight (--check), place the release, render configs, install units, load images
-│  ├─ migrate.sh   migrate-apply.sh    host orchestration / in-container SQL in dependency order (--check compares the file set)
+│  ├─ migrate.sh   migrate-apply.sh    host orchestration / in-container SQL in filename order (--check lists pending and checks checksums)
 │  ├─ bootstrap.sh health.sh           the one-shot seed job (and the v1 backfill) / the section 13 acceptance checks
 │  ├─ smoke.sh                         end to end: log in, add a model, publish, expose, call it, assert the answer
 │  └─ dev-up.sh                        the local trial: up, seed, local sandboxd, application plane; down/purge
@@ -243,9 +243,9 @@ Three differences from the early draft, all made when the artifact took its fina
 - **No `images/sandbox.Dockerfile`**: the sandbox image is built from `sandboxd/Dockerfile`, one definition only. That
   file `COPY`s `bin/codehost-linux`, so `build.sh` places the binary into that build context first.
 - **No `sql -> ../../nexus/platform/sql` symlink**: symlinks survive neither a Windows checkout nor a tarball reliably.
-  `build.sh` copies `nexus/platform/sql` into `out/sql`, and the execution list in `migrate-apply.sh` is word-for-word
-  the one in `scripts/verify-sql.ps1`; `--check` requires the file sets to be **equal**, so the single source of truth
-  is still the repository directory.
+  `build.sh` copies `nexus/platform/sql` into `out/sql`; the numeric filename prefix is the execution order, recorded
+  in `platform.schema_migrations` together with each file's sha256, so `migrate-apply.sh` and `verify-sql.ps1` both
+  walk the directory in sorted order and no list is maintained anywhere.
 - **No `90-admin.sql`**: the platform administrator `plat` is created by the `bootstrap` job (`seedpoc`'s
   `ensurePlatformUser` writes the same bcrypt hash), not by a statement appended to the migration. That is what makes
   `FLAME_ADMIN_PASSWORD` real: a hash in SQL is a constant, and creating the row first would leave the seed job
@@ -276,7 +276,11 @@ credentials; to change policy, edit `/etc/flame/<name>.yaml` and restart the uni
 device nodes, so `/dev/null`, `/dev/zero`, `/dev/random`, `/dev/urandom` and `/dev/tty` must be created with `mknod`
 before the jail is usable; without them nsjail starts, the first exec fails, and the language is reported unavailable
 rather than broken. Mark `read_only_rootfs: true` afterwards: a rootfs that can be edited at runtime is a rootfs that
-silently diverges from its image. Recipe and the commands that prove it works: runbook §5.3.
+silently diverges from its image. The root directory's group/mode follows the host shape: `root:root 0755` where the
+setuid nsjail works, group `1000` (the `flame` user's group) mode `0775` where setuid is ignored (WSL2 / `nosuid` —
+among WSL hosts only WSL2 is supported), where the unprivileged nsjail creates its mount targets there as uid 1000;
+`rootfs.sh` pins it on every export and checks it with `--check`. Recipe and the commands that prove it works:
+runbook §5.3.
 
 Persistent Docker state: the `flame-pg`, `flame-redis` and `flame-consul` named volumes, plus the `flame-net` network.
 `flame-consul` holds the service catalog only, so losing it is equivalent to a reinstall: executors re-register
@@ -350,7 +354,7 @@ is that both the gateway and consul need a path to the executor, which must be c
 |---|---|---|
 | `mode` | `docker` | `nsjail` |
 | Runtime source | `docker.image: flame/sandbox:<ver>` | `nsjail.rootfs: /opt/flame/rootfs/<ver>` |
-| Host dependency | dockerd + docker CLI | nsjail (setuid root) |
+| Host dependency | dockerd + docker CLI | nsjail (setuid root); where setuid is ignored (WSL2 / `nosuid`; WSL1 unsupported) it runs in an unprivileged user namespace and the rootfs root needs group `1000` mode `0775` (§5.2, runbook §5.3) |
 | Egress | `docker.network: bridge` | requires `--disable_clone_newnet`; **`/v1/code` is offline in both modes** (constraint 7) |
 | Interpreter names | from the image; `lua` / `python` resolve through the image's own PATH | the rootfs comes from the image too, so the same names are there — but the resolution must follow symlinks **inside** the rootfs (`/usr/local/bin/lua` → `/usr/bin/lua5.4`, an absolute target); a host-side `stat` sees a dangling link and the name reaches nsjail unresolved, which fails as "language unavailable, exit 255" |
 | Pooling | L2 container reuse | L3 only (jail and interpreter share a lifetime) |
@@ -424,7 +428,7 @@ sudo ./scripts/install.sh --tag $FLAME_TAG --check --registry ghcr.io/acme/flame
 sudo ./scripts/install.sh --tag $FLAME_TAG --registry ghcr.io/acme/flame
 
 flame up -d consul postgres redis litellm           # data plane first
-./scripts/migrate.sh                                # platform SQL; --check only compares the file set
+./scripts/migrate.sh                                # platform SQL; --check lists pending and checks checksums
 flame --profile jobs run --rm bootstrap             # platform admin + t0 seed, see §7.2
 systemctl start flame-sandboxd flame-browserd       # the two bare-metal executors
 flame up -d                                         # nexus / gateways / web
@@ -462,26 +466,24 @@ upgrade keeps what is on the host unless `--force-config` is passed.
 | Images present | `docker image inspect flame/nexus:$FLAME_TAG` and friends | containers fail to start |
 | Sandbox image / rootfs | `docker image inspect flame/sandbox` / directory exists | the first exec fails |
 | Chromium and fonts | `command -v chromium` | the browser tool reports "unavailable" |
-| nsjail | `nsjail --version`, setuid bit, `/sys/fs/cgroup` writable | nsjail mode is unavailable |
+| nsjail | `stat -c %a /usr/local/bin/nsjail` (4755), `stat -fc %T /sys/fs/cgroup` (cgroup2fs), `./scripts/rootfs.sh --tag "$FLAME_TAG" --check` (nsjail has no `--version`) | nsjail mode is unavailable |
 | Ports | 27001 (+27443) + 27081 / 27091 (intranet: gateway and Consul) + 8500 (intranet) | startup fails, or a service stays registered but never healthy |
 | Certificate (optional) | present under `/etc/flame/tls/` enables 27443 | not an error — the stack runs as scenario A |
 | Memory | ≥ 6 GB without a browser, ≥ 10 GB with one | OOM under load |
 
 The host no longer needs `python3`, `psql`, or distribution PostgreSQL / Redis packages — they live in images.
 
-`migrate.sh --check` reproduces the PoC's invariant: the file set under `nexus/platform/sql/` must equal the execution
-list exactly.
+`migrate.sh --check` reports pending files and fails when an already-applied file's checksum changed; there is no
+hand-maintained file list to compare against.
 
-Two of these migrations change what a version number *means*, and neither can repair the past:
+Two version-number rules are part of the tenant baseline:
 
-- `flow_run_version.sql` adds `flow_run_records.flow_version`. Existing runs stay NULL — the version they executed was
-  never captured, and guessing it from `started_at` is wrong as soon as a version changed that day. The run history shows
-  those rows without a number rather than as "v0", and the console column reads `—`.
-- `entity_version_counter.sql` adds `last_version` to `flows` / `agents` / `skills` / `custom_tools` and backfills it from
-  `MAX(version)`. Releases from then on are monotonic, so a number never names two different contents. Numbers deleted
-  **before** the migration cannot be recovered: an entity whose history was emptied restarts at v1. When an external
-  record (a release ticket, an audit trail) still names a number from that period, raise the counter by hand —
-  `UPDATE <schema>.flows SET last_version = N WHERE name = '...'` — which is the only way to honour it.
+- `flow_run_records.flow_version` records the released version a run executed (NULL = draft run); the run history renders
+  missing values as `—`, never `v0`.
+- `flows` / `agents` / `skills` / `custom_tools` carry `last_version`, the high-water mark of issued version numbers. Releases
+  take `last_version + 1`, so a number never names two different contents even after the highest version is deleted. When an
+  external record (a release ticket, an audit trail) names a number, raise the counter by hand —
+  `UPDATE <schema>.flows SET last_version = N WHERE name = '...'`.
 
 ### 7.2 First-boot seed data
 
@@ -489,7 +491,7 @@ The seed lives in **two schemas**, with the same content as the PoC; only the ca
 
 | Schema | Seed content | Source |
 |---|---|---|
-| `platform` | platform tables, provider presets (`llm_provider_presets` / `llm_presets_seed`), limit defaults (`zz_limit_defaults`), capability gates (`capability_gates` / `plugin_gates` / `tenant_plugins`) | `nexus/platform/sql/*.sql` in the dependency order of `migrate-apply.sh` (the same list as `verify-sql.ps1`; `--check` requires the file sets to be equal) |
+| `platform` | platform tables, provider presets (`llm_provider_presets` / `llm_presets_seed`), limit defaults (`zz_limit_defaults`), capability gates (`capability_gates` / `plugin_gates` / `tenant_plugins`) | `nexus/platform/sql/*.sql` in numeric filename order, tracked per filename + checksum in `platform.schema_migrations` |
 | `t0` | tenant tables, definition files materialised to disk (`main`'s `AGENT.md`, the four protected skills), the seeded LLM provider and model (`DeepSeek` with an empty key and disabled, `deepseek-flash`), the registry row, the tenant administrator, every capability, the API key | `docker compose run --rm bootstrap`, equivalent to the PoC's `seedpoc` |
 
 **`platform`'s tables are pure SQL; the accounts and `t0` have to be a command** — that is not a trade-off: t0's
@@ -598,18 +600,24 @@ The artifacts provide four things only: changeable ports, fillable addresses, a 
 ### 9.1 Adding a sandbox node
 
 ```bash
-1) install docker, mount /srv/flame/data at the same path (Consul runs in a container on the first host; do not install an agent here)
-2) place /srv/flame/bin/{sandboxd,codehost,nsjail}, import the sandbox image, and for nsjail run
-   ./scripts/rootfs.sh --tag <tag> (per generation, on every executor node)
-3) write /etc/flame/sandboxd{,.env}, changing registry.address only (the first host's intranet IP:8500); service_addr
-   left empty is derived automatically (on a multi-NIC host use advertise_iface, or write this host's intranet IP);
+1) install docker, the flame user (uid 1000), the same /srv/flame/data mount (uid 1000), and the binaries under
+   /opt/flame/current/bin — binaries only: the containers, the compose files and the SQL stay on the first host
+   (Consul runs in a container there; do not install an agent here)
+2) copy /etc/flame/sandboxd.yaml (and sandboxd.env) from the first host, and make the sandbox image available on this
+   host — either reach GHCR or `./scripts/images.sh load --dir /srv/flame/dist`
+3) nsjail node only: build nsjail and install it setuid root (§4.1), copy scripts/rootfs.sh and scripts/lib.sh next to
+   each other, and run `sudo ./scripts/rootfs.sh` before starting the unit (§4.4; tag and namespace come from this
+   node's /etc/flame/flame.env). The script also sets the rootfs root's group/mode for this host shape (§4.2). One
+   rootfs per image generation, on every executor node
+4) edit /etc/flame/sandboxd.yaml: only registry.address changes (the first host's intranet IP:8500); service_addr left
+   empty is derived automatically (on a multi-NIC host use advertise_iface, or write this host's intranet IP);
    service_id is unique by default; add CONSUL_HTTP_TOKEN when ACLs are on
-4) open this host's 27081 to the first host (Consul probes `/healthz`) and to the gateway node; `listen` must be
+5) open this host's 27081 to the first host (Consul probes `/healthz`) and to the gateway node; `listen` must be
    0.0.0.0:27081
-5) systemctl enable --now flame-sandboxd
-6) confirm: curl -s "http://<first host intranet IP>:8500/v1/health/service/sandboxd?passing=1" lists this host and
+6) systemctl enable --now flame-sandboxd
+7) confirm: curl -s "http://<first host intranet IP>:8500/v1/health/service/sandboxd?passing=1" lists this host and
    `consul catalog services` still shows sandboxd with both instances
-7) change nothing on the gateway: the next pull (≤ 5 s) picks it up
+8) change nothing on the gateway: the next pull (≤ 5 s) picks it up
 ```
 
 ### 9.2 Multiple processes on one host (nexus / gateways)
@@ -819,7 +827,7 @@ Four easy mistakes:
 | 4 | container → native executor depends on `host.docker.internal` | keep compose and `sandboxd.yaml` in step; document it | configuration |
 | 5 | nginx does not follow `--scale` | `resolver` + variable `proxy_pass`, or restart web after scaling | configuration |
 | 6 | no drain endpoint | process-level workaround (off-peak + wait for expiry) | code (v2) |
-| 7 | platform SQL has no version table | `schema_migrations` plus the advisory lock | code (v2) |
+| 7 | platform SQL is tracked in `schema_migrations` with an advisory xact lock (files carry numeric prefixes; editing an applied file is refused) | resolved | code |
 | 8 | tenant schemas have no upgrade mechanism | `cmd/tenantmigrate` (`backfillversions` is the precedent) | code (v2) |
 | 9 | rotating `FLAME_VALUE_KEY` makes every stored ciphertext unreadable | read-with-both / write-with-one transition | operations |
 

@@ -121,7 +121,7 @@ func (r *Runner) Invoke(ctx context.Context, schema, toolName string, args map[s
 			// hint instead of leaving nothing but "the plugin cannot be called".
 			hint := ""
 			if strings.Contains(perr.Error(), "does not exist") {
-				hint = " - run nexus/platform/sql/tenant_plugins.sql and plugin_gates.sql first"
+				hint = " - run nexus/platform/sql/001_platform.sql first"
 			}
 			return nil, &CallError{
 				Code:    CodeOther,

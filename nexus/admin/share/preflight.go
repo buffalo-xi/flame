@@ -2,6 +2,7 @@ package share
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"flame/nexus/shared/customtoolstore"
 	"flame/nexus/shared/models"
 	globalvarsrepo "flame/nexus/shared/repository/globalvars"
+	"flame/nexus/shared/repository/sharedassets"
 	"flame/tools/xhttp"
 
 	"github.com/gin-gonic/gin"
@@ -142,7 +144,15 @@ func InspectAsset(c *gin.Context) {
 	}
 	asset, m, kind, name, rerr := resolveInstallTarget(info, req.AssetID, req.Name)
 	if rerr != nil {
-		xhttp.ErrCode(c, "common.internal", nil, rerr.Error(), "")
+		switch {
+		case errors.Is(rerr, sharedassets.ErrOfferClaimed):
+			xhttp.ErrCode(c, "asset.offer_claimed", nil, "this one-time share has already been claimed", "")
+		case errors.Is(rerr, sharedassets.ErrOfferUnavailable):
+			xhttp.ErrCode(c, "asset.offer_unavailable", map[string]any{"id": req.AssetID},
+				"this share is no longer available (cancelled, deleted by the recipient, or superseded)", "")
+		default:
+			xhttp.ErrCode(c, "common.internal", nil, rerr.Error(), "")
+		}
 		return
 	}
 	// The same masking as Import: look at "the payload that will really be installed", or identities such as a super agent are read wrong

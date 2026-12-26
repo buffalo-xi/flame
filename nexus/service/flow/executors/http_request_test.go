@@ -55,25 +55,102 @@ func TestBuildHTTPRequestRendersAndDefaults(t *testing.T) {
 	})
 
 	t.Run("body_type decides the default content type", func(t *testing.T) {
-		for bodyType, want := range map[string]string{
-			"":      "application/json",
-			"json":  "application/json",
-			"form":  "application/x-www-form-urlencoded",
-			"other": "", // only json / form are known; anything else leaves the header alone
-		} {
+		cases := []struct {
+			bodyType string
+			body     string
+			want     string
+			wantBody string
+		}{
+			{"", `{"a":1}`, "application/json", `{"a":1}`},
+			{"json", `{"a":1}`, "application/json", `{"a":1}`},
+			{"form", "a=1", "application/x-www-form-urlencoded", "a=1"},
+			{"other", `{"a":1}`, "", `{"a":1}`}, // only json / form are known; anything else leaves the header alone
+		}
+		for _, tc := range cases {
 			req, err := buildHTTPRequest(map[string]interface{}{
-				"url": "https://example.com", "method": "POST", "body": `{"a":1}`, "body_type": bodyType,
+				"url": "https://example.com", "method": "POST", "body": tc.body, "body_type": tc.bodyType,
 			}, tmplCtx)
 			if err != nil {
-				t.Fatalf("body_type %q: buildHTTPRequest = %v", bodyType, err)
+				t.Fatalf("body_type %q: buildHTTPRequest = %v", tc.bodyType, err)
 			}
-			if got := req.Header.Get("Content-Type"); got != want {
-				t.Errorf("body_type %q: Content-Type = %q, want %q", bodyType, got, want)
+			if got := req.Header.Get("Content-Type"); got != tc.want {
+				t.Errorf("body_type %q: Content-Type = %q, want %q", tc.bodyType, got, tc.want)
 			}
 			body, _ := io.ReadAll(req.Body)
-			if string(body) != `{"a":1}` {
-				t.Errorf("body_type %q: body = %q, want the rendered body", bodyType, body)
+			if string(body) != tc.wantBody {
+				t.Errorf("body_type %q: body = %q, want %q", tc.bodyType, body, tc.wantBody)
 			}
+		}
+	})
+
+	t.Run("form body renders each pair then encodes it", func(t *testing.T) {
+		// The stored form body is raw key=value pairs: a template in a value renders first, and the rendered
+		// result is form-encoded afterwards, so "&", "=" and spaces in the value cannot break the body.
+		req, err := buildHTTPRequest(map[string]interface{}{
+			"url": "https://example.com", "method": "POST", "body_type": "form",
+			"body": "q={{.input.q}}&raw=a%20b&empty=",
+		}, tmplCtx)
+		if err != nil {
+			t.Fatalf("buildHTTPRequest = %v", err)
+		}
+		body, _ := io.ReadAll(req.Body)
+		if got, want := string(body), "q=hello+world&raw=a%2520b&empty="; got != want {
+			t.Errorf("body = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("form body value with & and = is encoded after rendering", func(t *testing.T) {
+		ctx := map[string]interface{}{
+			"input": map[string]interface{}{"q": "a&b=c"},
+		}
+		req, err := buildHTTPRequest(map[string]interface{}{
+			"url": "https://example.com", "method": "POST", "body_type": "form",
+			"body": "q={{.input.q}}&fixed=1",
+		}, ctx)
+		if err != nil {
+			t.Fatalf("buildHTTPRequest = %v", err)
+		}
+		body, _ := io.ReadAll(req.Body)
+		if got, want := string(body), "q=a%26b%3Dc&fixed=1"; got != want {
+			t.Errorf("body = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("form body_fields keep a literal & in a value", func(t *testing.T) {
+		// The raw body string splits on "&", so it cannot carry a literal "&" inside a value. body_fields holds the
+		// pairs themselves (the form editor writes them), and the executor renders and encodes each one.
+		req, err := buildHTTPRequest(map[string]interface{}{
+			"url": "https://example.com", "method": "POST", "body_type": "form",
+			"body_fields": []interface{}{
+				map[string]interface{}{"key": "q", "value": "{{.input.q}}&b"},
+				map[string]interface{}{"key": "", "value": "dropped"},
+				map[string]interface{}{"key": "fixed", "value": "1"},
+			},
+		}, tmplCtx)
+		if err != nil {
+			t.Fatalf("buildHTTPRequest = %v", err)
+		}
+		if got := req.Header.Get("Content-Type"); got != "application/x-www-form-urlencoded" {
+			t.Errorf("Content-Type = %q, want application/x-www-form-urlencoded", got)
+		}
+		body, _ := io.ReadAll(req.Body)
+		if got, want := string(body), "q=hello+world%26b&fixed=1"; got != want {
+			t.Errorf("body = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("body_fields is only read for body_type form", func(t *testing.T) {
+		req, err := buildHTTPRequest(map[string]interface{}{
+			"url": "https://example.com", "method": "POST", "body_type": "json",
+			"body":        `{"a":1}`,
+			"body_fields": []interface{}{map[string]interface{}{"key": "a", "value": "1"}},
+		}, tmplCtx)
+		if err != nil {
+			t.Fatalf("buildHTTPRequest = %v", err)
+		}
+		body, _ := io.ReadAll(req.Body)
+		if got := string(body); got != `{"a":1}` {
+			t.Errorf("body = %q, want the json body untouched by body_fields", got)
 		}
 	})
 
@@ -105,6 +182,21 @@ func TestBuildHTTPRequestRendersAndDefaults(t *testing.T) {
 	t.Run("url is required", func(t *testing.T) {
 		if _, err := buildHTTPRequest(map[string]interface{}{}, tmplCtx); err == nil {
 			t.Fatal("buildHTTPRequest without url must fail")
+		}
+	})
+
+	t.Run("a broken header or param template is an error", func(t *testing.T) {
+		// It used to fall back to the raw text, silently sending a literal "{{ .input.x }}" to the server.
+		for _, field := range []string{"headers", "params"} {
+			_, err := buildHTTPRequest(map[string]interface{}{
+				"url": "https://example.com",
+				field: []interface{}{
+					map[string]interface{}{"key": "X-Bad", "value": "{{.input.missing"},
+				},
+			}, tmplCtx)
+			if err == nil {
+				t.Errorf("%s with a broken template must fail, got nil", field)
+			}
 		}
 	})
 }

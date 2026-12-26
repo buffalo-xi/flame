@@ -27,12 +27,12 @@ import (
 func GetListingPolicy(c *gin.Context) {
 	def, err := listingpolicy.Default()
 	if err != nil {
-		xhttp.ErrCode(c, "common.internal", nil, schemaErrMsg("failed to query the listing policy", "listing_policy.sql", err), "")
+		xhttp.ErrCode(c, "common.internal", nil, schemaErrMsg("failed to query the listing policy", "001_platform.sql", err), "")
 		return
 	}
 	overrides, err := listingpolicy.ListOverrides()
 	if err != nil {
-		xhttp.ErrCode(c, "common.internal", nil, schemaErrMsg("failed to query the listing policy", "listing_policy.sql", err), "")
+		xhttp.ErrCode(c, "common.internal", nil, schemaErrMsg("failed to query the listing policy", "001_platform.sql", err), "")
 		return
 	}
 	items := make([]gin.H, 0, len(overrides))
@@ -63,7 +63,7 @@ func SetListingDefault(c *gin.Context) {
 		return
 	}
 	if err := listingpolicy.SetDefault(*req.RequireReview, info.ID); err != nil {
-		xhttp.ErrCode(c, "common.internal", nil, schemaErrMsg("failed to save the listing policy", "listing_policy.sql", err), "")
+		xhttp.ErrCode(c, "common.internal", nil, schemaErrMsg("failed to save the listing policy", "001_platform.sql", err), "")
 		return
 	}
 	xhttp.OkJSON(c, "Success", gin.H{"require_review": *req.RequireReview}, "")
@@ -98,7 +98,7 @@ func SetListingOverride(c *gin.Context) {
 			xhttp.ErrCode(c, "tenant.not_found", gin.H{"name": schema}, "tenant not found: "+schema, "")
 			return
 		}
-		xhttp.ErrCode(c, "common.internal", nil, schemaErrMsg("failed to save the listing policy", "listing_policy.sql", err), "")
+		xhttp.ErrCode(c, "common.internal", nil, schemaErrMsg("failed to save the listing policy", "001_platform.sql", err), "")
 		return
 	}
 	var out any

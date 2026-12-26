@@ -1,90 +1,94 @@
 #!/bin/sh
-# Applies the platform SQL, in dependency order, inside the `migrate` job (postgres image, psql only).
+# Applies the platform SQL in directory order (numeric filename prefixes encode dependency order) and
+# records what ran in platform.schema_migrations. Shared by the prod `migrate` job and the PoC
+# entrypoint (SQL_DIR overrides the directory).
 #
-#   docker compose ... run --rm migrate                  # apply
-#   docker compose ... run --rm --entrypoint /bin/sh migrate /opt/flame/migrate-apply.sh --check
+#   migrate-apply.sh            # apply every pending script (already-applied files are skipped)
+#   migrate-apply.sh --check    # do not apply: list pending scripts, fail on checksum drift
 #
-# The list below is the contract, and it is the same list scripts/verify-sql.ps1 executes:
-#
-#   * order matters, alphabetical does not work (the asset_* scripts need shared_assets first);
-#   * the file set must be *equal* to this list, not a subset: a script that exists in nexus/platform/sql but
-#     never runs leaves an existing database on the old schema while the new code runs against it, and the only
-#     symptom is a generic error in the console. --check enforces that equality before anything is applied.
-#
-# Why SQL and not a Go migration tool: these files are idempotent by design (CREATE ... IF NOT EXISTS, guarded
-# INSERT), and they are the same text verify-sql.ps1 validates against a throwaway database. There is no version
-# table yet - that is the known gap tracked in nexus/docs/deployment.md section 11.
+# Rules:
+#   * a script already recorded with the same sha256 is skipped;
+#   * a script recorded with a different sha256 is an error (never edit an applied migration);
+#   * each script + its schema_migrations row run in one transaction under a PostgreSQL advisory
+#     xact lock, so a failure leaves neither half-applied DDL nor a false record;
+#   * the first run on an existing database executes every script once (platform scripts are
+#     idempotent by design); from then on only new files run.
 set -eu
 
 SQL_DIR=${SQL_DIR:-/sql}
-
-files="
-platform.sql
-quota_storage.sql
-flow_configs.sql
-agent_configs.sql
-tenant_settings.sql
-llm_provider_presets.sql
-llm_presets_seed.sql
-tenant_capabilities.sql
-capability_gates.sql
-capability_code_rename.sql
-shared_assets.sql
-asset_listing_rename.sql
-asset_build_rename.sql
-asset_pack_digest.sql
-listing_policy.sql
-peer_market.sql
-plugin_gates.sql
-tenant_plugins.sql
-customtool_capability_exec.sql
-flow_run_identity.sql
-agent_run_identity.sql
-agent_run_session_index.sql
-flow_run_version.sql
-entity_version_counter.sql
-zz_limit_defaults.sql
-"
-
+PGDATABASE=${PGDATABASE:-flame}
 mode=apply
-[ "${1:-}" = "--check" ] && mode=check
+case "${1:-}" in
+    --check|--status) mode=check ;;
+esac
 
-missing=""
-for f in $files; do
-    [ -f "$SQL_DIR/$f" ] || missing="$missing $f"
-done
+psql_quiet() {
+    psql -q -v ON_ERROR_STOP=1 -d "$PGDATABASE" "$@"
+}
 
-unlisted=""
-for p in "$SQL_DIR"/*.sql; do
-    [ -e "$p" ] || continue
-    b=$(basename "$p")
-    case " $(echo $files) " in
-        *" $b "*) ;;
-        *) unlisted="$unlisted $b" ;;
-    esac
-done
+# Bootstrap the platform schema and the migration ledger.
+psql_quiet -c 'CREATE SCHEMA IF NOT EXISTS platform'
+psql_quiet -c 'CREATE TABLE IF NOT EXISTS platform.schema_migrations (
+    filename    text PRIMARY KEY,
+    checksum    text NOT NULL,
+    applied_at  timestamptz NOT NULL DEFAULT now(),
+    duration_ms integer NOT NULL DEFAULT 0
+)'
 
-count=$(echo $files | wc -w)
-
-if [ -n "$missing" ] || [ -n "$unlisted" ]; then
-    echo "migrate: the SQL file set does not match the execution list" >&2
-    [ -n "$missing" ]  && echo "  listed but absent:$missing" >&2
-    [ -n "$unlisted" ] && echo "  present but never applied:$unlisted" >&2
-    echo "  add the file to scripts/migrate-apply.sh (and to scripts/verify-sql.ps1), or remove it from both" >&2
+if [ ! -d "$SQL_DIR" ]; then
+    echo "migrate: SQL directory not found: $SQL_DIR" >&2
     exit 1
 fi
 
-if [ "$mode" = check ]; then
-    echo "migrate: $count scripts, file set matches the execution list"
-    exit 0
+# Sorted directory listing is the execution order (LC_ALL=C keeps the numeric prefixes stable).
+files=$(LC_ALL=C ls "$SQL_DIR"/*.sql 2>/dev/null || true)
+if [ -z "$files" ]; then
+    echo "migrate: no .sql files in $SQL_DIR" >&2
+    exit 1
 fi
 
-echo "migrate: applying $count scripts from $SQL_DIR"
-psql -q -v ON_ERROR_STOP=1 -c 'CREATE SCHEMA IF NOT EXISTS platform'
-
-for f in $files; do
-    printf '  %s\n' "$f"
-    psql -q -v ON_ERROR_STOP=1 -f "$SQL_DIR/$f"
+drift=0
+pending=0
+applied=0
+for path in $files; do
+    f=$(basename "$path")
+    sum=$(sha256sum "$path" | awk '{print $1}')
+    recorded=$(psql -tA -v ON_ERROR_STOP=1 -d "$PGDATABASE" \
+        -c "SELECT checksum FROM platform.schema_migrations WHERE filename = '$f'" || true)
+    recorded=$(printf '%s' "$recorded" | tr -d '\r\n')
+    if [ -n "$recorded" ]; then
+        if [ "$recorded" != "$sum" ]; then
+            echo "migrate: CHECKSUM DRIFT  $f (recorded ${recorded%????????????????????????????????}, file $sum)" >&2
+            drift=$((drift + 1))
+        else
+            applied=$((applied + 1))
+        fi
+        continue
+    fi
+    pending=$((pending + 1))
+    if [ "$mode" = check ]; then
+        echo "  pending  $f"
+        continue
+    fi
+    printf '  apply    %s\n' "$f"
+    start=$(date +%s)
+    # One transaction, one session: advisory xact lock -> script -> ledger row.
+    psql -q -v ON_ERROR_STOP=1 -d "$PGDATABASE" --single-transaction \
+        -c "SELECT pg_advisory_xact_lock(76340301)" \
+        -f "$path" \
+        -c "INSERT INTO platform.schema_migrations (filename, checksum, duration_ms)
+            VALUES ('$f', '$sum', 0) ON CONFLICT (filename) DO NOTHING"
+    end=$(date +%s)
+    ms=$(( (end - start) * 1000 ))
+    psql_quiet -c "UPDATE platform.schema_migrations SET duration_ms = $ms, applied_at = now() WHERE filename = '$f'"
 done
 
-echo "migrate: done"
+if [ "$drift" -gt 0 ]; then
+    echo "migrate: $drift applied migration(s) differ from their recorded checksum - restore the file or add a new migration" >&2
+    exit 1
+fi
+if [ "$mode" = check ]; then
+    echo "migrate: $applied applied, $pending pending, no checksum drift"
+    exit 0
+fi
+echo "migrate: done ($pending applied, $applied already up to date)"

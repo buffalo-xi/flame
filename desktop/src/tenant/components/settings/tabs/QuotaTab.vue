@@ -35,6 +35,7 @@
       <span class="tq-eff">{{ t('settings.quota.effective', { text: tqEffectiveText }) }}</span>
       <el-button size="small" type="primary" :loading="tqSaving" @click="saveTenantQuota">{{ t('settings.quota.save') }}</el-button>
     </div>
+
   </div>
 </template>
 
@@ -69,7 +70,10 @@ const TQ_FIELD_KEYS = [
   { key: 'max_flows', unit: 'count', usageKey: 'flows' },
   { key: 'max_session_storage_bytes', unit: 'mib' },
   // Two usage buckets: the quota is per (owner_type, user), so "used N" is only meaningful split by type
-  { key: 'max_user_sessions', unit: 'count', usageKey: 'sessions' }
+  { key: 'max_user_sessions', unit: 'count', usageKey: 'sessions' },
+  { key: 'max_llm_tokens_daily', unit: 'count' },
+  { key: 'max_llm_tokens_monthly', unit: 'count' },
+  { key: 'max_llm_rpm', unit: 'count' }
 ]
 const TQ_FIELDS = computed(() => TQ_FIELD_KEYS.map((f) => ({
   ...f,
@@ -289,4 +293,5 @@ watch(() => props.active, (active) => {
   font-size: 12px;
   color: #909399;
 }
+
 </style>

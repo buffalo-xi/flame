@@ -174,42 +174,18 @@ COPY deploy/poc/nginx/default.conf    /etc/nginx/conf.d/default.conf
 COPY deploy/poc/supervisord.conf      /etc/supervisor/supervisord.conf
 COPY deploy/poc/entrypoint.sh         /usr/local/bin/entrypoint.sh
 
-# ---- platform SQL: copied from the repository, never duplicated -----------------
-# The order is the dependency order used by scripts/verify-sql.ps1 (see the note there: alphabetical order does not work,
-# the asset_* scripts need shared_assets first). The destination name also fixes the order entrypoint.sh applies them in,
-# so every script under nexus/platform/sql/ needs a line here: scripts/verify-sql.ps1 fails when one is missing, because a
-# migration that never reaches the image leaves an existing /data volume on the old schema while the new code runs on it.
-COPY nexus/platform/sql/platform.sql                 /opt/flame/sql/10-platform.sql
-COPY nexus/platform/sql/quota_storage.sql            /opt/flame/sql/20-quota_storage.sql
-COPY nexus/platform/sql/flow_configs.sql             /opt/flame/sql/21-flow_configs.sql
-COPY nexus/platform/sql/agent_configs.sql            /opt/flame/sql/22-agent_configs.sql
-COPY nexus/platform/sql/llm_provider_presets.sql     /opt/flame/sql/23-llm_provider_presets.sql
-COPY nexus/platform/sql/llm_presets_seed.sql         /opt/flame/sql/24-llm_presets_seed.sql
-COPY nexus/platform/sql/zz_limit_defaults.sql        /opt/flame/sql/25-limit_defaults.sql
-COPY nexus/platform/sql/flow_run_identity.sql        /opt/flame/sql/26-flow_run_identity.sql
-COPY nexus/platform/sql/agent_run_identity.sql       /opt/flame/sql/27-agent_run_identity.sql
-COPY nexus/platform/sql/agent_run_session_index.sql  /opt/flame/sql/28-agent_run_session_index.sql
-COPY nexus/platform/sql/tenant_settings.sql          /opt/flame/sql/29-tenant_settings.sql
-COPY nexus/platform/sql/tenant_capabilities.sql      /opt/flame/sql/30-tenant_capabilities.sql
-COPY nexus/platform/sql/capability_gates.sql         /opt/flame/sql/40-capability_gates.sql
-COPY nexus/platform/sql/capability_code_rename.sql   /opt/flame/sql/50-capability_code_rename.sql
-COPY nexus/platform/sql/shared_assets.sql            /opt/flame/sql/60-shared_assets.sql
-COPY nexus/platform/sql/asset_listing_rename.sql     /opt/flame/sql/61-asset_listing_rename.sql
-COPY nexus/platform/sql/asset_build_rename.sql       /opt/flame/sql/62-asset_build_rename.sql
-COPY nexus/platform/sql/asset_pack_digest.sql        /opt/flame/sql/63-asset_pack_digest.sql
-COPY nexus/platform/sql/listing_policy.sql           /opt/flame/sql/64-listing_policy.sql
-COPY nexus/platform/sql/peer_market.sql              /opt/flame/sql/65-peer_market.sql
-COPY nexus/platform/sql/plugin_gates.sql             /opt/flame/sql/66-plugin_gates.sql
-COPY nexus/platform/sql/tenant_plugins.sql           /opt/flame/sql/67-tenant_plugins.sql
-COPY nexus/platform/sql/customtool_capability_exec.sql /opt/flame/sql/68-customtool_capability_exec.sql
-COPY nexus/platform/sql/flow_run_version.sql         /opt/flame/sql/69-flow_run_version.sql
-COPY nexus/platform/sql/entity_version_counter.sql   /opt/flame/sql/70-entity_version_counter.sql
-COPY deploy/poc/postgres/90-admin.sql                /opt/flame/sql/90-admin.sql
+# ---- platform SQL: the whole directory, in filename (numeric prefix) order ----
+# The numeric prefixes on nexus/platform/sql/*.sql encode the dependency order, so the build needs no
+# per-file list: the shared migration runner applies pending files in directory order and records them in
+# platform.schema_migrations (deploy/prod/scripts/migrate-apply.sh, copied below as migrate-platform.sh).
+COPY nexus/platform/sql/ /opt/flame/sql/
+COPY deploy/prod/scripts/migrate-apply.sh /opt/flame/migrate-platform.sh
+COPY deploy/poc/postgres/90-admin.sql                /opt/flame/seed/90-admin.sql
 
 # The package's default site listens on :80 with root /var/www/html. This image has exactly one entry point, so it goes;
 # `nginx -t` then validates the server block copied above.
 RUN set -eux; \
-    chmod 0755 /usr/local/bin/entrypoint.sh /opt/flame/bin/*; \
+    chmod 0755 /usr/local/bin/entrypoint.sh /opt/flame/migrate-platform.sh /opt/flame/bin/*; \
     mkdir -p /data /var/log/flame /var/run/postgresql /var/lib/flame/profiles; \
     chown -R postgres:postgres /var/run/postgresql; \
     rm -f /etc/nginx/sites-enabled/default; \

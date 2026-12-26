@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"path"
 	"sort"
 	"strings"
@@ -28,6 +29,7 @@ import (
 	"flame/nexus/shared/secureval"
 	"flame/nexus/shared/storage"
 	"flame/tools/xhttp"
+	"flame/tools/xlog"
 	"flame/tools/xsql"
 
 	"github.com/gin-gonic/gin"
@@ -77,7 +79,35 @@ func Install(c *gin.Context) {
 	}
 	asset, m, kind, name, rerr := resolveInstallTarget(info, req.AssetID, req.Name)
 	if rerr != nil {
-		xhttp.ErrCode(c, "common.internal", nil, rerr.Error(), "")
+		switch {
+		case errors.Is(rerr, sharedassets.ErrOfferClaimed):
+			xhttp.ErrCode(c, "asset.offer_claimed", nil, "this one-time share has already been claimed", "")
+		case errors.Is(rerr, sharedassets.ErrOfferUnavailable):
+			xhttp.ErrCode(c, "asset.offer_unavailable", map[string]any{"id": req.AssetID},
+				"this share is no longer available (cancelled, deleted by the recipient, or superseded)", "")
+		default:
+			xhttp.ErrCode(c, "common.internal", nil, rerr.Error(), "")
+		}
+		return
+	}
+
+	// One-shot targeted share: claim before installing, and roll the claim back if the install
+	// fails (a name clash awaiting "overwrite" confirmation is a normal failure - the user can retry).
+	// A normal market listing has no offer and ClaimOffer returns (nil, nil).
+	offer, cerr := sharedassets.ClaimOffer(asset.ID, asset.Build, info.Schema, info.ID, info.Name)
+	if cerr != nil {
+		switch {
+		case errors.Is(cerr, sharedassets.ErrOfferClaimed):
+			xhttp.ErrCode(c, "asset.offer_claimed", nil, "this one-time share has already been claimed", "")
+		case errors.Is(cerr, sharedassets.ErrOfferNotForTenant):
+			xhttp.ErrCode(c, "asset.not_available", map[string]any{"id": asset.ID},
+				"this asset is not open to your tenant", "")
+		case errors.Is(cerr, sharedassets.ErrOfferUnavailable):
+			xhttp.ErrCode(c, "asset.offer_unavailable", map[string]any{"id": asset.ID},
+				"this share is no longer available (cancelled, deleted by the recipient, or superseded)", "")
+		default:
+			xhttp.ErrCode(c, "common.internal", nil, "claim share: "+cerr.Error(), "")
+		}
 		return
 	}
 
@@ -88,6 +118,12 @@ func Install(c *gin.Context) {
 		snapDir:  paths.PlatformAssetKey(asset.ID, asset.Build),
 		asset:    asset,
 	}, name, req)
+
+	if offer != nil && c.Writer.Status() != http.StatusOK {
+		if uerr := sharedassets.RestoreOffer(offer.ID, asset.ID, asset.Build); uerr != nil {
+			xlog.Error("[share] failed to restore offer %s after a failed install: %v", offer.ID, uerr)
+		}
+	}
 }
 
 // resolveInstallTarget validates "can this asset be installed, and under what name".
@@ -109,6 +145,15 @@ func resolveInstallTarget(info *auth.AuthInfo, assetID, wantName string) (asset 
 	}
 	if asset == nil {
 		return nil, m, kind, name, errors.New("asset not found")
+	}
+	// A one-shot share that was already claimed is delisted; name the real reason instead of
+	// reporting "has not passed review yet".
+	if offer, oerr := sharedassets.GetOfferForBuild(asset.ID, asset.Build); oerr != nil {
+		return nil, m, kind, name, errors.New("check share: " + oerr.Error())
+	} else if offer != nil && offer.ClaimedAt.Valid {
+		return nil, m, kind, name, sharedassets.ErrOfferClaimed
+	} else if offer != nil && offer.DismissedAt.Valid {
+		return nil, m, kind, name, sharedassets.ErrOfferUnavailable
 	}
 	if asset.Status != sharedassets.StatusListed {
 		return nil, m, kind, name, errors.New("this asset has not passed review yet (current status: " + asset.Status + ")")

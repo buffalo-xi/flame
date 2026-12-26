@@ -32,7 +32,7 @@ and increments the number, regardless of how many times the entity content chang
 (entity revisions are not shipped yet; they will need their own word — do not reuse `build`).
 
 **Do not use**: `publish` / `published` / `offline` / `publisher`; `version` on the asset side (the old `shared_assets.version`
-was renamed to `build`, see `nexus/platform/sql/asset_build_rename.sql`).
+is `build` in the platform baseline `nexus/platform/sql/001_platform.sql`).
 
 ## 2. Endpoints (call entry)
 
@@ -207,7 +207,7 @@ error); a member may write only its own variables and its host's outputs (`concu
 - New copy, APIs and tables take their words from the table above;
 - if an existing identifier conflicts with the table, the table wins; change it together with a migration script;
 - state values (`'listed'` and friends) are part of DB CHECK constraints; changing one requires updating
-  `nexus/platform/sql/shared_assets.sql`, the migration scripts and both the frontend and the backend.
+  `nexus/platform/sql/001_platform.sql` and both the frontend and the backend.
 
 ## 8. Comment and diagnostic wording
 

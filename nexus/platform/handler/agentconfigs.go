@@ -20,7 +20,7 @@ import (
 //   - system row:    /platform/system/agentconfigs              - global default + hard ceiling
 //
 // The only difference from flow_configs: **no -1 (unlimited)**. All six fields are safety valves, and -1 means tearing
-// the guard down, so the value check is >= 1 (see nexus/platform/sql/agent_configs.sql). The rules themselves live in
+// the guard down, so the value check is >= 1 (see nexus/platform/sql/001_platform.sql). The rules themselves live in
 // shared/agentconfig, so
 // the tenant-side handler (admin/agentconfigs) cannot drift from this one.
 //

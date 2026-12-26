@@ -26,11 +26,11 @@ func TestZeroPolicyIsClosed(t *testing.T) {
 	}
 }
 
-// The column defaults in platform/sql/tenant_settings.sql and the code defaults are two homes for one number; this pins
+// The column defaults in platform/sql/001_platform.sql and the code defaults are two homes for one number; this pins
 // them together so a change to one side is caught here instead of by a tenant whose saves suddenly flip.
 func TestColumnDefaultsMatchCode(t *testing.T) {
 	p := DefaultPolicy()
 	if !p.WriteGlobalVars || !p.WriteVersions || !p.PublishVersions || !p.WriteEndpoints || !p.ExposeEndpoints {
-		t.Fatal("code defaults and the column defaults in tenant_settings.sql disagree")
+		t.Fatal("code defaults and the column defaults in 001_platform.sql disagree")
 	}
 }

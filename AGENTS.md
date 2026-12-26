@@ -146,7 +146,7 @@ Verification:
   `powershell -File scripts/verify-sql.ps1` against a local PostgreSQL. SQL never reaches the compiler, so a mangled
   identifier (2026-11: every `s` / `c` silently became `o`, e.g. `platform.tenant_oapabilitieo`) survives `go build`,
   review and the locale checks, and only fails when someone runs it on a fresh environment. The script creates a throwaway
-  database, runs every script that can run on an empty schema in dependency order, then applies the tenant template
+  database, runs every `*.sql` in sorted numeric filename order (the same directory order the migration runner uses), then applies the tenant template
   (`schema.sql` + `seed.sql`) into a throwaway schema with `search_path` set — the way `CreateTenant` does — and drops the
   database again. The template is dump-ordered: tables first, every PK / FK last, never a column-level `REFERENCES`.
 - running the tests: `powershell -File scripts/run-tests.ps1` covers all four modules (separate modules, no `go.work`). The
@@ -161,8 +161,8 @@ Verification:
   review, delist, re-list with `ErrStaleBuild`, the unique listing name, the visibility allowlist, install records) and
   `admin/share` drives an install (files plus rows in a throwaway tenant schema from `template/schema.sql`, the
   `asset.name_conflict` refusal, and the overwrite that must replace content while keeping one entity). Both create and drop
-  their own schema, apply `platform/sql/*.sql` themselves, and skip when the variable is unset; the market DDL is split, so
-  `shared_assets.sql` alone is not enough — `asset_pack_digest.sql` adds the install digest column.
+  their own schema, apply the platform baseline (`platform/sql/001_platform.sql`) themselves, and skip when the variable
+  is unset; the baseline already carries the market tables and the install digest column.
 - checking the copy rules: `powershell -File scripts/check-locale.ps1` reports the Chinese left in Go sources, the
   user-visible copy that never reaches a locale bundle (a response without a code, an `ErrCode` whose code has no bundle
   entry, hardcoded Chinese display fields), and the code-versus-bundle diff for `en` / `zh-CN`. It is a baseline by

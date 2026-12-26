@@ -247,6 +247,13 @@
             {{ t('settings.llm.gatewayModelLocked') }}
           </template>
         </el-form-item>
+        <el-form-item :label="t('settings.llm.inputPrice')">
+          <el-input-number v-model="llmModelSettings.inputPrice" :min="0" :step="0.01" />
+        </el-form-item>
+        <el-form-item :label="t('settings.llm.outputPrice')">
+          <el-input-number v-model="llmModelSettings.outputPrice" :min="0" :step="0.01" />
+          <template #help>{{ t('settings.llm.priceHint') }}</template>
+        </el-form-item>
         <el-form-item :label="t('settings.llm.extraParams')">
           <el-input type="textarea" v-model="llmModelSettings.extraParamsText"
                     :placeholder="t('settings.llm.extraParamsPlaceholder', { example: jsonExampleThinking })"
@@ -262,7 +269,7 @@
         <el-button @click="llmModelDialogVisible = false">
           {{ modelLocked ? t('settings.llm.close') : t('settings.llm.cancel') }}
         </el-button>
-        <el-button v-if="!modelLocked" type="primary" @click="saveLLMModelSettings">{{ t('settings.llm.save') }}</el-button>
+        <el-button type="primary" @click="saveLLMModelSettings">{{ t('settings.llm.save') }}</el-button>
       </template>
     </SidePanel>
   </div>

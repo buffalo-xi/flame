@@ -10,7 +10,7 @@
 #   out/bin/{nexus,bootstrap,backfillversions,sandboxd,codehost,browserd,browserhost,sandboxg,browserg}
 #   out/static/    nexus' fixed assets (served as /static)
 #   out/web/       the built desktop bundle
-#   out/sql/       a copy of nexus/platform/sql, the exact set scripts/migrate-apply.sh applies
+#   out/sql/       a copy of nexus/platform/sql, applied in filename order by scripts/migrate-apply.sh
 #
 # Also written outside out/: sandboxd/bin/codehost-linux, because sandboxd/Dockerfile COPYs the sandbox-side
 # codehost from its own build context. Building it here keeps one build of that binary instead of a second

@@ -142,7 +142,10 @@ code:
 
 # nsjail: read only when mode is nsjail. Both paths are host state, not part of the release:
 #   rootfs   ./scripts/rootfs.sh --tag <tag>    - a `docker export` of flame/sandbox:<tag> plus the /dev nodes the
-#                                                export omits, verified before it is written
+#                                                export omits, verified before it is written. The script also sets the
+#                                                rootfs root's group/mode for the host: root:root 0755 where setuid
+#                                                works, group 1000 mode 0775 where it does not (WSL2 / nosuid), where
+#                                                the unprivileged nsjail creates mount targets there as uid 1000
 #   binary   built from source and installed setuid root (nexus/docs/deployment-runbook.md §5.3)
 #
 # The path carries ${FLAME_TAG} on purpose: one rootfs per image generation, because a stale one is invisible - nsjail

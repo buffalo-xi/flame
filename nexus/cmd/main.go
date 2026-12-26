@@ -12,6 +12,7 @@ import (
 	"flame/nexus/service/flow/executors"
 	"flame/nexus/service/llm/gateway"
 	"flame/nexus/service/llm/litellm"
+	"flame/nexus/service/llm/meter"
 	"flame/nexus/service/mcp/client"
 	"flame/nexus/service/plugin"
 	"flame/nexus/shared/browserinfo"
@@ -124,6 +125,9 @@ func main() {
 		}
 		xlog.Info("startup cleanup skipped: database not ready")
 	}()
+
+	// LLM usage housekeeping: hourly daily rollup + raw-ledger retention pruning.
+	meter.StartMaintenance(context.Background(), cfg.LLM.RetentionDays())
 
 	// Database connection check and reconnect.
 	go func() {

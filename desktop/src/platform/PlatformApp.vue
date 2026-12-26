@@ -102,7 +102,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElIcon, ElMessage } from 'element-plus'
-import { Back, Box, Connection, Lock, Monitor, OfficeBuilding, Setting, Shop, SwitchButton, UserFilled } from '@element-plus/icons-vue'
+import { Back, Box, Connection, Lock, Monitor, OfficeBuilding, Setting, Shop, SwitchButton, UserFilled, Document } from '@element-plus/icons-vue'
 import { api } from './api'
 import { clearAuth, getToken, getUser, saveAuth } from './auth'
 import { hasDeskSession } from '../mode'
@@ -146,7 +146,8 @@ const navGroups = computed(() =>
         { key: 'system', label: t('platform.app.navSystem'), icon: Setting },
         // Runtime: read-only operational view (pool load + who is running). It sits with the governance group because
         // it answers the same "what is this platform doing right now" question, not a marketplace one.
-        { key: 'runtime', label: t('platform.app.navRuntime'), icon: Monitor }
+        { key: 'runtime', label: t('platform.app.navRuntime'), icon: Monitor },
+        { key: 'audit', label: t('platform.app.navAudit'), icon: Document }
       ],
       [
         { key: 'assets', label: t('platform.app.navAssets'), icon: Shop },

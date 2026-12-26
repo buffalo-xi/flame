@@ -22,6 +22,9 @@ type rowDTO struct {
 	MaxFlows               *int32 `json:"max_flows"`
 	MaxSessionStorageBytes *int64 `json:"max_session_storage_bytes"`
 	MaxUserSessions        *int32 `json:"max_user_sessions"`
+	MaxLLMTokensDaily      *int64 `json:"max_llm_tokens_daily"`
+	MaxLLMTokensMonthly    *int64 `json:"max_llm_tokens_monthly"`
+	MaxLLMRPM              *int32 `json:"max_llm_rpm"`
 }
 
 // loadRowCached reads one row: a Redis hit returns directly; a miss or an unavailable Redis goes back to the database and refills the cache.
@@ -99,6 +102,9 @@ func (r *row) toDTO() *rowDTO {
 		MaxFlows:               nullToPtr(r.MaxFlows),
 		MaxSessionStorageBytes: nullToPtr64(r.MaxSessionStorageBytes),
 		MaxUserSessions:        nullToPtr(r.MaxUserSessions),
+		MaxLLMTokensDaily:      nullToPtr64(r.MaxLLMTokensDaily),
+		MaxLLMTokensMonthly:    nullToPtr64(r.MaxLLMTokensMonthly),
+		MaxLLMRPM:              nullToPtr(r.MaxLLMRPM),
 	}
 }
 
@@ -112,6 +118,9 @@ func (d *rowDTO) toRow() *row {
 		MaxFlows:               ptrToNull(d.MaxFlows),
 		MaxSessionStorageBytes: ptrToNull64(d.MaxSessionStorageBytes),
 		MaxUserSessions:        ptrToNull(d.MaxUserSessions),
+		MaxLLMTokensDaily:      ptrToNull64(d.MaxLLMTokensDaily),
+		MaxLLMTokensMonthly:    ptrToNull64(d.MaxLLMTokensMonthly),
+		MaxLLMRPM:              ptrToNull(d.MaxLLMRPM),
 	}
 }
 
