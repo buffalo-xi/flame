@@ -8,8 +8,8 @@
 -- 租户之间不冲突（各在自己的 schema 里）。开通是一次性动作，本脚本不幂等。
 --
 -- 口径与 nexus/sql/main_core_tool_grants.sql、supervisor_on_demand_groups.sql 一致：
---   required 6 组（常驻）+ allow 5 组（随技能按需点亮）+ 四个 authoring 技能的工具依赖
---   + main 绑定这四份技能。那边改组名，这里必须同步改，否则新租户开出来是半残的。
+--   required 6 组（常驻）+ allow 22 组（随技能按需点亮）+ 五个 authoring 技能的工具依赖
+--   + main 绑定这五份技能。那边改组名，这里必须同步改，否则新租户开出来是半残的。
 -- ============================================================================
 
 -- main：租户默认的管理入口（supervisor，工具全集，可见全部技能）
@@ -21,7 +21,7 @@ VALUES
      'Platform main agent: can create agents, skills and workflows',
      '{}'::jsonb, 1, '[]'::jsonb, true, true, true);
 
--- 四个受保护技能（租户级：agent_id 为空，restricted=true 表示需显式绑定才可见）
+-- 五个受保护技能（租户级：agent_id 为空，restricted=true 表示需显式绑定才可见）
 INSERT INTO skills
     (id, name, description, metadata, status, agent_id, restricted, user_invocable)
 VALUES
@@ -36,9 +36,12 @@ VALUES
      '{}'::jsonb, 1, NULL, true, false),
     ('a0000000-0000-4000-8000-000000000014', 'flow-authoring',
      'How to create and maintain workflows, release and roll back their versions, and expose or retract them as MCP / RPC endpoints',
+     '{}'::jsonb, 1, NULL, true, false),
+    ('a0000000-0000-4000-8000-000000000015', 'connection-authoring',
+     'Read before inspecting MCP / RPC connections or their tools, connecting the tenant to an external MCP / RPC server, or granting mcp:<connection> / rpc:<connection> tool refs: connection tool boundaries, the tenant switch, secret global variable credentials and discovery failure handling',
      '{}'::jsonb, 1, NULL, true, false);
 
--- main 的工具授权：6 组常驻（required）+ 11 组按技能点亮（allow）
+-- main 的工具授权：6 组常驻（required）+ 12 组按技能点亮（allow）
 INSERT INTO agent_tool_grants (agent_id, grant_kind, item_type, ref) VALUES
     ('a0000000-0000-4000-8000-000000000001', 'required', 'group', 'builtin:file'),
     ('a0000000-0000-4000-8000-000000000001', 'required', 'group', 'builtin:exec'),
@@ -56,29 +59,52 @@ INSERT INTO agent_tool_grants (agent_id, grant_kind, item_type, ref) VALUES
     ('a0000000-0000-4000-8000-000000000001', 'allow',    'group', 'builtin:custom-tool-version'),
     ('a0000000-0000-4000-8000-000000000001', 'allow',    'group', 'builtin:flow-admin'),
     ('a0000000-0000-4000-8000-000000000001', 'allow',    'group', 'builtin:flow-version'),
-    ('a0000000-0000-4000-8000-000000000001', 'allow',    'group', 'builtin:flow-endpoint');
+    ('a0000000-0000-4000-8000-000000000001', 'allow',    'group', 'builtin:flow-endpoint'),
+    ('a0000000-0000-4000-8000-000000000001', 'allow',    'group', 'builtin:connection-read'),
+    ('a0000000-0000-4000-8000-000000000001', 'allow',    'group', 'builtin:connection-admin'),
+    ('a0000000-0000-4000-8000-000000000001', 'allow',    'group', 'builtin:flow-read'),
+    ('a0000000-0000-4000-8000-000000000001', 'allow',    'group', 'builtin:custom-tool-read'),
+    ('a0000000-0000-4000-8000-000000000001', 'allow',    'group', 'builtin:tool-grant-read'),
+    ('a0000000-0000-4000-8000-000000000001', 'allow',    'group', 'builtin:agent-endpoint-read'),
+    ('a0000000-0000-4000-8000-000000000001', 'allow',    'group', 'builtin:flow-endpoint-read'),
+    ('a0000000-0000-4000-8000-000000000001', 'allow',    'group', 'builtin:agent-version-read'),
+    ('a0000000-0000-4000-8000-000000000001', 'allow',    'group', 'builtin:skill-version-read'),
+    ('a0000000-0000-4000-8000-000000000001', 'allow',    'group', 'builtin:custom-tool-version-read'),
+    ('a0000000-0000-4000-8000-000000000001', 'allow',    'group', 'builtin:flow-version-read');
 
--- 技能的工具依赖（技能只"提出需求"，真正授权仍在上面的 allow 十一条里）
+-- 技能的工具依赖（技能只"提出需求"，真正授权仍在上面的 allow 二十二条里）
 INSERT INTO skill_tool_grants (skill_id, item_type, ref) VALUES
     ('a0000000-0000-4000-8000-000000000011', 'group', 'builtin:skill-own'),
     ('a0000000-0000-4000-8000-000000000011', 'group', 'builtin:skill-admin'),
+    ('a0000000-0000-4000-8000-000000000011', 'group', 'builtin:skill-version-read'),
     ('a0000000-0000-4000-8000-000000000011', 'group', 'builtin:skill-version'),
+    ('a0000000-0000-4000-8000-000000000012', 'group', 'builtin:tool-grant-read'),
     ('a0000000-0000-4000-8000-000000000012', 'group', 'builtin:tool-grant'),
     ('a0000000-0000-4000-8000-000000000012', 'group', 'builtin:skill-admin'),
+    ('a0000000-0000-4000-8000-000000000012', 'group', 'builtin:agent-version-read'),
     ('a0000000-0000-4000-8000-000000000012', 'group', 'builtin:agent-version'),
+    ('a0000000-0000-4000-8000-000000000012', 'group', 'builtin:agent-endpoint-read'),
     ('a0000000-0000-4000-8000-000000000012', 'group', 'builtin:agent-endpoint'),
+    ('a0000000-0000-4000-8000-000000000013', 'group', 'builtin:custom-tool-read'),
     ('a0000000-0000-4000-8000-000000000013', 'group', 'builtin:custom-tool'),
+    ('a0000000-0000-4000-8000-000000000013', 'group', 'builtin:custom-tool-version-read'),
     ('a0000000-0000-4000-8000-000000000013', 'group', 'builtin:custom-tool-version'),
+    ('a0000000-0000-4000-8000-000000000014', 'group', 'builtin:flow-read'),
     ('a0000000-0000-4000-8000-000000000014', 'group', 'builtin:flow-admin'),
+    ('a0000000-0000-4000-8000-000000000014', 'group', 'builtin:flow-version-read'),
     ('a0000000-0000-4000-8000-000000000014', 'group', 'builtin:flow-version'),
-    ('a0000000-0000-4000-8000-000000000014', 'group', 'builtin:flow-endpoint');
+    ('a0000000-0000-4000-8000-000000000014', 'group', 'builtin:flow-endpoint-read'),
+    ('a0000000-0000-4000-8000-000000000014', 'group', 'builtin:flow-endpoint'),
+    ('a0000000-0000-4000-8000-000000000015', 'group', 'builtin:connection-read'),
+    ('a0000000-0000-4000-8000-000000000015', 'group', 'builtin:connection-admin');
 
--- main 绑定这四份技能（起步套件：system prompt 里会带上它们的说明）
+-- main 绑定这五份技能（起步套件：system prompt 里会带上它们的说明）
 INSERT INTO agent_skill_bindings (agent_id, skill_id) VALUES
     ('a0000000-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000011'),
     ('a0000000-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000012'),
     ('a0000000-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000013'),
-    ('a0000000-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000014');
+    ('a0000000-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000014'),
+    ('a0000000-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000015');
 
 -- The LLM provider: DeepSeek over the OpenAI-compatible protocol.
 --

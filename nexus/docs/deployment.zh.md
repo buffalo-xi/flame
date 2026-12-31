@@ -453,7 +453,7 @@ SQL → 种子 → 执行器 → 应用面），把它塞进一个脚本等于�
 | schema | 种子内容 | 来源 |
 |---|---|---|
 | `platform` | 平台表结构、供应商预设（`llm_provider_presets` / `llm_presets_seed`）、限额默认值（`zz_limit_defaults`）、能力闸门（`capability_gates` / `plugin_gates` / `tenant_plugins`） | `nexus/platform/sql/*.sql` 按文件名数字顺序执行，按文件名 + 校验和记录在 `platform.schema_migrations` |
-| `t0` | 租户表结构、物化到磁盘的定义域文件（`main` 的 `AGENT.md`、四个受保护技能）、预置的 LLM 供应商与模型（`DeepSeek` 空密钥、停用，`deepseek-flash`）、注册行、租户管理员、全部能力、API key | `docker compose run --rm bootstrap`，等价于 PoC 的 `seedpoc` |
+| `t0` | 租户表结构、物化到磁盘的定义域文件（`main` 的 `AGENT.md`、五个受保护技能）、预置的 LLM 供应商与模型（`DeepSeek` 空密钥、停用，`deepseek-flash`）、注册行、租户管理员、全部能力、API key | `docker compose run --rm bootstrap`，等价于 PoC 的 `seedpoc` |
 
 **`platform` 的表结构是纯 SQL，账号与 `t0` 必须是命令**——这不是取舍：t0 的 `AGENT.md` 与技能文件由
 `provision.Provision` 物化，SQL 写不出文件；而平台账号的哈希必须由 `account.HashPassword` 生成，SQL 里只能写死
@@ -467,7 +467,7 @@ SQL → 种子 → 执行器 → 应用面），把它塞进一个脚本等于�
 | 1 | 平台管理员 `plat`（`auth.BootstrapAdminName`，代码常量、不可配置）；口令默认 `12345678`，可用 `FLAME_ADMIN_PASSWORD` 覆盖 | 已存在则**不改口令** |
 | 2 | 平台用户 `user01`，作为 t0 的 owner | 已存在则复用 |
 | 3 | 租户 `t0`，显示名 `Default tenant`：`provision.Provision` 建表、物化定义域文件、写注册行；租户管理员 `provision.DefaultAdminName` 同口令 | 已存在则跳过，保留现有数据 |
-| 4 | 校验 `main` 仍是 supervisor、四个受保护技能仍在 | 失败即退出——这是"控制台空着"的根因 |
+| 4 | 校验 `main` 仍是 supervisor、五个受保护技能仍在 | 失败即退出——这是"控制台空着"的根因 |
 | 5 | 给 t0 打开**全部**能力（`capability.All()`，与 PoC 同源同一份清单） | 幂等 |
 | 6 | 为 t0 主用户建 API key，默认 `sk-poc-t0-primary` | 已存在则复用 |
 | 7 | 补齐 t0 的预置 LLM 配置：供应商 `DeepSeek`（空密钥、停用）与模型 `deepseek-flash`。上面新建的租户已从模板拿到这两行，这一步是给种子出现之前就存在的 t0 补——它的 `provision` 不会再执行 | `ON CONFLICT DO NOTHING`，操作者自己配过的供应商/模型一律不覆盖 |

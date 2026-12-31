@@ -2,6 +2,7 @@
 package audit
 
 import (
+	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -65,6 +66,20 @@ func parseFilter(c *gin.Context) (audit.Filter, int, int, bool) {
 	return f, limit, offset, true
 }
 
+// Actors GET /admin/audit/actors - distinct actors in this tenant's audit log for the actor filter.
+func Actors(c *gin.Context) {
+	info, ok := authOf(c)
+	if !ok {
+		return
+	}
+	items, err := audit.Actors(info.Schema)
+	if err != nil {
+		xhttp.ErrCode(c, "common.internal", nil, "failed to query audit actors: "+err.Error(), "")
+		return
+	}
+	xhttp.OkJSON(c, "Success", gin.H{"items": items}, "")
+}
+
 // List GET /admin/audit?from=&to=&action=&actor_id=&target_type=&target_id=&status=&limit=&offset=
 func List(c *gin.Context) {
 	info, ok := authOf(c)
@@ -100,4 +115,119 @@ func Get(c *gin.Context) {
 		return
 	}
 	xhttp.OkJSON(c, "Success", gin.H{"entry": row}, "")
+}
+
+// Meta GET /admin/audit/meta - whether this tenant may purge its own audit rows.
+func Meta(c *gin.Context) {
+	info, ok := authOf(c)
+	if !ok {
+		return
+	}
+	allowed, err := audit.PurgeAllowed(info.Schema)
+	if err != nil {
+		xhttp.ErrCode(c, "common.internal", nil, "failed to read audit purge permission: "+err.Error(), "")
+		return
+	}
+	xhttp.OkJSON(c, "Success", gin.H{"purge_allowed": allowed, "effective_retention_days": audit.EffectiveTenantRetentionDays(info.Schema)}, "")
+}
+
+type purgeRequest struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
+// PurgePreview POST /admin/audit/purge/preview body {from?, to}
+func PurgePreview(c *gin.Context) {
+	info, ok := authOf(c)
+	if !ok {
+		return
+	}
+	allowed, err := audit.PurgeAllowed(info.Schema)
+	if err != nil {
+		xhttp.ErrCode(c, "common.internal", nil, "failed to read audit purge permission: "+err.Error(), "")
+		return
+	}
+	if !allowed {
+		xhttp.ErrCode(c, "audit.purge_forbidden", nil, audit.PurgeForbiddenError.Error(), "")
+		return
+	}
+	var req purgeRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		xhttp.ErrCode(c, "common.invalid_params", nil, "Invalid request body", "")
+		return
+	}
+	from, to, err := audit.ParsePurgeRange(req.From, req.To, time.Now().UTC())
+	if err != nil {
+		xhttp.ErrCode(c, "common.invalid_params", nil, err.Error(), "")
+		return
+	}
+	effFrom, effTo, retentionDays, clamped, rerr := audit.ResolvePurgeRange(info.Schema, from, to, time.Now().UTC())
+	if rerr != nil {
+		if errors.Is(rerr, audit.ErrPurgeRetentionForever) {
+			xhttp.ErrCode(c, "audit.retention_forever", nil, "audit retention is set to keep forever; manual purge is disabled", "")
+			return
+		}
+		if errors.Is(rerr, audit.ErrPurgeWithinRetention) {
+			xhttp.ErrCode(c, "audit.purge_retention", gin.H{"days": retentionDays}, "the selected range is inside the retention window", "")
+			return
+		}
+		xhttp.ErrCode(c, "common.invalid_params", nil, rerr.Error(), "")
+		return
+	}
+	n, err := audit.PurgePreview(info.Schema, effFrom, effTo)
+	if err != nil {
+		xhttp.ErrCode(c, "common.internal", nil, "failed to preview audit purge: "+err.Error(), "")
+		return
+	}
+	xhttp.OkJSON(c, "Success", gin.H{"rows": n, "effective_to": effTo.Format(time.RFC3339), "retention_days": retentionDays, "clamped": clamped}, "")
+}
+
+// Purge POST /admin/audit/purge body {from?, to}
+func Purge(c *gin.Context) {
+	info, ok := authOf(c)
+	if !ok {
+		return
+	}
+	allowed, err := audit.PurgeAllowed(info.Schema)
+	if err != nil {
+		xhttp.ErrCode(c, "common.internal", nil, "failed to read audit purge permission: "+err.Error(), "")
+		return
+	}
+	if !allowed {
+		xhttp.ErrCode(c, "audit.purge_forbidden", nil, audit.PurgeForbiddenError.Error(), "")
+		return
+	}
+	var req purgeRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		xhttp.ErrCode(c, "common.invalid_params", nil, "Invalid request body", "")
+		return
+	}
+	from, to, err := audit.ParsePurgeRange(req.From, req.To, time.Now().UTC())
+	if err != nil {
+		xhttp.ErrCode(c, "common.invalid_params", nil, err.Error(), "")
+		return
+	}
+	effFrom, effTo, retentionDays, _, rerr := audit.ResolvePurgeRange(info.Schema, from, to, time.Now().UTC())
+	if rerr != nil {
+		if errors.Is(rerr, audit.ErrPurgeRetentionForever) {
+			xhttp.ErrCode(c, "audit.retention_forever", nil, "audit retention is set to keep forever; manual purge is disabled", "")
+			return
+		}
+		if errors.Is(rerr, audit.ErrPurgeWithinRetention) {
+			xhttp.ErrCode(c, "audit.purge_retention", gin.H{"days": retentionDays}, "the selected range is inside the retention window", "")
+			return
+		}
+		xhttp.ErrCode(c, "common.invalid_params", nil, rerr.Error(), "")
+		return
+	}
+	deleted, err := audit.Purge(info.Schema, effFrom, effTo)
+	if err != nil {
+		xhttp.ErrCode(c, "common.internal", nil, "failed to purge audit log: "+err.Error(), "")
+		return
+	}
+	audit.Record(c, audit.Entry{
+		Action: "audit.purge", TargetType: "audit", TargetID: info.Schema, TargetName: info.Schema,
+		After: map[string]any{"schema": info.Schema, "from": req.From, "to": req.To, "deleted": deleted},
+	})
+	xhttp.OkJSON(c, "Success", gin.H{"deleted": deleted}, "")
 }

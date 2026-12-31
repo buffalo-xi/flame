@@ -19,8 +19,7 @@
       "subUser": "{count} tenant(s) under this account",
       "accountSuffix": " (account {account})",
       "copyAccountSuffix": ", click to copy the account name",
-      "unknownAccount": "Unknown account",
-      "navAudit": "Audit log"
+      "unknownAccount": "Unknown account"
     },
     "runtime": {
       "title": "Runtime",
@@ -170,7 +169,8 @@
       "sessHint": "Click to see which tenant holds them",
       "sessMeta": "{n} sessions · snapshot at {time}",
       "sessEmpty": "This instance has no sessions right now.",
-      "sessUntagged": "{n} more carry no tenant tag."
+      "sessUntagged": "{n} more carry no tenant tag.",
+      "tabAudit": "Management audit"
     },
     "system": {
       "nav": {
@@ -877,7 +877,7 @@
       "schemaPlaceholder": "Tenant schema",
       "from": "From",
       "to": "To",
-      "actionPlaceholder": "Action prefix",
+      "actionPlaceholder": "Action (prefix match, e.g. user.)",
       "statusPlaceholder": "Result",
       "statusOk": "ok",
       "statusError": "error",
@@ -895,7 +895,38 @@
       "http": "HTTP",
       "before": "Before",
       "after": "After",
-      "loadFailed": "Failed to load the audit log"
+      "loadFailed": "Failed to load the audit log",
+      "actionUser": "Users (user.*)",
+      "actionTenant": "Tenants (tenant.*)",
+      "actionAsset": "Assets (asset.*)",
+      "actionEndpoint": "Endpoints (endpoint.*)",
+      "actionConnection": "Connections (connection.*)",
+      "actionLlmUsage": "LLM usage (llm_usage.*)",
+      "actionHttp": "Generic HTTP (http:)",
+      "actorPlaceholder": "Actor",
+      "settingsBtn": "Retention & permissions",
+      "purgeBtn": "Purge log",
+      "settingsTitle": "Audit retention & purge permissions",
+      "retentionLabel": "Retention days",
+      "retentionHint": "Global default: 0 = keep forever (manual purge disabled); positive = days before auto-pruning allowed. Per tenant: blank = follow global, 0 = keep forever, positive = days.",
+      "save": "Save",
+      "saved": "Saved",
+      "permissionsTitle": "Tenant purge permissions",
+      "permissionsHint": "Per tenant: set retention days (blank follows the global default) and whether the tenant may purge its own audit log (default off).",
+      "noTenants": "No tenants",
+      "purgeTitle": "Purge audit log",
+      "purgeScope": "Scope",
+      "purgeAllTenants": "All tenants (platform + every tenant)",
+      "purgeHint": "Deletes audit entries in the selected date range (inclusive). This cannot be undone; entries from today are only deleted up to the current moment.",
+      "purgePreview": "{n} entries will be deleted",
+      "purgePreviewBtn": "Preview",
+      "purgeConfirm": "Delete",
+      "purgeDone": "Deleted {n} audit entries",
+      "cancel": "Cancel",
+      "purgeFailed": "Purge failed",
+      "purgeRetention": "Retention is {days} days: only entries before {to} can be purged",
+      "followDefault": "Follow default",
+      "retentionEffective": "effective: {days} d"
     }
   }
 }

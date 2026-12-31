@@ -15,11 +15,13 @@ import (
 // the tool to the model and the refusal only lands after the model already tried - the "no path around the tenant policy"
 // rule, enforced mechanically instead of by a comment.
 var gateFuncs = map[string]bool{
-	"requirePublish":         true,
-	"requireVersionWrite":    true,
-	"requireEndpointWrite":   true,
-	"requireEndpointExpose":  true,
-	"writeGlobalVarsAllowed": true,
+	"requirePublish":           true,
+	"requireVersionWrite":      true,
+	"requireEndpointWrite":     true,
+	"requireEndpointExpose":    true,
+	"writeGlobalVarsAllowed":   true,
+	"manageConnectionsAllowed": true,
+	"requireManageConnections": true,
 }
 
 // TestTenantPolicyMappingMatchesCallSites pins the mapping to the tools that actually enforce a switch.

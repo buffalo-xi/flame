@@ -30,18 +30,26 @@ func withVersionSwitches(t *testing.T, write, publish bool) {
 	t.Cleanup(func() { writeVersionsAllowed, publishVersionsAllowed = prevWrite, prevPublish })
 }
 
-// All seven sit on the supervisor-only surface; a non-super agent must not reach even the reads by name.
-func TestVersionToolsAreSupervisorOnly(t *testing.T) {
-	names := []string{"list_flow_versions", "read_flow_version", "release_flow_version", "rollback_flow_version",
-		"unrelease_flow_version", "apply_flow_version", "delete_flow_version"}
+// The read tools are an ordinary group; the five write tools stay supervisor-only.
+func TestVersionToolsSplitReadAndWrite(t *testing.T) {
 	withVersionSwitches(t, true, true)
-	for _, name := range names {
+	for _, name := range []string{"list_flow_versions", "read_flow_version"} {
+		tool, ok := Get(name)
+		if !ok {
+			t.Fatalf("%s is not registered", name)
+		}
+		if tool.Meta().Category != CategoryFlowVersionRead || IsSupervisorOnlyTool(name) {
+			t.Errorf("%s must be in ordinary read group %q", name, CategoryFlowVersionRead)
+		}
+	}
+	for _, name := range []string{"release_flow_version", "rollback_flow_version",
+		"unrelease_flow_version", "apply_flow_version", "delete_flow_version"} {
 		tool, ok := Get(name)
 		if !ok {
 			t.Fatalf("%s is not registered", name)
 		}
 		if tool.Meta().Category != CategoryFlowVersion || !IsSupervisorOnlyTool(name) {
-			t.Errorf("%s is not gated as a flow-version tool", name)
+			t.Errorf("%s is not gated as a flow-version write tool", name)
 		}
 		if _, err := ExecuteTool(context.Background(), &Context{
 			Schema: "t0", AgentName: "poet", IsSupervisor: false, Flows: versionFixture(nil),

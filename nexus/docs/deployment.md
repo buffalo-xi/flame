@@ -492,7 +492,7 @@ The seed lives in **two schemas**, with the same content as the PoC; only the ca
 | Schema | Seed content | Source |
 |---|---|---|
 | `platform` | platform tables, provider presets (`llm_provider_presets` / `llm_presets_seed`), limit defaults (`zz_limit_defaults`), capability gates (`capability_gates` / `plugin_gates` / `tenant_plugins`) | `nexus/platform/sql/*.sql` in numeric filename order, tracked per filename + checksum in `platform.schema_migrations` |
-| `t0` | tenant tables, definition files materialised to disk (`main`'s `AGENT.md`, the four protected skills), the seeded LLM provider and model (`DeepSeek` with an empty key and disabled, `deepseek-flash`), the registry row, the tenant administrator, every capability, the API key | `docker compose run --rm bootstrap`, equivalent to the PoC's `seedpoc` |
+| `t0` | tenant tables, definition files materialised to disk (`main`'s `AGENT.md`, the five protected skills), the seeded LLM provider and model (`DeepSeek` with an empty key and disabled, `deepseek-flash`), the registry row, the tenant administrator, every capability, the API key | `docker compose run --rm bootstrap`, equivalent to the PoC's `seedpoc` |
 
 **`platform`'s tables are pure SQL; the accounts and `t0` have to be a command** — that is not a trade-off: t0's
 `AGENT.md` and skill files are materialised by `provision.Provision` because SQL cannot write files, and a platform
@@ -507,7 +507,7 @@ What `bootstrap` does (equivalent to `seedpoc`, every step idempotent):
 | 1 | platform administrator `plat` (`auth.BootstrapAdminName`, a code constant, not configurable); password defaults to `12345678`, overridable with `FLAME_ADMIN_PASSWORD` | **the password is left alone** when the user exists |
 | 2 | platform user `user01` as the owner of t0 | reused when present |
 | 3 | tenant `t0`, display name `Default tenant`: `provision.Provision` creates the tables, materialises the definition files and writes the registry row; tenant administrator `provision.DefaultAdminName` with the same password | skipped; existing data is preserved |
-| 4 | verify `main` still holds the supervisor privilege and the four protected skills are present | failure aborts — this is the root cause of "the console is empty" |
+| 4 | verify `main` still holds the supervisor privilege and the five protected skills are present | failure aborts — this is the root cause of "the console is empty" |
 | 5 | grant t0 **every** capability (`capability.All()`, the same list the PoC uses) | idempotent |
 | 6 | create the API key for t0's primary user, default `sk-poc-t0-primary` | reused when present |
 | 7 | top up t0's seeded LLM configuration: provider `DeepSeek` (empty key, disabled) and model `deepseek-flash`. A tenant created above already has both from the template; this covers a t0 that predates the seed, whose `provision` run never re-executes | `ON CONFLICT DO NOTHING` — a provider or model the operator already configured is never overwritten |

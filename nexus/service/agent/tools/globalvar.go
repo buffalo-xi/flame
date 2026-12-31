@@ -26,15 +26,15 @@ import (
 //     by name, and a value in the model context lands in session records and SSE;
 //   - read_global_var is the point read, and a secret needs an explicit include_secret=true: the caller has to decide that
 //     the value is needed for this turn, instead of every secret being swept into the context by a list call;
-//   - the category is flow-admin (super agent only): the consumer is the identity that writes workflows and docs, and an
-//     ordinary agent has no use for the list of names anyway.
+//   - include_secret=true stays supervisor-only: the flow-read category is an ordinary grantable group, so an ordinary
+//     agent granted it can read names / descriptions / non-secret values, but never a secret value.
 
 type listGlobalVarsTool struct{}
 
 func (t *listGlobalVarsTool) Meta() ToolMeta {
 	return ToolMeta{
 		Name:     "list_global_vars",
-		Category: CategoryFlowAdmin,
+		Category: CategoryFlowRead,
 		Description: "List this tenant's global variable names and types (**values are not included**; read_global_var returns the value of one when you really need it, update_global_var writes one when the tenant allows agent writes). Check it before writing node config so the names you use are exact. " +
 			"Usage in workflows: add an entry to the node's config.inputs — " +
 			"`{\"source_type\": \"global\", \"source_key\": \"<name>\"}` — and reference it in templates as `{{ .input.<name> }}`, " +
@@ -128,10 +128,10 @@ type readGlobalVarTool struct{}
 func (t *readGlobalVarTool) Meta() ToolMeta {
 	return ToolMeta{
 		Name:     "read_global_var",
-		Category: CategoryFlowAdmin,
+		Category: CategoryFlowRead,
 		Description: "Read one tenant global variable by its exact name, including its value (use list_global_vars first for the names and descriptions). " +
 			"value is the stored string, even for kind number / bool. " +
-			"A kind=secret variable is withheld unless include_secret=true: the value then enters this conversation and the session record, so read one only when the user asked for it - " +
+			"A kind=secret variable is withheld unless include_secret=true (supervisor only); the value then enters this conversation and the session record, so read one only when the user asked for it - " +
 			"and never copy it into a prompt, a flow config or a document; reference it by name instead (`{\"source_type\":\"global\",\"source_key\":\"<name>\"}` in a flow, `${global_vars.<name>}` in AGENT.md / SKILL.md). " +
 			"A misspelled name is an error, not an empty value.",
 		Parameters: map[string]any{
@@ -159,6 +159,10 @@ func (t *readGlobalVarTool) Execute(ctx context.Context, c *Context, args map[st
 	if name == "" {
 		return nil, errors.New("name must not be empty; use list_global_vars to see the exact names")
 	}
+	includeSecret := argBool(args, "include_secret")
+	if includeSecret && !c.IsSupervisor {
+		return nil, errors.New("include_secret is restricted to supervisor agents; ask a supervisor or the user for a secret value, or reference the variable by name")
+	}
 
 	row, err := globalvarsrepo.NewRepository().Get(c.Schema, name)
 	if err != nil {
@@ -167,7 +171,7 @@ func (t *readGlobalVarTool) Execute(ctx context.Context, c *Context, args map[st
 	if row == nil {
 		return nil, fmt.Errorf("global variable %q does not exist: confirm the exact name with list_global_vars first", name)
 	}
-	return globalVarView(row, argBool(args, "include_secret")), nil
+	return globalVarView(row, includeSecret), nil
 }
 
 // globalVarView builds the answer for read_global_var. A secret is withheld unless the caller opted in, and the note says

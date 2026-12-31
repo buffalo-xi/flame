@@ -448,6 +448,10 @@ func SetupRoutes(router *gin.RouterGroup) {
 	auditGroup := router.Group("/audit")
 	{
 		auditGroup.GET("", adminaudit.List)
+		auditGroup.GET("/meta", adminaudit.Meta)
+		auditGroup.GET("/actors", adminaudit.Actors)
+		auditGroup.POST("/purge/preview", adminaudit.PurgePreview)
+		auditGroup.POST("/purge", adminaudit.Purge)
 		auditGroup.GET("/:id", adminaudit.Get)
 	}
 

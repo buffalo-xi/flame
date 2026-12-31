@@ -70,6 +70,16 @@ by start time, with duration, status, error and bounded input/output previews. T
 LLM usage ledger; agent tool calls are recorded per run with secrets masked. Flow nodes come from the node run
 records. Copies of prompts or tool output longer than 4 KiB are truncated in the preview.
 
+## Audit log
+
+Read-only trail of management changes in this tenant, under the Running page's "Audit log" tab: who, when, which
+action, target and result, with before/after JSON snapshots for high-risk actions. Passwords, API keys, tokens and
+secrets are masked before they reach the table; generic mutations are still recorded by the request middleware.
+Filter by date range, action prefix, actor id or result, and click a row to see the before/after detail. Purge is not
+available by default; when the platform administrator grants this tenant purge permission, a "Purge log" button deletes
+selected date ranges after a preview (the purge itself is recorded as an audit entry; when the platform has set a retention window, only entries older
+than it can be purged).
+
 ## Do not expect to see live runs here
 
 "Running" comes from the live ledger, history comes from database records. A running call never appears in

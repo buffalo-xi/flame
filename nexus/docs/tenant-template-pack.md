@@ -27,7 +27,8 @@ nexus/platform/provision/template/
     ├── skills/skill-authoring/SKILL.md
     ├── skills/agent-authoring/SKILL.md
     ├── skills/custom-tool-authoring/SKILL.md
-    └── skills/flow-authoring/SKILL.md
+    ├── skills/flow-authoring/SKILL.md
+    └── skills/connection-authoring/SKILL.md
 ```
 
 Embedded as a whole on the Go side:
@@ -81,9 +82,9 @@ out half-built:
 | --- | --- |
 | `nexus/sql/main_core_tool_grants.sql` | main's 6 required groups: `builtin:file` / `exec` / `shell` / `agent` / `skill` / `agent-admin` |
 | same (`seed.sql`) | one LLM provider `DeepSeek` (protocol `openai`, `https://api.deepseek.com`, icon `/static/llm/compatible.png`, **empty `api_key`**, **`enabled = false`**: a keyless provider cannot serve a call, and an enabled provider is read-only, so seeding it enabled would block the first edit) plus its model `deepseek-flash` (`gateway_model` the same, `context_window` 120000, `extra_params` `{"thinking": {"type": "disabled"}}`, `is_default = false` so a keyless model never takes the default slot) |
-| `nexus/sql/supervisor_on_demand_groups.sql` | the supervisor agent's 11 allow groups: `builtin:` `skill-own` / `skill-admin` / `skill-version` / `tool-grant` / `agent-version` / `agent-endpoint` / `custom-tool` / `custom-tool-version` / `flow-admin` / `flow-version` / `flow-endpoint`. Idempotent, and the only path by which an **existing** tenant picks up a later group (the template `seed.sql` materialises new tenants only) |
-| same | skill tool dependencies: `skill-authoring`→`skill-own`+`skill-admin`+`skill-version`; `agent-authoring`→`tool-grant`+`skill-admin`+`agent-version`+`agent-endpoint`; `custom-tool-authoring`→`custom-tool`+`custom-tool-version`; `flow-authoring`→`flow-admin`+`flow-version`+`flow-endpoint` |
-| same | main binds these four skills (the starter kit; its system prompt carries their descriptions) |
+| `nexus/sql/supervisor_on_demand_groups.sql` | the supervisor agent's 22 allow groups: write groups `builtin:` `skill-own` / `skill-admin` / `skill-version` / `tool-grant` / `agent-version` / `agent-endpoint` / `custom-tool` / `custom-tool-version` / `flow-admin` / `flow-version` / `flow-endpoint` / `connection-admin` plus read-only groups `skill-version-read` / `tool-grant-read` / `agent-version-read` / `agent-endpoint-read` / `custom-tool-read` / `custom-tool-version-read` / `flow-read` / `flow-version-read` / `flow-endpoint-read` / `connection-read`. Idempotent, and the only path by which an **existing** tenant picks up a later group (the template `seed.sql` materialises new tenants only) |
+| same | skill tool dependencies: `skill-authoring`→`skill-own`+`skill-admin`+`skill-version-read`+`skill-version`; `agent-authoring`→`tool-grant-read`+`tool-grant`+`skill-admin`+`agent-version-read`+`agent-version`+`agent-endpoint-read`+`agent-endpoint`; `custom-tool-authoring`→`custom-tool-read`+`custom-tool`+`custom-tool-version-read`+`custom-tool-version`; `flow-authoring`→`flow-read`+`flow-admin`+`flow-version-read`+`flow-version`+`flow-endpoint-read`+`flow-endpoint`; `connection-authoring`→`connection-read`+`connection-admin` |
+| same | main binds these five skills (the starter kit; its system prompt carries their descriptions) |
 
 Fixed uuids (the grant / binding rows in the seed reference them):
 
@@ -94,6 +95,7 @@ Fixed uuids (the grant / binding rows in the seed reference them):
 | skill `agent-authoring` | `a0000000-0000-4000-8000-000000000012` |
 | skill `custom-tool-authoring` | `a0000000-0000-4000-8000-000000000013` |
 | skill `flow-authoring` | `a0000000-0000-4000-8000-000000000014` |
+| skill `connection-authoring` | `a0000000-0000-4000-8000-000000000015` |
 | LLM provider `DeepSeek` | `a0000000-0000-4000-8000-000000000021` |
 | LLM model `deepseek-flash` | `a0000000-0000-4000-8000-000000000022` (references the provider above) |
 
@@ -143,7 +145,7 @@ cd d:/proj/flame/nexus
 $dst = "platform/provision/template/files"
 New-Item -ItemType Directory -Force "$dst/agents","$dst/skills" | Out-Null
 Copy-Item -Recurse -Force "data/tenants/t0/agents/main" "$dst/agents/"
-foreach ($s in 'skill-authoring','agent-authoring','custom-tool-authoring','flow-authoring') {
+foreach ($s in 'skill-authoring','agent-authoring','custom-tool-authoring','flow-authoring','connection-authoring') {
   Copy-Item -Recurse -Force "data/tenants/t0/skills/$s" "$dst/skills/"
 }
 ```

@@ -5,7 +5,7 @@
 -- 与 promoteSupervisor）：
 --   ① agents.tools_unrestricted / skill_discovery 置 true
 --   ② 「必须导入」里的默认单工具种子 → 六个 core 组（含 builtin:agent-admin）
---   ③ 绑定 agent-authoring / skill-authoring / custom-tool-authoring / flow-authoring
+--   ③ 绑定 agent-authoring / skill-authoring / custom-tool-authoring / flow-authoring / connection-authoring
 --
 -- 但已存在的 supervisor 不会再触发那段逻辑（管理端只在「值真的变了」时才调
 -- SetSupervisor，而 main 又永远不允许降级后重授），所以需要本脚本回填一次。
@@ -39,7 +39,7 @@ DECLARE
         'builtin:agent', 'builtin:skill', 'builtin:agent-admin'
     ];
     seed_skills text[] := ARRAY[
-        'agent-authoring', 'skill-authoring', 'custom-tool-authoring', 'flow-authoring'
+        'agent-authoring', 'skill-authoring', 'custom-tool-authoring', 'flow-authoring', 'connection-authoring'
     ];
 BEGIN
     FOR s IN
@@ -83,7 +83,7 @@ BEGIN
                   USING a.id, r;
             END LOOP;
 
-            -- ③ 四份 authoring 技能（skill 不存在则跳过，不阻断）
+            -- ③ five authoring skills (skip if a skill is missing)
             FOREACH r IN ARRAY seed_skills LOOP
                 EXECUTE format(
                     'INSERT INTO %I.agent_skill_bindings (agent_id, skill_id)

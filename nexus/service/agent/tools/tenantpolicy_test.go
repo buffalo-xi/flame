@@ -46,6 +46,9 @@ func TestTenantPolicyOfCoversEverySwitchedTool(t *testing.T) {
 		"retract_agent_endpoint": tenantpolicy.AgentsExposeEndpoints,
 		"expose_flow_endpoint":   tenantpolicy.AgentsExposeEndpoints,
 		"retract_flow_endpoint":  tenantpolicy.AgentsExposeEndpoints,
+
+		"create_mcp_connection": tenantpolicy.AgentsManageConnections,
+		"create_rpc_connection": tenantpolicy.AgentsManageConnections,
 	}
 
 	for name, key := range want {
@@ -78,6 +81,7 @@ func TestTenantPolicyOfLeavesReadsUngated(t *testing.T) {
 		"list_flow_versions", "read_flow_version", "list_agent_versions", "read_agent_version",
 		"list_skill_versions", "read_skill_version", "list_custom_tool_versions", "read_custom_tool_version",
 		"list_agent_endpoints", "list_flow_endpoints",
+		"list_connections", "list_connection_tools",
 		"list_global_vars", "read_global_var",
 		"read_agent", "read_flow", "create_flow", "delete_agent", "read_file",
 	} {

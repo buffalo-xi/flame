@@ -30,6 +30,7 @@ import (
 //	agents_publish_versions   the production side: release, rollback (switch production to a version), unrelease
 //	agents_write_endpoints    the endpoint slots of an agent / flow: create one, delete one (a slot alone stays unexposed)
 //	agents_expose_endpoints   the exposure switch: expose to callers outside the tenant, retract back
+//	agents_manage_connections MCP/RPC connection management by the super agent (default on)
 //
 // Versioning keeps two keys because "prepare but do not publish" is a real tenant policy, while splitting further would
 // create incoherent states (release allowed but rollback not: the agent cannot undo its own mistake). Endpoints split the
@@ -42,35 +43,44 @@ const (
 	AgentsPublishVersions = "agents_publish_versions"
 	AgentsWriteEndpoints  = "agents_write_endpoints"
 	AgentsExposeEndpoints = "agents_expose_endpoints"
+
+	// AgentsManageConnections governs the super agent's connection-creation tools (default on, matching the
+	// other write switches): creating an MCP/RPC connection reaches an external URL and may store a credential
+	// resolved from a secret global variable. Reads are not governed by this switch.
+	AgentsManageConnections = "agents_manage_connections"
 )
 
-// Product defaults: all of them are on. A tenant withdraws one deliberately; reading is never governed by these switches.
+// Product defaults: all six write switches are on. A tenant withdraws one deliberately; reading is never
+// governed by these switches.
 const (
-	DefaultAgentsWriteGlobalVars = true
-	DefaultAgentsWriteVersions   = true
-	DefaultAgentsPublishVersions = true
-	DefaultAgentsWriteEndpoints  = true
-	DefaultAgentsExposeEndpoints = true
+	DefaultAgentsWriteGlobalVars   = true
+	DefaultAgentsWriteVersions     = true
+	DefaultAgentsPublishVersions   = true
+	DefaultAgentsWriteEndpoints    = true
+	DefaultAgentsExposeEndpoints   = true
+	DefaultAgentsManageConnections = true
 )
 
 // Policy is one tenant's effective switch set: every field is filled (defaults applied), never "unknown".
 type Policy struct {
-	WriteGlobalVars bool `json:"agents_write_global_vars"`
-	WriteVersions   bool `json:"agents_write_versions"`
-	PublishVersions bool `json:"agents_publish_versions"`
-	WriteEndpoints  bool `json:"agents_write_endpoints"`
-	ExposeEndpoints bool `json:"agents_expose_endpoints"`
+	WriteGlobalVars   bool `json:"agents_write_global_vars"`
+	WriteVersions     bool `json:"agents_write_versions"`
+	PublishVersions   bool `json:"agents_publish_versions"`
+	WriteEndpoints    bool `json:"agents_write_endpoints"`
+	ExposeEndpoints   bool `json:"agents_expose_endpoints"`
+	ManageConnections bool `json:"agents_manage_connections"`
 }
 
 // DefaultPolicy is what an unsaved tenant gets. The column defaults in platform/sql/001_platform.sql carry the same
 // values, so a fresh row and no row mean the same thing.
 func DefaultPolicy() Policy {
 	return Policy{
-		WriteGlobalVars: DefaultAgentsWriteGlobalVars,
-		WriteVersions:   DefaultAgentsWriteVersions,
-		PublishVersions: DefaultAgentsPublishVersions,
-		WriteEndpoints:  DefaultAgentsWriteEndpoints,
-		ExposeEndpoints: DefaultAgentsExposeEndpoints,
+		WriteGlobalVars:   DefaultAgentsWriteGlobalVars,
+		WriteVersions:     DefaultAgentsWriteVersions,
+		PublishVersions:   DefaultAgentsPublishVersions,
+		WriteEndpoints:    DefaultAgentsWriteEndpoints,
+		ExposeEndpoints:   DefaultAgentsExposeEndpoints,
+		ManageConnections: DefaultAgentsManageConnections,
 	}
 }
 
@@ -83,9 +93,9 @@ func tableName() string {
 func Load(schema string) (Policy, error) {
 	p := DefaultPolicy()
 	err := db.DB.QueryRow(`SELECT agents_write_global_vars, agents_write_versions, agents_publish_versions,
-			agents_write_endpoints, agents_expose_endpoints
+			agents_write_endpoints, agents_expose_endpoints, agents_manage_connections
 		FROM `+tableName()+` WHERE tenant_id = $1`, schema).
-		Scan(&p.WriteGlobalVars, &p.WriteVersions, &p.PublishVersions, &p.WriteEndpoints, &p.ExposeEndpoints)
+		Scan(&p.WriteGlobalVars, &p.WriteVersions, &p.PublishVersions, &p.WriteEndpoints, &p.ExposeEndpoints, &p.ManageConnections)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return p, nil
@@ -133,6 +143,8 @@ func Lookup(schema string) func(key string) bool {
 			return p.WriteEndpoints
 		case AgentsExposeEndpoints:
 			return p.ExposeEndpoints
+		case AgentsManageConnections:
+			return p.ManageConnections
 		}
 		return true
 	}
@@ -163,13 +175,18 @@ func ExposeEndpointsAllowed(schema string) bool {
 	return allowed(schema, func(p Policy) bool { return p.ExposeEndpoints })
 }
 
+// ManageConnectionsAllowed reports whether agents may create MCP/RPC connections (default on, fail-closed on read error).
+func ManageConnectionsAllowed(schema string) bool {
+	return allowed(schema, func(p Policy) bool { return p.ManageConnections })
+}
+
 // Update writes the switches named in set, in one statement: unnamed columns keep their value, and a first save takes
 // the column default for them. Only the five known keys are accepted; an unknown key is ignored rather than written
 // (there is no column to write it to).
 func Update(schema string, set map[string]bool, updatedBy string) error {
 	order := []string{
 		AgentsWriteGlobalVars, AgentsWriteVersions, AgentsPublishVersions,
-		AgentsWriteEndpoints, AgentsExposeEndpoints,
+		AgentsWriteEndpoints, AgentsExposeEndpoints, AgentsManageConnections,
 	}
 	cols := make([]string, 0, len(set))
 	args := []any{schema}

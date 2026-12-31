@@ -97,6 +97,28 @@ func TestTemplateAppliesThroughTheDriver(t *testing.T) {
 		t.Errorf("main has no required tool grants: a fresh tenant would start with an agent that can do nothing")
 	}
 
+	// The connection-authoring skill is packaged, seeded, declares builtin:connection and is bound to main.
+	var connSkillBound, connDeps bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM skills sk
+		  JOIN agent_skill_bindings b ON b.skill_id = sk.id
+		  JOIN agents a ON a.id = b.agent_id
+		 WHERE sk.name = 'connection-authoring' AND a.name = 'main')`).Scan(&connSkillBound); err != nil {
+		t.Fatalf("failed to query the connection-authoring binding: %v", err)
+	}
+	if !connSkillBound {
+		t.Errorf("connection-authoring is not bound to main: the connection tools would never be activated")
+	}
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM skills sk
+		  JOIN skill_tool_grants g ON g.skill_id = sk.id
+		 WHERE sk.name = 'connection-authoring' AND g.ref = 'builtin:connection-read')`).Scan(&connDeps); err != nil {
+		t.Fatalf("failed to query the connection-authoring tool dependency: %v", err)
+	}
+	if !connDeps {
+		t.Errorf("connection-authoring does not declare builtin:connection-read: use_skill would activate nothing")
+	}
+
 	if err := tx.Commit(); err != nil {
 		t.Fatalf("failed to commit: %v", err)
 	}

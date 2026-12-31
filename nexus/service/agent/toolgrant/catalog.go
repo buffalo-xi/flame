@@ -369,26 +369,37 @@ func (c *Catalog) auth() *auth.AuthInfo { return &auth.AuthInfo{Schema: c.schema
 // It is not part of builtinGroupCategories, so the panel gains no extra card duplicating the four groups.
 func BuiltinCategories() map[string]bool {
 	return map[string]bool{
-		tools.CategoryFile:              true,
-		tools.CategoryExec:              true,
-		tools.CategoryShell:             true,
-		tools.CategoryScript:            true,
-		tools.CategoryBrowser:           true,
-		tools.CategoryAgent:             true,
-		tools.CategorySkill:             true,
-		tools.CategorySkillOwn:          true,
-		tools.CategoryAgentAdmin:        true,
-		tools.CategoryAgentEndpoint:     true,
-		tools.CategoryAgentVersion:      true,
-		tools.CategorySkillVersion:      true,
-		tools.CategorySkillAdmin:        true,
-		tools.CategoryToolGrant:         true,
-		tools.CategoryCustomTool:        true,
-		tools.CategoryCustomToolVersion: true,
-		tools.CategoryFlowAdmin:         true,
-		tools.CategoryFlowEndpoint:      true,
-		tools.CategoryFlowVersion:       true,
-		tools.CategorySuper:             true,
+		tools.CategoryFile:                  true,
+		tools.CategoryExec:                  true,
+		tools.CategoryShell:                 true,
+		tools.CategoryScript:                true,
+		tools.CategoryBrowser:               true,
+		tools.CategoryAgent:                 true,
+		tools.CategorySkill:                 true,
+		tools.CategorySkillOwn:              true,
+		tools.CategoryAgentAdmin:            true,
+		tools.CategoryAgentEndpoint:         true,
+		tools.CategoryAgentVersion:          true,
+		tools.CategorySkillVersion:          true,
+		tools.CategorySkillAdmin:            true,
+		tools.CategoryToolGrant:             true,
+		tools.CategoryCustomTool:            true,
+		tools.CategoryCustomToolVersion:     true,
+		tools.CategoryFlowAdmin:             true,
+		tools.CategoryFlowEndpoint:          true,
+		tools.CategoryFlowVersion:           true,
+		tools.CategoryConnectionRead:        true,
+		tools.CategoryFlowRead:              true,
+		tools.CategoryCustomToolRead:        true,
+		tools.CategoryToolGrantRead:         true,
+		tools.CategoryAgentEndpointRead:     true,
+		tools.CategoryFlowEndpointRead:      true,
+		tools.CategoryAgentVersionRead:      true,
+		tools.CategorySkillVersionRead:      true,
+		tools.CategoryCustomToolVersionRead: true,
+		tools.CategoryFlowVersionRead:       true,
+		tools.CategoryConnectionAdmin:       true,
+		tools.CategorySuper:                 true,
 	}
 }
 
@@ -1157,6 +1168,11 @@ var builtinGroupCategories = []string{
 	tools.CategorySkillVersion, tools.CategorySkillAdmin,
 	tools.CategoryToolGrant, tools.CategoryCustomTool, tools.CategoryCustomToolVersion,
 	tools.CategoryFlowAdmin, tools.CategoryFlowEndpoint, tools.CategoryFlowVersion,
+	tools.CategoryConnectionRead, tools.CategoryFlowRead, tools.CategoryCustomToolRead,
+	tools.CategoryToolGrantRead, tools.CategoryAgentEndpointRead, tools.CategoryFlowEndpointRead,
+	tools.CategoryAgentVersionRead, tools.CategorySkillVersionRead,
+	tools.CategoryCustomToolVersionRead, tools.CategoryFlowVersionRead,
+	tools.CategoryConnectionAdmin,
 }
 
 // Groups is the referenceable group catalog (built-in categories / connections / local endpoints / presets / custom groups).
@@ -1369,24 +1385,46 @@ func builtinCategoryLabel(category string) string {
 		return "Agent administration (super agent only): create / modify / delete agents and bind skills to them"
 	case tools.CategoryAgentEndpoint:
 		return "Agent endpoints (super agent only): add / delete an agent's mcp / rpc slots and expose / retract them - exposing opens a door to callers outside the tenant, so it is a separate switch from authoring"
+	case tools.CategoryAgentEndpointRead:
+		return "Agent endpoints read (ordinary grantable group): list an agent's mcp / rpc slots and exposure state; no tenant switch, read-only"
 	case tools.CategoryAgentVersion:
-		return "Agent versions (super agent only): list / read / release / roll back / take offline / apply / delete an agent's released versions (reading one version never touches the draft; a release freezes AGENT.md and the private skills)"
+		return "Agent versions (super agent only): release / roll back / take offline / apply / delete an agent's released versions (a release freezes AGENT.md and the private skills)"
+	case tools.CategoryAgentVersionRead:
+		return "Agent versions read (ordinary grantable group): list and read an agent's released versions without changing the draft or the production pointer"
 	case tools.CategorySkillVersion:
-		return "Skill versions (super agent only): list / read / release / roll back / take offline / apply / delete the released versions of a tenant-level skill (reading one version never touches the draft; a private skill is frozen with its owning agent)"
+		return "Skill versions (super agent only): release / roll back / take offline / apply / delete the released versions of a tenant-level skill (a private skill is frozen with its owning agent)"
+	case tools.CategorySkillVersionRead:
+		return "Skill versions read (ordinary grantable group): list and read the released versions of a tenant-level skill without changing them"
 	case tools.CategorySkillAdmin:
 		return "Skill administration (super agent only): create / modify / delete **shared (tenant-level)** skills, and create / modify / delete **private** skills for other agents"
 	case tools.CategoryToolGrant:
 		return "Grant administration (super agent only): grant / revoke an agent's tools and the call relationships between agents"
+	case tools.CategoryToolGrantRead:
+		return "Tool catalog search (ordinary grantable group): read-only search over grantable tool groups; ordinary callers see only their own identity"
 	case tools.CategoryCustomTool:
-		return "Custom tool administration (super agent only): create / modify / delete / list this tenant's custom tools"
+		return "Custom tool administration (super agent only): create / modify / delete this tenant's custom tools"
+	case tools.CategoryCustomToolRead:
+		return "Custom tools read (ordinary grantable group): list this tenant's custom tools"
 	case tools.CategoryCustomToolVersion:
-		return "Custom tool versions (super agent only): list / read / release / roll back / take offline / apply / delete the released versions of a custom tool (reading one version never touches the draft; a release freezes the scripts and TOOL.json, never the runtime configs)"
+		return "Custom tool versions (super agent only): release / roll back / take offline / apply / delete the released versions of a custom tool (a release freezes the scripts and TOOL.json, never the runtime configs)"
+	case tools.CategoryCustomToolVersionRead:
+		return "Custom tool versions read (ordinary grantable group): list and read a custom tool's released versions without changing them"
 	case tools.CategoryFlowAdmin:
-		return "Flow administration (super agent only): create / list / read / validate / delete / test-run flows, inspect run records, declare flow and global variables. Authoring alone exposes nothing - see flow-endpoint"
+		return "Flow administration (super agent only): create / update / delete / test-run flows, edit nodes and edges, declare flow arguments / variables / env vars and write global variables. Authoring alone exposes nothing - see flow-endpoint"
+	case tools.CategoryFlowRead:
+		return "Flow inspection (ordinary grantable group): list / read / validate flows, read run records, list global variables and read non-secret variable metadata (secret values stay supervisor-only)"
 	case tools.CategoryFlowEndpoint:
 		return "Flow endpoints (super agent only): add / delete a workflow's mcp slot and expose / retract its mcp / rpc endpoints - exposing needs a released version and opens a door to callers outside the tenant"
+	case tools.CategoryFlowEndpointRead:
+		return "Flow endpoints read (ordinary grantable group): list a workflow's mcp / rpc slots and exposure state; no tenant switch, read-only"
 	case tools.CategoryFlowVersion:
-		return "Flow versions (super agent only): list / read / release / roll back / take offline / apply / delete the released versions of a workflow (reading one version never touches the draft; a release also decides sub-flow draft following)"
+		return "Flow versions (super agent only): release / roll back / take offline / apply / delete the released versions of a workflow (a release also decides sub-flow draft following)"
+	case tools.CategoryFlowVersionRead:
+		return "Flow versions read (ordinary grantable group): list and read a workflow's released versions without changing the draft or the production pointer"
+	case tools.CategoryConnectionRead:
+		return "Connections read (ordinary grantable group): list this tenant's MCP / RPC connections and their discovered tools with input schemas; never returns credentials or host-process configuration"
+	case tools.CategoryConnectionAdmin:
+		return "Connection administration (super agent only): create streamable_http MCP / RPC connections with a bearer token referenced from a secret global variable (stdio is never available to agents; creating requires the tenant switch)"
 	case tools.CategorySuper:
 		return "Super agent only (transitional aggregate group, equivalent to the union of the management groups)"
 	default:

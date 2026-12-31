@@ -45,8 +45,8 @@ P0 rules:
 - only **one** unit per listing;
 - an agent's tenant-level skill dependencies are **not inlined**; on install they are matched by name against the target
   tenant's existing skills, and misses go into `warnings`. Inline bundling is P1.
-- **almost any entity can be listed / exported**: protected names (`main` / `skill-authoring` / `agent-authoring` /
-  `custom-tool-authoring`), over-privileged agents and deprecated state are never blocked, only surfaced as `warnings`.
+- **almost any entity can be listed / exported**: protected names (`main` / `skill-authoring` / `agent-authoring` / `custom-tool-authoring` / `flow-authoring` /
+  `connection-authoring`), over-privileged agents and deprecated state are never blocked, only surfaced as `warnings`.
   Content and identity are handled separately — `agent_relations` do not travel with the package (they cannot be remapped
   across tenants), while the agent's definition attributes `is_supervisor` / `tools_unrestricted` / `skill_discovery` /
   `default_language` **do** (see §7, §12.1): they describe "how this agent runs", they take effect per package after install

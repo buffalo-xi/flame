@@ -119,7 +119,7 @@ type listCustomToolVersionsTool struct{}
 func (t *listCustomToolVersionsTool) Meta() ToolMeta {
 	return ToolMeta{
 		Name:     "list_custom_tool_versions",
-		Category: CategoryCustomToolVersion,
+		Category: CategoryCustomToolVersionRead,
 		Description: "List a custom tool's versions, newest first: the number, whether it is the one **production runs** (`current`), the note, who released it, when, how many files it froze. " +
 			"Read-only and always available (no tenant switch). " +
 			"`draft_changed` says whether the draft differs from the current version, i.e. whether release_custom_tool_version would produce a new definition at all. " +
@@ -166,7 +166,7 @@ type readCustomToolVersionTool struct{}
 func (t *readCustomToolVersionTool) Meta() ToolMeta {
 	return ToolMeta{
 		Name:     "read_custom_tool_version",
-		Category: CategoryCustomToolVersion,
+		Category: CategoryCustomToolVersionRead,
 		Description: "Read one existing version of a custom tool **whole**: the header (which version, whether production runs it, note, who released it and when), the frozen contract (display name, description, parameter schema, output, language, entry, timeout, max output, egress, the declared config fields) and the file manifest. " +
 			"By default the content of `TOOL.json` comes back; pass `file` with a path from `files` (e.g. `main.py`) to read another one, capped at " + fmt.Sprint(MaxVersionFileBytes) + " bytes (`truncated: true` says it was cut). " +
 			"**Read-only: the draft is not touched**, so this is how to see what production runs without losing the draft (apply_custom_tool_version would overwrite it). " +

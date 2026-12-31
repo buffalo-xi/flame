@@ -120,7 +120,7 @@ to create by hand:
 | `user01` | `12345678` | platform `user` role, owner of the demo tenant |
 | `primary` | `12345678` | administrator *inside* the `t0` tenant (the account provisioning hands over) |
 
-The tenant `t0` ("Demo tenant") already exists with the preinstalled `main` agent, the four built-in skills, the seeded
+The tenant `t0` ("Demo tenant") already exists with the preinstalled `main` agent, the five built-in skills, the seeded
 LLM provider `DeepSeek` and model `deepseek-flash` (no key yet, provider disabled), and every capability switched on. An
 apikey
 `sk-poc-t0-primary` is bound to `primary`, so `/service/mcp/t0` and `/service/rpc/t0`
@@ -197,7 +197,7 @@ docker compose -f deploy/poc/docker-compose.yml down -v     # drops the volume a
 ```
 
 Upgrading from an older image: the platform SQL under `nexus/platform/sql` is re-applied on every boot, but a tenant's
-**table definitions and definition-domain files** (`agents/main/AGENT.md`, the four protected skills) are written once, when
+**table definitions and definition-domain files** (`agents/main/AGENT.md`, the five protected skills) are written once, when
 the tenant is created. A kept volume therefore runs the old shape under new code — `down -v` (a fresh volume) is the honest
 upgrade path for a demo box.
 
@@ -207,7 +207,7 @@ upgrade path for a demo box.
 |---|---|
 | page loads, every API call is 503 | a hard dependency is not up yet — `docker compose ... logs -f flame \| tail -50`, look for `readiness` |
 | login rejected | the admin seed did not run (check the bootstrap output in the logs) or the password is not `12345678` |
-| bootstrap stops at `check the preinstalled assets of t0` | the tenant lost `main` or one of the four protected skills (only reachable by editing the database by hand); start from a fresh volume, or put the row back |
+| bootstrap stops at `check the preinstalled assets of t0` | the tenant lost `main` or one of the five protected skills (only reachable by editing the database by hand); start from a fresh volume, or put the row back |
 | console works, chat answers with a model error | no provider/model configured (step 2 above) |
 | browser tool: "browser unavailable" | Chromium could not start — most often `shm_size` was removed from the compose file |
 | `flame-litellm` restarting in a loop | its database is not there yet: it starts before the flame container finished initialising. Check `docker compose ... logs flame-litellm` — a `pg_hba` rejection means the trust line for the compose network is missing, a connection refusal means the cluster is still starting |

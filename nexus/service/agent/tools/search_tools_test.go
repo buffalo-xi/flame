@@ -42,17 +42,32 @@ func TestSearchToolsDefaultsToSelf(t *testing.T) {
 	}
 }
 
-// search_tools is a super category: the execution-layer hard gate only lets the super agent through.
-func TestSearchToolsIsSupervisorOnly(t *testing.T) {
-	if !IsSupervisorOnlyTool("search_tools") {
-		t.Fatal("search_tools should be super-agent only")
+// search_tools is an ordinary read group; a non-supervisor may search its own catalog but not target another agent.
+func TestSearchToolsIsReadOnlyAndTargetsSelf(t *testing.T) {
+	tool, ok := Get("search_tools")
+	if !ok {
+		t.Fatal("search_tools is not registered")
 	}
-	_, err := ExecuteTool(context.Background(), &Context{
-		AgentName:    "poet",
-		ToolCatalog:  &stubCatalog{},
+	if tool.Meta().Category != CategoryToolGrantRead || IsSupervisorOnlyTool("search_tools") {
+		t.Fatalf("search_tools must be in ordinary read group %q", CategoryToolGrantRead)
+	}
+	stub := &stubCatalog{}
+	c := &Context{
+		AgentName: "poet", AgentID: "uuid-poet", IsSupervisor: false, ToolCatalog: stub,
 		AllowedTools: map[string]bool{"search_tools": true},
-	}, "search_tools", nil)
-	if err == nil || !strings.Contains(err.Error(), "restricted") {
-		t.Fatalf("a non-super agent call should be refused, got %v", err)
+	}
+	if _, err := ExecuteTool(context.Background(), c, "search_tools", map[string]any{"query": "fs"}); err != nil {
+		t.Fatalf("ordinary self search failed: %v", err)
+	}
+	if stub.agentName != "poet" {
+		t.Fatalf("forwarded agent = %q, want own identity", stub.agentName)
+	}
+	stub.agentName = ""
+	_, err := ExecuteTool(context.Background(), c, "search_tools", map[string]any{"agent": "main"})
+	if err == nil || !strings.Contains(err.Error(), "supervisor") {
+		t.Fatalf("targeting another agent must be supervisor-only, got %v", err)
+	}
+	if stub.agentName != "" {
+		t.Fatalf("the manager must not be called for a refused target, got %q", stub.agentName)
 	}
 }

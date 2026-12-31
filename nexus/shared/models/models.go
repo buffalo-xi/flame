@@ -378,17 +378,18 @@ func SupervisorCoreGrants() []ToolGroupItem {
 // foundational skill appears that must not be deleted yet need not be bound by default, a merged form could not express
 // it.
 //
-// Why these four: the management classes (agent-admin / agent-version / agent-endpoint / skill-admin / skill-version /
-// tool-grant / custom-tool / custom-tool-version / flow-admin / flow-version / flow-endpoint)
+// Why these five: the management classes (agent-admin / agent-version / agent-endpoint / skill-admin / skill-version /
+// tool-grant / custom-tool / custom-tool-version / flow-admin / flow-version / flow-endpoint / connection)
 // are all injected on demand with their skill (see the "Not in core (on demand)" paragraph of the SupervisorCoreGrantRefs
 // comment), and a binding only puts the skill into the prompt catalogue; without the binding a new supervisor holds only
-// the six resident groups, and "create a skill" / "change a grant" / "write a custom tool" / "build a workflow" can never
-// light up — an identity without hands.
+// the six resident groups, and "create a skill" / "change a grant" / "write a custom tool" / "build a workflow" /
+// "manage connections" can never light up — an identity without hands.
 var SupervisorSeedSkills = []string{
 	"agent-authoring",
 	"skill-authoring",
 	"custom-tool-authoring",
 	"flow-authoring",
+	"connection-authoring",
 }
 
 // toolGrantsOf turns a tool name list into a grant item list (used by DefaultAgentToolGrants).

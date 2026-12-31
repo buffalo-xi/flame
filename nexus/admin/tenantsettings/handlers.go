@@ -12,12 +12,13 @@ import (
 // Tenant policy switches (/admin/tenantsettings)
 //
 // A row per tenant in platform.tenant_settings, one boolean column per switch; the code default applies until the tenant
-// saves one. Five switches today, grouped by blast radius:
+// saves one. Six switches today, grouped by blast radius:
 //   agents_write_global_vars  writes to {schema}.global_vars (update_global_var)
 //   agents_write_versions     draft-side versioning: apply a version into the draft, delete a historical version
 //   agents_publish_versions   production-side versioning: release / rollback / unrelease
 //   agents_write_endpoints    endpoint slots of an agent / flow: create one, delete one (a slot stays unexposed)
 //   agents_expose_endpoints   the exposure switch: expose to callers outside the tenant, retract back
+//   agents_manage_connections create MCP/RPC connections (default off; reads are always available)
 //
 // The switches that matter for behaviour are read by shared/tenantpolicy on the tool call itself, not here: this API only
 // stores them. Reads are not cached, so turning one off takes effect on the next tool call.
@@ -25,11 +26,12 @@ import (
 
 // updateRequest is a partial update: only the keys sent are written. Pointers distinguish "not sent" from false.
 type updateRequest struct {
-	AgentsWriteGlobalVars *bool `json:"agents_write_global_vars"`
-	AgentsWriteVersions   *bool `json:"agents_write_versions"`
-	AgentsPublishVersions *bool `json:"agents_publish_versions"`
-	AgentsWriteEndpoints  *bool `json:"agents_write_endpoints"`
-	AgentsExposeEndpoints *bool `json:"agents_expose_endpoints"`
+	AgentsWriteGlobalVars   *bool `json:"agents_write_global_vars"`
+	AgentsWriteVersions     *bool `json:"agents_write_versions"`
+	AgentsPublishVersions   *bool `json:"agents_publish_versions"`
+	AgentsWriteEndpoints    *bool `json:"agents_write_endpoints"`
+	AgentsExposeEndpoints   *bool `json:"agents_expose_endpoints"`
+	AgentsManageConnections *bool `json:"agents_manage_connections"`
 }
 
 // GetTenantSettings reports the effective policy switches, defaults filled in.
@@ -72,6 +74,9 @@ func UpdateTenantSettings(c *gin.Context) {
 	}
 	if req.AgentsExposeEndpoints != nil {
 		set[tenantpolicy.AgentsExposeEndpoints] = *req.AgentsExposeEndpoints
+	}
+	if req.AgentsManageConnections != nil {
+		set[tenantpolicy.AgentsManageConnections] = *req.AgentsManageConnections
 	}
 	if len(set) == 0 {
 		xhttp.ErrCode(c, "common.invalid_params", nil, "nothing to update: send at least one switch", "")

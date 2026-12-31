@@ -28,16 +28,18 @@ var protectedAgents = map[string]struct{}{
 }
 
 // protectedSkills is the skill list that may not be deleted or renamed.
-// All four are the knowledge source of "meta capabilities" and are system cornerstones:
+// All five are the knowledge source of "meta capabilities" and are system cornerstones:
 //   - skill-authoring        -> how to create / maintain a skill
 //   - agent-authoring        -> how to create / maintain an agent
 //   - custom-tool-authoring  -> how to turn business logic into a custom tool (custom__*)
 //   - flow-authoring         -> how to create / maintain a workflow and expose it as an mcp / rpc endpoint
+//   - connection-authoring   -> how to inspect and create outbound MCP / RPC connections
 var protectedSkills = map[string]struct{}{
 	"skill-authoring":       {},
 	"agent-authoring":       {},
 	"custom-tool-authoring": {},
 	"flow-authoring":        {},
+	"connection-authoring":  {},
 }
 
 // IsSupervisor is the identity criterion: does this agent hold the super privilege (nil safe, returns false).

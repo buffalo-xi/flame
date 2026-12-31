@@ -190,7 +190,7 @@ Writing requirements:
 - **be short**. A skill is knowledge read on demand; the longer it is, the more it costs.
 
 **System skills are always written in English**: `skill-authoring` / `agent-authoring` / `custom-tool-authoring` /
-`flow-authoring`, together with their `references/` and `templates/`, are part of the system prompt. Any change to those files
+`flow-authoring` / `connection-authoring`, together with their `references/` and `templates/`, are part of the system prompt. Any change to those files
 must be written in **English**, whatever language the user speaks. Tenant-built skills follow the user's language.
 
 **The body can reference global variables**: write `${global_vars.<variable name>}` (note `${}`, not the `{{ }}` used in flows);
@@ -427,7 +427,8 @@ tenant-level skill that was never released has no body to inject for agents that
 - **The `SKILL.md` entry file cannot be deleted on its own**: under root addressing `delete_file` refuses to delete `SKILL.md`
   (deleting it would leave an empty skill "registered in the database without a body", and at runtime a missing body degrades
   silently to empty content). To delete a whole skill use `delete_own_skill` / `delete_shared_skill` / `delete_agent_skill`.
-- **`skill-authoring` / `agent-authoring` are system cornerstones: they cannot be deleted or renamed** (body and description remain
+- **The built-in system skills (`skill-authoring` / `agent-authoring` / `custom-tool-authoring` / `flow-authoring` /
+  `connection-authoring`) are system cornerstones: they cannot be deleted or renamed** (body and description remain
   editable). The same applies to the built-in super agent `main` (cannot be deleted / renamed; it can be called by other agents, and
   when invoked it always reads drafts) — this sits outside the status gate; when the error says `protected`, stop retrying.
 - **The system prompt carries only name + description**; the body is read with `read_skill`. So `description` must state clearly

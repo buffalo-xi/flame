@@ -10,17 +10,18 @@
 --     agent-version / agent-endpoint  ← use_skill(agent-authoring)
 --     custom-tool / custom-tool-version  ← use_skill(custom-tool-authoring)
 --     flow-admin / flow-version / flow-endpoint  ← use_skill(flow-authoring)
+--     connection / connection-admin  ← use_skill(connection-authoring)
 --
 -- 生效链路（缺一环就静默不生效，read_agent 的 effective/via_skill 可查）：
 --   required 无此组 → allow 有此组 → 某个**本轮已激活**（use_skill 过）的技能在
 --   skill_tool_grants 里声明了它 → 候选 ∩ allow → 生效
 --
 -- 三件事：
---   1. 给**所有 supervisor** 落十一条 allow 组行（判据 is_supervisor，不是 name='main'：
+--   1. 给**所有 supervisor** 落十二条 allow 组行（判据 is_supervisor，不是 name='main'：
 --      租户可以再配出同等权限的 agent，只给 main 落会让新 supervisor 在关掉
 --      「不限制工具」后立刻失去这几类能力）
---   2. 给四个 *-authoring 技能写工具依赖
---   3. 把「发版 / 端点」写进四份 authoring 技能的**描述**：prompt 里只显示 name + description，
+--   2. 给五个 *-authoring 技能写工具依赖
+--   3. 把「发版 / 端点 / 连接」写进五份 authoring 技能的**描述**：prompt 里只显示 name + description，
 --      描述不提这件事，模型就不会为「回滚一版」「收回端点」去 use_skill，那几组工具等于不存在
 --
 -- 历史：这里曾有一步「摘掉 main 对三个 authoring 技能的绑定」。那个前提
@@ -42,7 +43,7 @@ BEGIN
            AND table_schema NOT IN ('pg_catalog', 'information_schema', 'public', 'platform')
          ORDER BY table_schema
     LOOP
-        -- 1) supervisor 的「可使用」：十一个按需组
+        -- 1) supervisor "allow" groups: twelve on-demand groups
         --    判据用 is_supervisor：内置 main 与后续授予的走同一套（见 agents.CreateAgent /
         --    promoteSupervisor）。这些行在「不限制工具」开启时不参与判定（候选直接给），
         --    但它们是关掉该开关后唯一的生效依据，也是管理端面板上「这些能力存在」的记录。
@@ -55,13 +56,20 @@ BEGIN
             ON CONFLICT (agent_id, grant_kind, item_type, ref) DO NOTHING
         $f$, s, s)
         USING ARRAY['builtin:skill-own', 'builtin:skill-admin', 'builtin:skill-version',
-                    'builtin:tool-grant', 'builtin:agent-version', 'builtin:agent-endpoint',
-                    'builtin:custom-tool', 'builtin:custom-tool-version', 'builtin:flow-admin',
-                    'builtin:flow-version', 'builtin:flow-endpoint'];
+                    'builtin:skill-version-read',
+                    'builtin:tool-grant', 'builtin:tool-grant-read',
+                    'builtin:agent-version', 'builtin:agent-version-read',
+                    'builtin:agent-endpoint', 'builtin:agent-endpoint-read',
+                    'builtin:custom-tool', 'builtin:custom-tool-read',
+                    'builtin:custom-tool-version', 'builtin:custom-tool-version-read',
+                    'builtin:flow-admin', 'builtin:flow-read',
+                    'builtin:flow-version', 'builtin:flow-version-read',
+                    'builtin:flow-endpoint', 'builtin:flow-endpoint-read',
+                    'builtin:connection-read', 'builtin:connection-admin'];
         GET DIAGNOSTICS n = ROW_COUNT;
         RAISE NOTICE 'allow grants: % row(s) in schema %', n, s;
 
-        -- 2) 四个 authoring 技能的工具依赖（技能只能「提出需求」，授权仍在 allow 里）
+        -- 2) five authoring skills' tool dependencies (the skill only declares; allow still gates)
         EXECUTE format($f$
             INSERT INTO %I.skill_tool_grants (skill_id, item_type, ref)
             SELECT sk.id, 'group', d.dep
@@ -69,16 +77,27 @@ BEGIN
              CROSS JOIN (VALUES
                     ('skill-authoring',      'builtin:skill-own'),
                     ('skill-authoring',      'builtin:skill-admin'),
+                    ('skill-authoring',      'builtin:skill-version-read'),
                     ('skill-authoring',      'builtin:skill-version'),
+                    ('agent-authoring',      'builtin:tool-grant-read'),
                     ('agent-authoring',      'builtin:tool-grant'),
                     ('agent-authoring',      'builtin:skill-admin'),
+                    ('agent-authoring',      'builtin:agent-version-read'),
                     ('agent-authoring',      'builtin:agent-version'),
+                    ('agent-authoring',      'builtin:agent-endpoint-read'),
                     ('agent-authoring',      'builtin:agent-endpoint'),
+                    ('custom-tool-authoring','builtin:custom-tool-read'),
                     ('custom-tool-authoring','builtin:custom-tool'),
+                    ('custom-tool-authoring','builtin:custom-tool-version-read'),
                     ('custom-tool-authoring','builtin:custom-tool-version'),
+                    ('flow-authoring',       'builtin:flow-read'),
                     ('flow-authoring',       'builtin:flow-admin'),
+                    ('flow-authoring',       'builtin:flow-version-read'),
                     ('flow-authoring',       'builtin:flow-version'),
-                    ('flow-authoring',       'builtin:flow-endpoint')
+                    ('flow-authoring',       'builtin:flow-endpoint-read'),
+                    ('flow-authoring',       'builtin:flow-endpoint'),
+                    ('connection-authoring', 'builtin:connection-read'),
+                    ('connection-authoring', 'builtin:connection-admin')
                  ) AS d(skill, dep)
              WHERE sk.name = d.skill
                AND sk.agent_id IS NULL          -- 只认租户级技能
@@ -90,9 +109,9 @@ BEGIN
         GET DIAGNOSTICS n = ROW_COUNT;
         RAISE NOTICE 'skill tool deps: % row(s) in schema %', n, s;
 
-        -- 3) 四份 authoring 技能的描述：system prompt 里只显示 name + description，如果描述不提「发版 /
-        --    端点」，模型面对「回滚到上一版」「把端点收回」时不会想到 use_skill 这个技能，那几组工具
-        --    就永远点不亮。描述即触发器，必须把覆盖范围写进去（幂等 UPDATE，值变了才写）。
+        -- 3) Five authoring skills' descriptions: the system prompt shows only name + description. If the
+        --    description does not mention release / endpoints / connections, the model will not reach for
+        --    use_skill and those groups never light up (idempotent UPDATE, only when the value differs).
         EXECUTE format($f$
             UPDATE %I.skills sk
                SET description = d.description,
@@ -105,7 +124,9 @@ BEGIN
                     ('custom-tool-authoring',
                      'Turning a fixed piece of business logic into a tenant-level script tool (custom__ prefix): deciding whether a tool is the right fit, argument and output schemas, the code protocol, a verification checklist, and releasing or rolling back its versions. Read before creating or updating a script tool'),
                     ('flow-authoring',
-                     'How to create and maintain workflows, release and roll back their versions, and expose or retract them as MCP / RPC endpoints')
+                     'How to create and maintain workflows, release and roll back their versions, and expose or retract them as MCP / RPC endpoints'),
+                    ('connection-authoring',
+                     'Read before inspecting MCP / RPC connections or their tools, connecting the tenant to an external MCP / RPC server, or granting mcp:<connection> / rpc:<connection> tool refs: connection tool boundaries, the tenant switch, secret global variable credentials and discovery failure handling')
                    ) AS d(name, description)
              WHERE sk.name = d.name
                AND sk.agent_id IS NULL
@@ -126,15 +147,15 @@ END $$;
 
 -- 验证
 --   * supervisor 的 required：6 个 core 组（+ 管理员显式加的 browser / 插件）
---   * supervisor 的 allow：11 个按需组
+--   * supervisor allow: 22 on-demand groups
 --   * 四个 authoring 技能各有依赖（含各自的版本组，agent / flow 还含端点组）
---   * 四份技能的描述里写明了「发版 / 端点」
---   * supervisor 绑着这四份技能（起步套件的结果，不是 bug）
+--   * five skills' descriptions mention release / endpoints / connections
+--   * supervisor is bound to all five skills (the starter kit, not a bug)
 SELECT 'grants' AS what, g.grant_kind, g.ref
   FROM t0.agent_tool_grants g JOIN t0.agents a ON a.id = g.agent_id
  WHERE a.is_supervisor
 UNION ALL
 SELECT 'skill_deps', sk.name, d.ref
   FROM t0.skill_tool_grants d JOIN t0.skills sk ON sk.id = d.skill_id
- WHERE sk.name IN ('skill-authoring', 'agent-authoring', 'custom-tool-authoring', 'flow-authoring')
+ WHERE sk.name IN ('skill-authoring', 'agent-authoring', 'custom-tool-authoring', 'flow-authoring', 'connection-authoring')
  ORDER BY 1, 2, 3;

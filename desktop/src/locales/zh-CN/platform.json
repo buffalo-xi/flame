@@ -19,8 +19,7 @@
       "subUser": "名下 {count} 个租户",
       "accountSuffix": "（账号 {account}）",
       "copyAccountSuffix": "，点击复制账号",
-      "unknownAccount": "未知账号",
-      "navAudit": "审计日志"
+      "unknownAccount": "未知账号"
     },
     "runtime": {
       "title": "运行",
@@ -170,7 +169,8 @@
       "sessHint": "点击看是哪个租户占着",
       "sessMeta": "共 {n} 个会话 · 采集于 {time}",
       "sessEmpty": "这个实例当前没有会话。",
-      "sessUntagged": "另有 {n} 个会话没有租户标记。"
+      "sessUntagged": "另有 {n} 个会话没有租户标记。",
+      "tabAudit": "审计日志"
     },
     "system": {
       "nav": {
@@ -877,7 +877,7 @@
       "schemaPlaceholder": "租户 schema",
       "from": "开始日期",
       "to": "结束日期",
-      "actionPlaceholder": "动作前缀",
+      "actionPlaceholder": "动作（前缀匹配，如 user.）",
       "statusPlaceholder": "结果",
       "statusOk": "成功",
       "statusError": "失败",
@@ -895,7 +895,38 @@
       "http": "HTTP",
       "before": "变更前",
       "after": "变更后",
-      "loadFailed": "加载审计日志失败"
+      "loadFailed": "加载审计日志失败",
+      "actionUser": "用户（user.*）",
+      "actionTenant": "租户（tenant.*）",
+      "actionAsset": "资产（asset.*）",
+      "actionEndpoint": "端点（endpoint.*）",
+      "actionConnection": "连接（connection.*）",
+      "actionLlmUsage": "LLM 用量（llm_usage.*）",
+      "actionHttp": "通用 HTTP（http:）",
+      "actorPlaceholder": "操作人",
+      "settingsBtn": "保留期与清理权限",
+      "purgeBtn": "清理日志",
+      "settingsTitle": "审计保留期与清理权限",
+      "retentionLabel": "保留天数",
+      "retentionHint": "全局缺省：0 = 永久保留（禁止手动清理）；大于 0 为自动清理/手动清理的天数。租户行：留空 = 跟随全局，0 = 该租户永久保留，大于 0 为天数。",
+      "save": "保存",
+      "saved": "已保存",
+      "permissionsTitle": "租户清理权限",
+      "permissionsHint": "按租户设置保留天数（留空跟随全局缺省）以及是否允许租户清理自己的审计日志（默认关闭）。",
+      "noTenants": "暂无租户",
+      "purgeTitle": "清理审计日志",
+      "purgeScope": "清理范围",
+      "purgeAllTenants": "全部租户（含平台自身）",
+      "purgeHint": "删除所选日期范围内（含起止日）的审计记录，操作不可恢复；选择今天时只删除到当前时刻为止的记录。",
+      "purgePreview": "将删除 {n} 条记录",
+      "purgePreviewBtn": "预览",
+      "purgeConfirm": "删除",
+      "purgeDone": "已删除 {n} 条审计记录",
+      "cancel": "取消",
+      "purgeFailed": "清理失败",
+      "purgeRetention": "保留期为 {days} 天：只能清理 {to} 之前的记录",
+      "followDefault": "跟随缺省",
+      "retentionEffective": "生效：{days} 天"
     }
   }
 }

@@ -55,7 +55,7 @@ import (
 // specific tenant):
 //
 //	template/schema.sql  every table definition (converted from a t0 dump; object names carry no schema prefix)
-//	template/seed.sql    rows for the preinstalled assets (main + four protected skills + grants / bindings + one LLM provider
+//	template/seed.sql    rows for the preinstalled assets (main + five protected skills + grants / bindings + one LLM provider
 //	                     and its model, fixed uuids)
 //	template/files/      definition-domain files (agents/main/AGENT.md, skills/<name>/SKILL.md)
 //

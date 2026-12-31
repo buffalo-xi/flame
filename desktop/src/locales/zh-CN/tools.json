@@ -36,7 +36,6 @@
     "notFileBackedTip": "还没有 TOOL.json，契约暂时来自数据库",
     "limitsTip": "超时 {ms}ms · 输出上限 {bytes} 字节",
     "otherLang": "其它语言",
-
     "backToList": "返回列表",
     "dirtyConfig": "配置未保存",
     "dirtyFiles": "文件未保存",
@@ -44,12 +43,10 @@
     "saveFiles": "保存文件",
     "settings": "设置",
     "saveConfig": "保存配置",
-
     "panelTitle": "配置",
     "panelMeta": "{status} · 对外工具名 {fn}",
     "contractFile": "契约读自 TOOL.json（磁盘为准，与代码同目录）",
     "contractTable": "契约读自数据库（该工具还没有 TOOL.json）",
-
     "displayName": "展示名",
     "displayNamePlaceholder": "可选，仅用于面板展示，不影响模型",
     "nameLabel": "名称",
@@ -63,7 +60,6 @@
     "outSchemaShort": "出参 schema",
     "outSchema": "出参 schema（不发模型，仅校验与展示）",
     "outSchemaPlaceholder": "留空 = 不校验",
-
     "configDecl": "配置声明",
     "configDeclHint": "声明后可在下方填值；secret 项回显打码，原样保留表示不改。",
     "masked": "打码",
@@ -74,7 +70,6 @@
     "configValues": "配置值",
     "unnamed": "（未命名）",
     "secretSaved": "已保存（留空/打码表示不改）",
-
     "implHead": "实现（语言 / 入口 / 限制 / 代码）",
     "langEntry": "语言 / 入口文件",
     "langUnavailable": "（环境不可用）",
@@ -88,7 +83,6 @@
     "codeHint": "入口文件、lib/、templates/ 都在 {dir} 目录里 —— 就是本面板背后那棵目录树。TOOL.json 是契约（只读，请用本表单改）。",
     "goFiles": "去编辑文件",
     "saveFirst": "先保存，再编辑文件（目录要靠保存时创建）",
-
     "runSection": "试跑",
     "runHint": "跑盘上已保存的代码，不经过模型、不影响授权。参数就是模型会传的那个 JSON 对象。",
     "runOnce": "运行一次",
@@ -99,10 +93,8 @@
     "runMasked": "已遮蔽疑似密钥",
     "runResult": "返回结果",
     "runStdout": "原始 stdout（未解析成 JSON）",
-
     "deleteTool": "删除自定义工具",
     "deleteHint": "会一并删除盘上的 {dir} 目录",
-
     "invalidJson": "{label} 不是合法 JSON",
     "argsNotJson": "参数不是合法 JSON",
     "argsNotObject": "参数必须是一个 JSON 对象",
@@ -165,36 +157,152 @@
   },
   "toolGroups": {
     "builtin": {
-      "file": { "name": "内置-file", "desc": "文件类：读写与浏览工作区文件" },
-      "exec": { "name": "内置-exec", "desc": "一次性执行：每条命令 / 脚本新起进程、起完即退（无状态；含技能脚本 run_skill_script）" },
-      "shell": { "name": "内置-shell", "desc": "常驻会话：复用长驻进程，cwd / 环境变量 / 后台任务跨调用保留" },
-      "script": { "name": "内置-script", "desc": "技能脚本：只跑注入给你的技能目录内的脚本（/skill 只读挂载）" },
-      "browser": { "name": "内置-browser", "desc": "浏览器类：在沙箱内操作网页（可出网、能读页面内容，高风险）" },
-      "agent": { "name": "内置-agent", "desc": "智能体类：查看 / 调用其它 agent" },
-      "skill": { "name": "内置-skill", "desc": "技能类：列出 / 查看注入给你的 skill（正文用 read_skill 或 use_skill 按需读；use_skill 会激活其工具依赖）" },
-      "skill-own": { "name": "内置-skill-own", "desc": "私有技能：创建 / 修改 / 删除**自己的** skill（写的是自己的能力面，默认不授）" },
-      "agent-admin": { "name": "内置-agent-admin", "desc": "智能体管理（仅超级智能体）：创建 / 修改 / 删除 agent，给它绑定技能。只管造人，不负责对外暴露（见 agent-endpoint）" },
-      "agent-endpoint": { "name": "内置-agent-endpoint", "desc": "智能体端点（仅超级智能体）：新建 / 删除 agent 的 mcp / rpc 端点，对外开放 / 收回对外（对外开放等于给租户开一扇对外的门，因此与「造 agent」分开授权）" },
-      "agent-version": { "name": "内置-agent-version", "desc": "智能体版本（仅超级智能体）：列出 / 读取 / 发布 / 回滚 / 下线 / 载入 / 删除 agent 的已发布版本（读取单个版本不动草稿；发布会把 AGENT.md 与私有技能一起冻结）" },
-      "skill-admin": { "name": "内置-skill-admin", "desc": "技能管理（仅超级智能体）：创建 / 修改 / 删除**共享（租户级）** skill，以及为他 agent 创建 / 改 / 删**私有** skill" },
-      "skill-version": { "name": "内置-skill-version", "desc": "技能版本（仅超级智能体）：列出 / 读取 / 发布 / 回滚 / 下线 / 载入 / 删除租户级技能的已发布版本（读取单个版本不动草稿；发布冻结正文、可见性声明与工具依赖；私有技能随所属 agent 一起冻结）" },
-      "tool-grant": { "name": "内置-tool-grant", "desc": "授权管理（仅超级智能体）：授予 / 收回 agent 的工具，以及 agent 之间的调用关系" },
-      "custom-tool": { "name": "内置-custom-tool", "desc": "自定义工具管理（仅超级智能体）：创建 / 修改 / 删除 / 列出本租户的自定义工具" },
-      "custom-tool-version": { "name": "内置-custom-tool-version", "desc": "自定义工具版本（仅超级智能体）：列出 / 读取 / 发布 / 回滚 / 下线 / 载入 / 删除自定义工具的已发布版本（读取单个版本不动草稿；发布冻结脚本与 TOOL.json，不冻结运行时配置值）" },
-      "flow-admin": { "name": "内置-flow-admin", "desc": "工作流管理（仅超级智能体）：创建 / 列出 / 读取 / 校验 / 删除 / 试运行工作流、查运行记录，声明流程变量与全局变量。只管搭建，不负责对外暴露（见 flow-endpoint）" },
-      "flow-version": { "name": "内置-flow-version", "desc": "工作流版本（仅超级智能体）：列出 / 读取 / 发布 / 回滚 / 下线 / 载入 / 删除工作流的已发布版本（读取单个版本不动草稿；发布同时决定子流程读草稿还是读已发布版本）" },
-      "flow-endpoint": { "name": "内置-flow-endpoint", "desc": "工作流端点（仅超级智能体）：新建 / 删除流程的 MCP 端点，对外开放 / 收回 mcp 与 rpc（对外暴露需要已发布版本，等于给租户开一扇对外的门）" },
-      "super": { "name": "内置-super", "desc": "超级智能体专属（过渡聚合组，等价于十一个管理组的并集）" }
+      "file": {
+        "name": "内置-file",
+        "desc": "文件类：读写与浏览工作区文件"
+      },
+      "exec": {
+        "name": "内置-exec",
+        "desc": "一次性执行：每条命令 / 脚本新起进程、起完即退（无状态；含技能脚本 run_skill_script）"
+      },
+      "shell": {
+        "name": "内置-shell",
+        "desc": "常驻会话：复用长驻进程，cwd / 环境变量 / 后台任务跨调用保留"
+      },
+      "script": {
+        "name": "内置-script",
+        "desc": "技能脚本：只跑注入给你的技能目录内的脚本（/skill 只读挂载）"
+      },
+      "browser": {
+        "name": "内置-browser",
+        "desc": "浏览器类：在沙箱内操作网页（可出网、能读页面内容，高风险）"
+      },
+      "agent": {
+        "name": "内置-agent",
+        "desc": "智能体类：查看 / 调用其它 agent"
+      },
+      "skill": {
+        "name": "内置-skill",
+        "desc": "技能类：列出 / 查看注入给你的 skill（正文用 read_skill 或 use_skill 按需读；use_skill 会激活其工具依赖）"
+      },
+      "skill-own": {
+        "name": "内置-skill-own",
+        "desc": "私有技能：创建 / 修改 / 删除**自己的** skill（写的是自己的能力面，默认不授）"
+      },
+      "agent-admin": {
+        "name": "内置-agent-admin",
+        "desc": "智能体管理（仅超级智能体）：创建 / 修改 / 删除 agent，给它绑定技能。只管造人，不负责对外暴露（见 agent-endpoint）"
+      },
+      "agent-endpoint": {
+        "name": "内置-agent-endpoint",
+        "desc": "智能体端点（仅超级智能体）：新增/删除智能体 MCP / RPC 槽位并对外开放/收回（对外暴露会给外部调用方开门）；列表在 agent-endpoint-read"
+      },
+      "agent-version": {
+        "name": "内置-agent-version",
+        "desc": "智能体版本（仅超级智能体）：发布/回滚/下线/载入/删除智能体已发布版本；列表与读取在 agent-version-read"
+      },
+      "skill-admin": {
+        "name": "内置-skill-admin",
+        "desc": "技能管理（仅超级智能体）：创建 / 修改 / 删除**共享（租户级）** skill，以及为他 agent 创建 / 改 / 删**私有** skill"
+      },
+      "skill-version": {
+        "name": "内置-skill-version",
+        "desc": "技能版本（仅超级智能体）：发布/回滚/下线/载入/删除租户级技能已发布版本；列表与读取在 skill-version-read"
+      },
+      "tool-grant": {
+        "name": "内置-tool-grant",
+        "desc": "授权管理（仅超级智能体）：授予/收回智能体工具与调用关系；目录搜索在 tool-grant-read"
+      },
+      "custom-tool": {
+        "name": "内置-custom-tool",
+        "desc": "自定义工具管理（仅超级智能体）：创建/更新/删除本租户自定义工具；列表在 custom-tool-read"
+      },
+      "custom-tool-version": {
+        "name": "内置-custom-tool-version",
+        "desc": "自定义工具版本（仅超级智能体）：发布/回滚/下线/载入/删除自定义工具已发布版本；列表与读取在 custom-tool-version-read"
+      },
+      "flow-admin": {
+        "name": "内置-flow-admin",
+        "desc": "工作流管理（仅超级智能体）：创建/更新/删除/试运行工作流、编辑节点/连线/参数/变量/环境变量、写全局变量；只读工具在 flow-read"
+      },
+      "flow-version": {
+        "name": "内置-flow-version",
+        "desc": "流程版本（仅超级智能体）：发布/回滚/下线/载入/删除工作流已发布版本；列表与读取在 flow-version-read"
+      },
+      "flow-endpoint": {
+        "name": "内置-flow-endpoint",
+        "desc": "流程端点（仅超级智能体）：新增/删除工作流 MCP 槽位并对外开放/收回 MCP / RPC 端点；列表在 flow-endpoint-read"
+      },
+      "super": {
+        "name": "内置-super",
+        "desc": "仅超级智能体（旧聚合组，等价于十二个管理组的并集）"
+      },
+      "connection-admin": {
+        "name": "内置-connection-admin",
+        "desc": "MCP/RPC 连接管理（仅超级智能体）：创建 streamable_http 连接，bearer 凭据只能引用 secret 全局变量（需要租户开关；绝不开放 stdio）"
+      },
+      "connection-read": {
+        "name": "内置-connection-read",
+        "desc": "MCP/RPC 连接只读（普通可授权组）：列出本租户的 MCP / RPC 连接及已发现工具与 input schema（不返回凭据，无需租户开关）"
+      },
+      "flow-read": {
+        "name": "内置-flow-read",
+        "desc": "流程只读（普通可授权组）：列/读/校验流程、读取运行记录、列全局变量并读取非 secret 变量元数据（secret 值仍仅限超级智能体）"
+      },
+      "custom-tool-read": {
+        "name": "内置-custom-tool-read",
+        "desc": "自定义工具只读（普通可授权组）：列出本租户自定义工具"
+      },
+      "tool-grant-read": {
+        "name": "内置-tool-grant-read",
+        "desc": "工具目录搜索只读（普通可授权组）：搜索可授权工具；普通调用方只能查看自身视角"
+      },
+      "agent-endpoint-read": {
+        "name": "内置-agent-endpoint-read",
+        "desc": "智能体端点只读（普通可授权组）：列出智能体的 MCP / RPC 槽位与对外状态"
+      },
+      "flow-endpoint-read": {
+        "name": "内置-flow-endpoint-read",
+        "desc": "流程端点只读（普通可授权组）：列出工作流的 MCP / RPC 槽位与对外状态"
+      },
+      "agent-version-read": {
+        "name": "内置-agent-version-read",
+        "desc": "智能体版本只读（普通可授权组）：列出并读取智能体已发布版本"
+      },
+      "skill-version-read": {
+        "name": "内置-skill-version-read",
+        "desc": "技能版本只读（普通可授权组）：列出并读取租户级技能已发布版本"
+      },
+      "custom-tool-version-read": {
+        "name": "内置-custom-tool-version-read",
+        "desc": "自定义工具版本只读（普通可授权组）：列出并读取自定义工具已发布版本"
+      },
+      "flow-version-read": {
+        "name": "内置-flow-version-read",
+        "desc": "流程版本只读（普通可授权组）：列出并读取工作流已发布版本"
+      }
     },
     "preset": {
-      "default": { "name": "标配工具", "desc": "新建 agent 默认带上的工具：读写自己的工作区、查看 agent 与 skill、协作调用（不含命令执行）" }
+      "default": {
+        "name": "标配工具",
+        "desc": "新建 agent 默认带上的工具：读写自己的工作区、查看 agent 与 skill、协作调用（不含命令执行）"
+      }
     },
     "category": {
-      "plugin": { "name": "插件", "desc": "磁盘上的 Python 工具插件（一工具多实现，按租户启用配置）" },
-      "custom": { "name": "自定义工具", "desc": "本租户自建的代码工具（授权 ref = custom:<名>，模型侧工具名 custom__<名>）" }
+      "plugin": {
+        "name": "插件",
+        "desc": "磁盘上的 Python 工具插件（一工具多实现，按租户启用配置）"
+      },
+      "custom": {
+        "name": "自定义工具",
+        "desc": "本租户自建的代码工具（授权 ref = custom:<名>，模型侧工具名 custom__<名>）"
+      }
     },
     "local": {
-      "rpc": { "name": "本地 RPC 端点", "desc": "本租户工作流的 rpc 协议端点（agent 之间的调用请走 call_agent）" }
+      "rpc": {
+        "name": "本地 RPC 端点",
+        "desc": "本租户工作流的 rpc 协议端点（agent 之间的调用请走 call_agent）"
+      }
     }
   },
   "toolDetail": {

@@ -38,7 +38,7 @@ defines the shape of `error + params` and how a code is added.
 
 | Domain | Examples | Notes |
 |---|---|---|
-| `audit` | `audit.not_found` | management audit log entry lookup |
+| `audit` | `audit.not_found`, `audit.purge_forbidden`, `audit.purge_retention`, `audit.retention_forever` | management audit log entry lookup; tenant audit purge needs platform permission; manual purge cannot pass the retention window or run when retention is 0 (keep forever) |
 | `auth` | `auth.invalid_credentials` | login failure (not distinguished from "user does not exist") |
 | `tenant` | `tenant.not_found`, `tenant.schema_taken` | `schema_taken` maps to 409 |
 | `endpoint` | `endpoint.not_found`, `endpoint.not_exposed`, `endpoint.not_released` | the endpoint domain uses expose / retract; `not_released` = the target was never released, so the admin API refuses to expose its endpoint (the supervisor is exempt: it always runs the draft) |

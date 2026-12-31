@@ -9,8 +9,7 @@
       "globalVarsCount": "Tenant-wide",
       "quotaCount": "System cap + tenant",
       "configCount": "System default + tenant",
-      "permissionsCount": "Write delegation",
-      "auditCount": "Read-only"
+      "permissionsCount": "Write delegation"
     },
     "tabs": {
       "llm": {
@@ -59,11 +58,7 @@
       },
       "agentPermissions": {
         "title": "Agent permissions",
-        "desc": "Which write operations the super agent may perform for you: global variables, version drafts, releases, endpoint slots and exposure. All on by default; a change applies to the next tool call."
-      },
-      "audit": {
-        "title": "Audit log",
-        "desc": "Recorded management actions of this tenant: who changed what, when, with before/after snapshots."
+        "desc": "Which write operations the super agent may perform for you: global variables, version drafts, releases, endpoint slots and exposure, and MCP/RPC connections. All on by default; a change applies to the next tool call."
       }
     },
     "groups": {
@@ -108,10 +103,6 @@
       "agentPermissions": {
         "hint": "Write operations the super agent may perform, endpoints included",
         "kw": "agent permission grant write global variable version draft release rollback endpoint slot expose retract"
-      },
-      "audit": {
-        "hint": "Who changed what and when",
-        "kw": "audit log trace change history actor action"
       }
     },
     "mcpUrlPlaceholder": "MCP service URL, e.g. {'http://localhost:8080/service/mcp/{schema}'}",
@@ -372,7 +363,7 @@
     },
     "agentPermissions": {
       "refresh": "Refresh",
-      "scopeTip": "These switches only govern writes, not visibility: read tools (list variables, list versions, read a flow) always work; turning one off makes the matching write tool refuse with a pointer back here. All are on by default and a change takes effect on the next tool call.",
+      "scopeTip": "These switches only govern writes, not visibility: read tools (list variables, list versions, read a flow, view connections) always work; turning one off makes the matching write tool refuse with a pointer back here. All six switches are on by default and a change takes effect on the next tool call.",
       "agents_write_global_vars": {
         "title": "Allow writing global variables",
         "hint": "The super agent may create, change or delete this tenant's global variables through update_global_var. A write is tenant-wide and immediate, with no release step to undo it - one wrong value reaches every flow / agent / document that references the name on its next run."
@@ -395,7 +386,11 @@
       },
       "saved": "Saved: the next tool call follows the new setting",
       "loadFailed": "Failed to read the permission settings: {msg}",
-      "saveFailed": "Failed to save: {msg}"
+      "saveFailed": "Failed to save: {msg}",
+      "agents_manage_connections": {
+        "title": "Allow managing MCP/RPC connections",
+        "hint": "It may create streamable_http MCP/RPC connections with a token (Authorization: Bearer by default, or a custom header such as X-API-Key via header_name) through create_mcp_connection / create_rpc_connection. Stdio and OAuth configs are never accepted. On by default; turn it off if the super agent should only be able to read connections."
+      }
     },
     "users": {
       "refresh": "Refresh",
@@ -543,7 +538,7 @@
       "clientSecretPlaceholder": "Enter the client secret",
       "tokenUrl": "Token URL",
       "tokenUrlPlaceholder": "OAuth 2.0 token endpoint, e.g. http://localhost:8080/oauth/token",
-      "headersLabel": "Custom headers",
+      "headersLabel": "Additional headers",
       "headerKeyPlaceholder": "Header name",
       "headerValuePlaceholder": "Header value",
       "addHeader": "Add header",
@@ -567,7 +562,12 @@
       "deleteConfirm": "Delete this {title}?",
       "deleteTitle": "Confirm",
       "deleteFailedDetail": "Failed to delete {title}: {msg}",
-      "deleted": "{title} deleted"
+      "deleted": "{title} deleted",
+      "authApiKey": "API Key",
+      "apiKeyLabel": "API Key",
+      "apiKeyPlaceholder": "API key value",
+      "apiKeyHeaderLabel": "API Key header",
+      "apiKeyHeaderPlaceholder": "X-API-Key"
     },
     "bindings": {
       "refresh": "Refresh",
@@ -779,30 +779,6 @@
     },
     "kwFlow": "workflow run limit config {key}",
     "kwAgent": "agent run limit config {key}",
-    "kwQuota": "tenant quota limit config {key}",
-    "audit": {
-      "from": "From",
-      "to": "To",
-      "actionPlaceholder": "Action prefix (e.g. user.)",
-      "actorPlaceholder": "Actor id",
-      "statusPlaceholder": "Result",
-      "statusOk": "ok",
-      "statusError": "error",
-      "query": "Query",
-      "colTime": "Time",
-      "colActor": "Actor",
-      "colAction": "Action",
-      "colTarget": "Target",
-      "colStatus": "Result",
-      "colPath": "Request",
-      "empty": "No audit entries",
-      "total": "{n} entries",
-      "detailTitle": "Audit entry",
-      "schema": "Tenant schema",
-      "http": "HTTP",
-      "before": "Before",
-      "after": "After",
-      "loadFailed": "Failed to load the audit log"
-    }
+    "kwQuota": "tenant quota limit config {key}"
   }
 }

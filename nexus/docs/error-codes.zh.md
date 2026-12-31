@@ -34,7 +34,7 @@
 
 | 域 | 示例 | 说明 |
 |---|---|---|
-| `audit` | `audit.not_found` | 管理审计流水条目查询 |
+| `audit` | `audit.not_found`、`audit.purge_forbidden`、`audit.purge_retention`、`audit.retention_forever` | 管理审计流水条目查询；租户清理审计日志需平台授权；手动清理不得越过保留期，保留期为 0（永久保留）时禁止清理 |
 | `auth` | `auth.invalid_credentials` | 登录失败（不与「用户不存在」区分） |
 | `tenant` | `tenant.not_found`、`tenant.schema_taken` | `schema_taken` 对应 409 |
 | `endpoint` | `endpoint.not_found`、`endpoint.not_exposed`、`endpoint.not_released` | 端点域用 expose/retract 用词；`not_released` = 目标没有正式发布过版本，管理接口拒绝对外开放（超级智能体除外：它始终按草稿运行） |

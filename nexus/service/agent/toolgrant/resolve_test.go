@@ -255,8 +255,9 @@ func TestResolveTruncationNamesDroppedTools(t *testing.T) {
 	g := &stubGrants{agentGrants: []models.AgentToolGrant{
 		{GrantKind: models.GrantKindRequired, ItemType: models.GrantItemTool, Ref: "builtin:read_file"},
 		{GrantKind: models.GrantKindAllow, ItemType: models.GrantItemGroup, Ref: "builtin:flow-admin"},
+		{GrantKind: models.GrantKindAllow, ItemType: models.GrantItemGroup, Ref: "builtin:flow-read"},
 	}}
-	visible := []VisibleSkill{{ID: "sk1", Name: "flow-authoring", Deps: []string{"builtin:flow-admin"}}}
+	visible := []VisibleSkill{{ID: "sk1", Name: "flow-authoring", Deps: []string{"builtin:flow-admin", "builtin:flow-read"}}}
 	r := NewResolver(newResolveCatalog(g), "t0", visible, true)
 	r.MaxTools = 5
 
@@ -271,7 +272,7 @@ func TestResolveTruncationNamesDroppedTools(t *testing.T) {
 	// a new flow-admin tool changes it, and a stale literal would only make this test fail for the wrong reason.
 	flowAdmin := 0
 	for _, tool := range tools.List() {
-		if tool.Meta().Category == tools.CategoryFlowAdmin {
+		if tool.Meta().Category == tools.CategoryFlowAdmin || tool.Meta().Category == tools.CategoryFlowRead {
 			flowAdmin++
 		}
 	}

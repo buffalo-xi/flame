@@ -277,12 +277,17 @@ func TestReadCustomToolVersionMissingVersion(t *testing.T) {
 	}
 }
 
-// The seven tools must be closed under the supervisor-only criterion, or a non-super agent could publish tools.
-func TestCustomToolVersionToolsAreSupervisorOnly(t *testing.T) {
+// The read tools are an ordinary group; the five write tools stay supervisor-only.
+func TestCustomToolVersionToolsSplitReadAndWrite(t *testing.T) {
+	for _, name := range []string{"list_custom_tool_versions", "read_custom_tool_version"} {
+		tool, ok := Get(name)
+		if !ok || tool.Meta().Category != CategoryCustomToolVersionRead || IsSupervisorOnlyTool(name) {
+			t.Errorf("%q must be in ordinary read group %q", name, CategoryCustomToolVersionRead)
+		}
+	}
 	for _, name := range []string{
-		"list_custom_tool_versions", "read_custom_tool_version", "release_custom_tool_version",
-		"rollback_custom_tool_version", "unrelease_custom_tool_version", "apply_custom_tool_version",
-		"delete_custom_tool_version",
+		"release_custom_tool_version", "rollback_custom_tool_version", "unrelease_custom_tool_version",
+		"apply_custom_tool_version", "delete_custom_tool_version",
 	} {
 		if !IsSupervisorOnlyTool(name) {
 			t.Errorf("%q must be super-agent only", name)

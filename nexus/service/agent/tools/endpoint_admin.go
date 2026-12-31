@@ -551,9 +551,9 @@ type listAgentEndpointsTool struct{}
 func (t *listAgentEndpointsTool) Meta() ToolMeta {
 	return ToolMeta{
 		Name:     "list_agent_endpoints",
-		Category: CategoryAgentEndpoint,
+		Category: CategoryAgentEndpointRead,
 		Description: "List an agent's endpoint slots (mcp / rpc) and whether each one is exposed to callers outside the tenant " +
-			"(supervisor only). Read-only and always available (no tenant switch): this is where the state comes from - " +
+			"(read-only; no tenant switch needed): this is where the state comes from - " +
 			"create_agent_endpoint is idempotent but still a write, and expose / retract change what you are reading.",
 		Parameters: map[string]any{
 			"type": "object",
@@ -574,9 +574,9 @@ type listFlowEndpointsTool struct{}
 func (t *listFlowEndpointsTool) Meta() ToolMeta {
 	return ToolMeta{
 		Name:     "list_flow_endpoints",
-		Category: CategoryFlowEndpoint,
+		Category: CategoryFlowEndpointRead,
 		Description: "List a workflow's endpoint slots (mcp / rpc) and whether each one is exposed to callers outside the tenant " +
-			"(supervisor only). Read-only and always available (no tenant switch). A flow's RPC slot is created together with the " +
+			"(read-only; no tenant switch needed). A flow's RPC slot is created together with the " +
 			"flow, so a flow with no MCP slot shows rpc only; create_flow_endpoint adds the MCP one.",
 		Parameters: map[string]any{
 			"type": "object",

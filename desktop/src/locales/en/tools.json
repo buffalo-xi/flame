@@ -36,7 +36,6 @@
     "notFileBackedTip": "No TOOL.json yet; the contract currently comes from the database",
     "limitsTip": "Timeout {ms}ms · output limit {bytes} bytes",
     "otherLang": "Other language",
-
     "backToList": "Back to list",
     "dirtyConfig": "Config not saved",
     "dirtyFiles": "Files not saved",
@@ -44,12 +43,10 @@
     "saveFiles": "Save files",
     "settings": "Settings",
     "saveConfig": "Save config",
-
     "panelTitle": "Config",
     "panelMeta": "{status} · exposed tool name {fn}",
     "contractFile": "Contract read from TOOL.json (disk is authoritative, same directory as the code)",
     "contractTable": "Contract read from the database (this tool has no TOOL.json yet)",
-
     "displayName": "Display name",
     "displayNamePlaceholder": "Optional; only shown in this panel, never sent to the model",
     "nameLabel": "Name",
@@ -63,7 +60,6 @@
     "outSchemaShort": "output schema",
     "outSchema": "Output schema (not sent to the model, validated and displayed only)",
     "outSchemaPlaceholder": "Leave empty = no validation",
-
     "configDecl": "Config declaration",
     "configDeclHint": "Once declared you can fill values below; secret values are echoed masked, and leaving one as-is means unchanged.",
     "masked": "Masked",
@@ -74,7 +70,6 @@
     "configValues": "Config values",
     "unnamed": "(unnamed)",
     "secretSaved": "Saved (empty/masked means unchanged)",
-
     "implHead": "Implementation (language / entry / limits / code)",
     "langEntry": "Language / entry file",
     "langUnavailable": " (not available in this environment)",
@@ -88,7 +83,6 @@
     "codeHint": "The entry file, lib/ and templates/ all live under {dir} — the directory tree behind this panel. TOOL.json is the contract (read-only; change it through this form).",
     "goFiles": "Edit files",
     "saveFirst": "Save first, then edit files (the directory is created on save)",
-
     "runSection": "Test run",
     "runHint": "Runs the code saved on disk, without the model and without touching grants. The arguments are exactly the JSON object the model would pass.",
     "runOnce": "Run once",
@@ -99,10 +93,8 @@
     "runMasked": "Possible secrets masked",
     "runResult": "Result",
     "runStdout": "Raw stdout (not parsed as JSON)",
-
     "deleteTool": "Delete custom tool",
     "deleteHint": "Also deletes the {dir} directory on disk",
-
     "invalidJson": "{label} is not valid JSON",
     "argsNotJson": "Arguments are not valid JSON",
     "argsNotObject": "Arguments must be a JSON object",
@@ -165,36 +157,152 @@
   },
   "toolGroups": {
     "builtin": {
-      "file": { "name": "Built-in · file", "desc": "File tools: read, write and browse workspace files" },
-      "exec": { "name": "Built-in · exec", "desc": "One-shot execution: each command or script starts a fresh process and exits when done (stateless; includes skill scripts via run_skill_script)" },
-      "shell": { "name": "Built-in · shell", "desc": "Persistent session: a long-lived process is reused, so cwd / environment variables / background jobs survive across calls" },
-      "script": { "name": "Built-in · script", "desc": "Skill scripts: runs only scripts inside the skill directories mounted read-only for you" },
-      "browser": { "name": "Built-in · browser", "desc": "Browser tools: operate web pages inside the sandbox (network access, can read page content — high risk)" },
-      "agent": { "name": "Built-in · agent", "desc": "Agent tools: inspect and call other agents" },
-      "skill": { "name": "Built-in · skill", "desc": "Skill tools: list and view the skills injected for you (read bodies on demand with read_skill or use_skill; use_skill also activates their tool dependencies)" },
-      "skill-own": { "name": "Built-in · skill-own", "desc": "Private skills: create, update or delete your own skills (this writes your own capability surface; not granted by default)" },
-      "agent-admin": { "name": "Built-in · agent-admin", "desc": "Agent admin (supervisor only): create, update or delete agents and bind skills to them. Building an agent exposes nothing - see agent-endpoint" },
-      "agent-endpoint": { "name": "Built-in · agent-endpoint", "desc": "Agent endpoints (supervisor only): add / delete an agent's MCP / RPC slots and expose / retract them (exposing opens a door to callers outside the tenant, which is why it is a separate grant from building the agent)" },
-      "agent-version": { "name": "Built-in · agent-version", "desc": "Agent versions (supervisor only): list, read, release, roll back, take offline, load and delete an agent's released versions (reading one version never touches the draft; a release freezes AGENT.md and its private skills)" },
-      "skill-admin": { "name": "Built-in · skill-admin", "desc": "Skill admin (supervisor only): create, update or delete tenant-wide shared skills, and other agents' private skills" },
-      "skill-version": { "name": "Built-in · skill-version", "desc": "Skill versions (supervisor only): list, read, release, roll back, take offline, load and delete the released versions of a tenant-level skill (reading one version never touches the draft; a release freezes the body, the visibility declaration and the tool dependencies; a private skill is frozen with its owning agent)" },
-      "tool-grant": { "name": "Built-in · tool-grant", "desc": "Grant admin (supervisor only): grant or revoke an agent's tools, and agent-to-agent call relations" },
-      "custom-tool": { "name": "Built-in · custom-tool", "desc": "Custom tool admin (supervisor only): create, update, delete or list this tenant's custom tools" },
-      "custom-tool-version": { "name": "Built-in · custom-tool-version", "desc": "Custom tool versions (supervisor only): list, read, release, roll back, take offline, load and delete a custom tool's released versions (reading one version never touches the draft; a release freezes the scripts and TOOL.json, never the runtime config values)" },
-      "flow-admin": { "name": "Built-in · flow-admin", "desc": "Workflow admin (supervisor only): create, list, read, validate, delete and test-run workflows, view run records, declare flow and global variables. Building a flow exposes nothing - see flow-endpoint" },
-      "flow-version": { "name": "Built-in · flow-version", "desc": "Workflow versions (supervisor only): list, read, release, roll back, take offline, load and delete a workflow's released versions (reading one version never touches the draft; a release also decides whether sub-flows read the draft or the released version)" },
-      "flow-endpoint": { "name": "Built-in · flow-endpoint", "desc": "Flow endpoints (supervisor only): add / delete a workflow's MCP slot and expose / retract its MCP / RPC endpoints (exposing needs a released version and opens a door to callers outside the tenant)" },
-      "super": { "name": "Built-in · super", "desc": "Supervisor only (legacy aggregate group, equivalent to the union of the eleven admin groups)" }
+      "file": {
+        "name": "Built-in · file",
+        "desc": "File tools: read, write and browse workspace files"
+      },
+      "exec": {
+        "name": "Built-in · exec",
+        "desc": "One-shot execution: each command or script starts a fresh process and exits when done (stateless; includes skill scripts via run_skill_script)"
+      },
+      "shell": {
+        "name": "Built-in · shell",
+        "desc": "Persistent session: a long-lived process is reused, so cwd / environment variables / background jobs survive across calls"
+      },
+      "script": {
+        "name": "Built-in · script",
+        "desc": "Skill scripts: runs only scripts inside the skill directories mounted read-only for you"
+      },
+      "browser": {
+        "name": "Built-in · browser",
+        "desc": "Browser tools: operate web pages inside the sandbox (network access, can read page content — high risk)"
+      },
+      "agent": {
+        "name": "Built-in · agent",
+        "desc": "Agent tools: inspect and call other agents"
+      },
+      "skill": {
+        "name": "Built-in · skill",
+        "desc": "Skill tools: list and view the skills injected for you (read bodies on demand with read_skill or use_skill; use_skill also activates their tool dependencies)"
+      },
+      "skill-own": {
+        "name": "Built-in · skill-own",
+        "desc": "Private skills: create, update or delete your own skills (this writes your own capability surface; not granted by default)"
+      },
+      "agent-admin": {
+        "name": "Built-in · agent-admin",
+        "desc": "Agent admin (supervisor only): create, update or delete agents and bind skills to them. Building an agent exposes nothing - see agent-endpoint"
+      },
+      "agent-endpoint": {
+        "name": "Built-in · agent-endpoint",
+        "desc": "Agent endpoints (supervisor only): add / delete an agent's MCP / RPC slots and expose / retract them (exposing opens a door to callers outside the tenant); listing lives in agent-endpoint-read"
+      },
+      "agent-version": {
+        "name": "Built-in · agent-version",
+        "desc": "Agent versions (supervisor only): release / roll back / take offline / apply / delete an agent's released versions; listing and reading live in agent-version-read"
+      },
+      "skill-admin": {
+        "name": "Built-in · skill-admin",
+        "desc": "Skill admin (supervisor only): create, update or delete tenant-wide shared skills, and other agents' private skills"
+      },
+      "skill-version": {
+        "name": "Built-in · skill-version",
+        "desc": "Skill versions (supervisor only): release / roll back / take offline / apply / delete a tenant-level skill's released versions; listing and reading live in skill-version-read"
+      },
+      "tool-grant": {
+        "name": "Built-in · tool-grant",
+        "desc": "Grant administration (supervisor only): grant / revoke an agent's tools and call relations; catalog search lives in tool-grant-read"
+      },
+      "custom-tool": {
+        "name": "Built-in · custom-tool",
+        "desc": "Custom tool administration (supervisor only): create / update / delete this tenant's custom tools; listing lives in custom-tool-read"
+      },
+      "custom-tool-version": {
+        "name": "Built-in · custom-tool-version",
+        "desc": "Custom tool versions (supervisor only): release / roll back / take offline / apply / delete a custom tool's released versions; listing and reading live in custom-tool-version-read"
+      },
+      "flow-admin": {
+        "name": "Built-in · flow-admin",
+        "desc": "Workflow administration (supervisor only): create / update / delete / test-run workflows, edit nodes/edges, arguments/vars/env vars and write global variables. Read tools live in flow-read"
+      },
+      "flow-version": {
+        "name": "Built-in · flow-version",
+        "desc": "Flow versions (supervisor only): release / roll back / take offline / apply / delete a workflow's released versions; listing and reading live in flow-version-read"
+      },
+      "flow-endpoint": {
+        "name": "Built-in · flow-endpoint",
+        "desc": "Flow endpoints (supervisor only): add / delete a workflow's MCP slot and expose / retract its MCP / RPC endpoints; listing lives in flow-endpoint-read"
+      },
+      "super": {
+        "name": "Built-in · super",
+        "desc": "Supervisor only (legacy aggregate group, equivalent to the union of the twelve admin groups)"
+      },
+      "connection-admin": {
+        "name": "Built-in · connection-admin",
+        "desc": "MCP/RPC connection administration (supervisor only): create streamable_http connections with a bearer token referenced from a secret global variable (requires the tenant switch; stdio is never allowed)"
+      },
+      "connection-read": {
+        "name": "Built-in · connection-read",
+        "desc": "MCP/RPC connections read-only (ordinary grantable group): list this tenant's MCP / RPC connections and their discovered tools with input schemas (no credentials; no tenant switch needed)"
+      },
+      "flow-read": {
+        "name": "Built-in · flow-read",
+        "desc": "Flow inspection read-only (ordinary grantable group): list / read / validate flows, read run records, list global variables and read non-secret variable metadata (secret values stay supervisor-only)"
+      },
+      "custom-tool-read": {
+        "name": "Built-in · custom-tool-read",
+        "desc": "Custom tools read-only (ordinary grantable group): list this tenant's custom tools"
+      },
+      "tool-grant-read": {
+        "name": "Built-in · tool-grant-read",
+        "desc": "Tool catalog search read-only (ordinary grantable group): search grantable tools; ordinary callers see only their own identity"
+      },
+      "agent-endpoint-read": {
+        "name": "Built-in · agent-endpoint-read",
+        "desc": "Agent endpoints read-only (ordinary grantable group): list an agent's MCP / RPC slots and exposure state"
+      },
+      "flow-endpoint-read": {
+        "name": "Built-in · flow-endpoint-read",
+        "desc": "Flow endpoints read-only (ordinary grantable group): list a workflow's MCP / RPC slots and exposure state"
+      },
+      "agent-version-read": {
+        "name": "Built-in · agent-version-read",
+        "desc": "Agent versions read-only (ordinary grantable group): list and read an agent's released versions"
+      },
+      "skill-version-read": {
+        "name": "Built-in · skill-version-read",
+        "desc": "Skill versions read-only (ordinary grantable group): list and read a tenant-level skill's released versions"
+      },
+      "custom-tool-version-read": {
+        "name": "Built-in · custom-tool-version-read",
+        "desc": "Custom tool versions read-only (ordinary grantable group): list and read a custom tool's released versions"
+      },
+      "flow-version-read": {
+        "name": "Built-in · flow-version-read",
+        "desc": "Flow versions read-only (ordinary grantable group): list and read a workflow's released versions"
+      }
     },
     "preset": {
-      "default": { "name": "Standard toolkit", "desc": "Tools a new agent gets by default: read and write its own workspace, inspect agents and skills, call other agents (no command execution)" }
+      "default": {
+        "name": "Standard toolkit",
+        "desc": "Tools a new agent gets by default: read and write its own workspace, inspect agents and skills, call other agents (no command execution)"
+      }
     },
     "category": {
-      "plugin": { "name": "Plugins", "desc": "Python tool plugins on disk (one tool, several implementations, enabled per tenant)" },
-      "custom": { "name": "Custom tools", "desc": "Code tools this tenant built itself (grant ref = custom:<name>; model-side tool name custom__<name>)" }
+      "plugin": {
+        "name": "Plugins",
+        "desc": "Python tool plugins on disk (one tool, several implementations, enabled per tenant)"
+      },
+      "custom": {
+        "name": "Custom tools",
+        "desc": "Code tools this tenant built itself (grant ref = custom:<name>; model-side tool name custom__<name>)"
+      }
     },
     "local": {
-      "rpc": { "name": "Local RPC endpoints", "desc": "RPC-protocol endpoints of this tenant's workflows (agent-to-agent calls go through call_agent)" }
+      "rpc": {
+        "name": "Local RPC endpoints",
+        "desc": "RPC-protocol endpoints of this tenant's workflows (agent-to-agent calls go through call_agent)"
+      }
     }
   },
   "toolDetail": {

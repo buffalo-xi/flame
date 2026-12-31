@@ -10,7 +10,7 @@
 --
 -- 判定口径与 Go 侧一致：
 --   core 组齐全 = required 里含 builtin:agent-admin（自举组，见 models.SupervisorCoreGrantRefs）
---   起步技能   = agent-authoring / skill-authoring / custom-tool-authoring / flow-authoring
+--   起步技能   = agent-authoring / skill-authoring / custom-tool-authoring / flow-authoring / connection-authoring
 -- ============================================================================
 DO $$
 DECLARE
@@ -41,14 +41,14 @@ BEGIN
                    (SELECT count(*) FROM %I.agent_skill_bindings b
                       JOIN %I.skills sk ON sk.id = b.skill_id
                      WHERE b.agent_id = a.id
-                       AND sk.name IN ('agent-authoring', 'skill-authoring', 'custom-tool-authoring', 'flow-authoring'))
+                       AND sk.name IN ('agent-authoring', 'skill-authoring', 'custom-tool-authoring', 'flow-authoring', 'connection-authoring'))
                                                                                         AS seed_skills
               FROM %I.agents a
              WHERE a.is_supervisor
              ORDER BY a.name
         $f$, s, s, s, s, s)
         LOOP
-            RAISE NOTICE '  %: unrestricted=% discovery=% required=% core_group=% seed_skills=%/4',
+            RAISE NOTICE '  %: unrestricted=% discovery=% required=% core_group=% seed_skills=%/5',
                 r.name, r.tools_unrestricted, r.skill_discovery, r.required_rows,
                 r.has_core_group, r.seed_skills;
         END LOOP;

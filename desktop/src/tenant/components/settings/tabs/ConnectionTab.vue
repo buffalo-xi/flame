@@ -166,6 +166,7 @@
                      popper-class="settings-select-popper" @change="onAuthTypeChange">
             <el-option :label="t('settings.connection.authNone')" value="none" />
             <el-option :label="t('settings.connection.authBearer')" value="bearer" />
+            <el-option :label="t('settings.connection.authApiKey')" value="api_key" />
             <el-option :label="t('settings.connection.authOauth')" value="oauth" />
           </el-select>
         </el-form-item>
@@ -177,6 +178,20 @@
                 <el-button link :icon="settings._showToken ? Hide : View" @click="settings._showToken = !settings._showToken" />
               </template>
             </el-input>
+          </el-form-item>
+        </template>
+        <!-- API Key 字段（自定义请求头） -->
+        <template v-if="settings.authType === 'api_key' && settings.transport !== 'stdio'">
+          <el-form-item :label="t('settings.connection.apiKeyLabel')">
+            <el-input v-model="settings.authToken" :type="settings._showToken ? 'text' : 'password'"
+                      :placeholder="t('settings.connection.apiKeyPlaceholder')">
+              <template #suffix>
+                <el-button link :icon="settings._showToken ? Hide : View" @click="settings._showToken = !settings._showToken" />
+              </template>
+            </el-input>
+          </el-form-item>
+          <el-form-item :label="t('settings.connection.apiKeyHeaderLabel')">
+            <el-input v-model="settings.authHeaderName" :placeholder="t('settings.connection.apiKeyHeaderPlaceholder')" />
           </el-form-item>
         </template>
         <!-- OAuth 字段 -->
@@ -278,6 +293,7 @@ const emptySettings = () => ({
   // auth UI 字段
   authType: 'none',
   authToken: '',
+  authHeaderName: 'X-API-Key',
   authClientId: '',
   authClientSecret: '',
   authTokenUrl: '',
@@ -297,11 +313,15 @@ const transportLabel = (tr) => {
   return t('settings.connection.transportLabelHttp')
 }
 
+const hasCustomHeaders = (obj) => !!(obj && obj.headers && typeof obj.headers === 'object' && Object.keys(obj.headers).length > 0)
+
 const authTypeLabel = (auth) => {
   if (!auth) return ''
   const obj = typeof auth === 'string' ? (() => { try { return JSON.parse(auth) } catch { return {} } })() : auth
   if (obj.type === 'bearer') return t('settings.connection.authBearer')
+  if (obj.type === 'api_key') return t('settings.connection.authApiKey')
   if (obj.type === 'oauth') return t('settings.connection.authOauth')
+  if (hasCustomHeaders(obj)) return t('settings.connection.authApiKey')
   return t('settings.connection.authConfigured')
 }
 
@@ -309,6 +329,7 @@ const hasAuthTag = (auth) => {
   if (!auth) return false
   const obj = typeof auth === 'string' ? (() => { try { return JSON.parse(auth) } catch { return null } })() : auth
   if (!obj) return false
+  if (hasCustomHeaders(obj)) return true
   if (obj.type === 'none' || obj.type === 'noauth') return false
   return !!(obj.type || obj.token || obj.client_id)
 }
@@ -428,6 +449,7 @@ const onAuthTypeChange = () => {
   s.authClientSecret = ''
   s.authTokenUrl = ''
   s._headersList = []
+  s.authHeaderName = 'X-API-Key'
   s._showToken = false
   s._showSecret = false
 }
@@ -453,15 +475,29 @@ const openEditDialog = (svc) => {
   if (svc.auth) {
     authObj = typeof svc.auth === 'string' ? (() => { try { return JSON.parse(svc.auth) } catch { return {} } })() : svc.auth
   }
-  const authType = authObj.type || 'none'
-
+  let authType = authObj.type || 'none'
   const argsArr = Array.isArray(svc.args) ? [...svc.args] : []
   // env JSONB（stdio 用，["K=V", ...]）
   const envArr = Array.isArray(svc.env) ? [...svc.env] : []
   // headers 存在 auth.headers 里
-  const headersArr = (svc.transport !== 'stdio' && authObj.headers && typeof authObj.headers === 'object')
+  let headersArr = (svc.transport !== 'stdio' && authObj.headers && typeof authObj.headers === 'object')
     ? Object.entries(authObj.headers).map(([key, value]) => ({ key, value }))
     : []
+  let authHeaderName = authObj.header_name || 'X-API-Key'
+  let authToken = authObj.token || ''
+  // Older tool-created API-key rows used type=none + headers: surface them as api_key.
+  if (authType === 'none' && headersArr.length > 0) {
+    authType = 'api_key'
+  }
+  if (authType === 'api_key' && headersArr.length > 0) {
+    const head = (authHeaderName && headersArr.some(h => h.key.toLowerCase() === authHeaderName.toLowerCase()))
+      ? headersArr.find(h => h.key.toLowerCase() === authHeaderName.toLowerCase()).key
+      : headersArr[0].key
+    authHeaderName = authObj.header_name || head || 'X-API-Key'
+    const match = headersArr.find(h => h.key.toLowerCase() === authHeaderName.toLowerCase()) || headersArr[0]
+    authToken = authObj.token || (match ? match.value : '')
+    headersArr = headersArr.filter(h => h.key !== match.key)
+  }
 
   settings.value = {
     name: svc.name || '',
@@ -472,7 +508,8 @@ const openEditDialog = (svc) => {
     work_dir: svc.work_dir || '',
     description: svc.description || '',
     authType,
-    authToken: authObj.token || '',
+    authToken,
+    authHeaderName,
     authClientId: authObj.client_id || '',
     authClientSecret: authObj.client_secret || '',
     authTokenUrl: authObj.token_url || '',
@@ -494,23 +531,29 @@ const saveConnection = async () => {
 
   // 构造 auth 对象（stdio 不使用鉴权）
   let authObj = null
-  if (s.transport !== 'stdio' && s.authType !== 'none') {
-    authObj = { type: s.authType }
-    if (s.authType === 'bearer') {
-      authObj.token = s.authToken
-    } else if (s.authType === 'oauth') {
-      authObj.client_id = s.authClientId
-      authObj.client_secret = s.authClientSecret
-      if (props.withTokenUrl && s.authTokenUrl) {
-        authObj.token_url = s.authTokenUrl
-      }
-    }
-    // 自定义 headers
+  if (s.transport !== 'stdio') {
     const validHeaders = s._headersList.filter(h => h.key.trim())
-    if (validHeaders.length > 0) {
-      const headersMap = {}
-      validHeaders.forEach(h => { headersMap[h.key.trim()] = h.value })
-      authObj.headers = headersMap
+    const headersMap = {}
+    validHeaders.forEach(h => { headersMap[h.key.trim()] = h.value })
+    if (s.authType === 'api_key') {
+      const header = (s.authHeaderName || '').trim() || 'X-API-Key'
+      if (s.authToken) headersMap[header] = s.authToken
+      authObj = { type: 'api_key', headers: headersMap }
+    } else if (s.authType === 'none') {
+      authObj = { type: 'none' }
+      if (validHeaders.length > 0) authObj.headers = headersMap
+    } else {
+      authObj = { type: s.authType }
+      if (s.authType === 'bearer') {
+        authObj.token = s.authToken
+      } else if (s.authType === 'oauth') {
+        authObj.client_id = s.authClientId
+        authObj.client_secret = s.authClientSecret
+        if (props.withTokenUrl && s.authTokenUrl) {
+          authObj.token_url = s.authTokenUrl
+        }
+      }
+      if (validHeaders.length > 0) authObj.headers = headersMap
     }
   }
 

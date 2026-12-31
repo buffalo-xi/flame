@@ -2,7 +2,7 @@
 //
 //	plat      platform administrator (the account the console is entered with)
 //	user01    a platform "user" that owns the demo tenant
-//	t0        the demo tenant: template tables, the preinstalled `main` agent, the four protected skills, the seeded
+//	t0        the demo tenant: template tables, the preinstalled `main` agent, the five protected skills, the seeded
 //	          LLM provider / model (keyless DeepSeek + deepseek-flash), and its own first administrator (the primary user)
 //	          every platform capability switched on (exec / shell / code / browser / egress)
 //	          an apikey credential bound to that primary user, usable against the tenant's MCP and RPC endpoints
@@ -177,7 +177,7 @@ func ensureTenant(schema, title, ownerID, platID, password string) bool {
 // verifySystemAssets fails when the tenant is missing something provisioning has materialised.
 //
 // The demo box is only usable because two kinds of preinstalled asset are there: the `main` supervisor (the console's
-// management entry, and the agent that can create everything else) and the four protected skills (the knowledge source
+// management entry, and the agent that can create everything else) and the five protected skills (the knowledge source
 // every meta capability reads before it writes anything). The names come from shared/models — the same list the delete /
 // rename protection uses — so "protected but not packaged" cannot hide behind a second literal here.
 //
@@ -299,7 +299,7 @@ func ensureAPICredential(schema, userID, key string) error {
 			return fmt.Errorf("%s: %w", table, err)
 		}
 		// An existing row may have been switched off; an active scheme is what makes the key usable.
-		if _, err := db.DB.Exec(`UPDATE `+schema+`.`+table+`
+		if _, err := db.DB.Exec(`UPDATE ` + schema + `.` + table + `
 			SET is_active = true, updated_at = NOW() WHERE auth_type = 'apikey'`); err != nil {
 			return fmt.Errorf("%s: %w", table, err)
 		}

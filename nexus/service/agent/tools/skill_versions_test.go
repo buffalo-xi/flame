@@ -318,10 +318,16 @@ func TestReadSkillVersionMissingVersion(t *testing.T) {
 	}
 }
 
-// The seven tools must be closed under the supervisor-only criterion, or a non-super agent could publish skills.
-func TestSkillVersionToolsAreSupervisorOnly(t *testing.T) {
+// The read tools are an ordinary group; the five write tools stay supervisor-only.
+func TestSkillVersionToolsSplitReadAndWrite(t *testing.T) {
+	for _, name := range []string{"list_skill_versions", "read_skill_version"} {
+		tool, ok := Get(name)
+		if !ok || tool.Meta().Category != CategorySkillVersionRead || IsSupervisorOnlyTool(name) {
+			t.Errorf("%q must be in ordinary read group %q", name, CategorySkillVersionRead)
+		}
+	}
 	for _, name := range []string{
-		"list_skill_versions", "read_skill_version", "release_skill_version", "rollback_skill_version",
+		"release_skill_version", "rollback_skill_version",
 		"unrelease_skill_version", "apply_skill_version", "delete_skill_version",
 	} {
 		if !IsSupervisorOnlyTool(name) {

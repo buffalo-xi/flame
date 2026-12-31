@@ -217,7 +217,7 @@ func (r *PostgresRepository) CreateAgent(authInfo *auth.AuthInfo, agent *models.
 		}
 	}
 
-	// Supervisor starter skills: bind the four authoring skills (idempotent; silently skipped while a skill is not yet
+	// Supervisor starter skills: bind the five authoring skills (idempotent; silently skipped while a skill is not yet
 	// materialised). They belong to the same set as the core groups: the management tools are injected on demand with
 	// their skill, so without the binding those groups never light up.
 	if agent.IsSupervisor {
@@ -537,7 +537,7 @@ func (r *PostgresRepository) SetSupervisor(authInfo *auth.AuthInfo, agentID stri
 	if n == 0 {
 		return sql.ErrNoRows
 	}
-	// The "starter kit" on grant: the core group + the two switches + the four authoring skills.
+	// The "starter kit" on grant: the core group + the two switches + the five authoring skills.
 	//
 	// In practice this is the only route: the frontend cannot tick supervisor at creation time (it has to be saved
 	// first), so a supervisor is 100% "created as an ordinary agent (12 single-tool seeds), then granted".
@@ -588,7 +588,7 @@ func promoteSupervisor(tx *sql.Tx, schema, agentID, operatorID string) error {
 			return err
 		}
 	}
-	// 3) The four authoring skills
+	// 3) The five authoring skills
 	return seedSupervisorSkills(tx, schema, agentID, operatorID)
 }
 

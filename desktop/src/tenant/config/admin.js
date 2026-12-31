@@ -25,6 +25,10 @@ const adminApi = {
   // 列表 / 导出 / 清理共用一个查询串（flow_id / status / run_type / start_from / start_to / limit / offset），
   // 三方必须同参，否则「看到的」「导出的」「删掉的」不是一批
   audit: (qs = '') => `${apiBase}/admin/audit${qs ? `?${qs}` : ''}`,
+  auditActors: `${apiBase}/admin/audit/actors`,
+  auditMeta: `${apiBase}/admin/audit/meta`,
+  auditPurgePreview: `${apiBase}/admin/audit/purge/preview`,
+  auditPurge: `${apiBase}/admin/audit/purge`,
   auditDetail: (id) => `${apiBase}/admin/audit/${encodeURIComponent(id)}`,
   runningTrace: (runId) => `${apiBase}/admin/running/trace?run_id=${encodeURIComponent(runId)}`,
   runningHistory: (qs = '') => `${apiBase}/admin/running/history${qs ? `?${qs}` : ''}`,

@@ -15,6 +15,7 @@ import (
 	"flame/nexus/service/llm/meter"
 	"flame/nexus/service/mcp/client"
 	"flame/nexus/service/plugin"
+	"flame/nexus/shared/audit"
 	"flame/nexus/shared/browserinfo"
 	"flame/nexus/shared/config"
 	"flame/nexus/shared/db"
@@ -128,6 +129,7 @@ func main() {
 
 	// LLM usage housekeeping: hourly daily rollup + raw-ledger retention pruning.
 	meter.StartMaintenance(context.Background(), cfg.LLM.RetentionDays())
+	audit.StartRetentionWorker(context.Background())
 
 	// Database connection check and reconnect.
 	go func() {

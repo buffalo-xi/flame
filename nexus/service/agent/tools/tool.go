@@ -231,6 +231,27 @@ const (
 	CategoryAgentEndpoint = "agent-endpoint"
 	CategoryFlowEndpoint  = "flow-endpoint"
 
+	// The *-read categories below are read-only inspection surfaces. They are ordinary groups
+	// (grantable to any agent or skill) and never require a tenant switch.
+	CategoryFlowRead              = "flow-read"
+	CategoryCustomToolRead        = "custom-tool-read"
+	CategoryToolGrantRead         = "tool-grant-read"
+	CategoryAgentEndpointRead     = "agent-endpoint-read"
+	CategoryFlowEndpointRead      = "flow-endpoint-read"
+	CategoryAgentVersionRead      = "agent-version-read"
+	CategorySkillVersionRead      = "skill-version-read"
+	CategoryCustomToolVersionRead = "custom-tool-version-read"
+	CategoryFlowVersionRead       = "flow-version-read"
+
+	// CategoryConnectionRead is the read-only MCP/RPC connection surface: list connections and their tools.
+	// It is an ordinary group grantable to any agent or skill; reads need no tenant switch.
+	CategoryConnectionRead = "connection-read"
+
+	// CategoryConnectionAdmin is the write surface of MCP/RPC connections: create streamable_http connections
+	// when the tenant switch is on. Connection creation is default-off because it reaches an external URL and
+	// may carry a bearer token; it stays supervisor-only.
+	CategoryConnectionAdmin = "connection-admin"
+
 	// CategorySuper is a **transitional alias**: the only "super agent exclusive" category before the four-way split.
 	// No tool belongs to it any more; it exists only for legacy grant rows (builtin:super) -
 	// toolgrant expands it into the union of the four groups. It can go once the existing rows are cleaned up (see TODO).
@@ -255,6 +276,7 @@ var supervisorOnlyCategoryList = []string{
 	CategoryFlowAdmin,
 	CategoryFlowEndpoint,
 	CategoryFlowVersion,
+	CategoryConnectionAdmin,
 }
 
 // supervisorOnlyCategories is the set of "super agent only" categories - the **single criterion** of the permission boundary.
@@ -750,9 +772,12 @@ type Context struct {
 	// EndpointAdmin is endpoint administration for agents and flows (for create/delete/expose/retract_*_endpoint;
 	// may be nil). Same convention as Flows: the schema and the current user live inside the implementation.
 	EndpointAdmin EndpointsAdmin
-	Relations     AgentRelationsManager // agent call grant read/write (for allow/revoke_agent_call; may be nil)
-	Caller        AgentCaller           // calls other agents (for call_agent; nil = calling is unsupported)
-	Plugins       PluginRunner          // on-disk plugin runner (nil = use the process-level one; if neither exists, plugin tools are unavailable)
+	// ConnectionAdmin is MCP/RPC connection administration (list connections / tools, controlled HTTP creation).
+	// nil = the connection tools are unavailable.
+	ConnectionAdmin ConnectionAdmin
+	Relations       AgentRelationsManager // agent call grant read/write (for allow/revoke_agent_call; may be nil)
+	Caller          AgentCaller           // calls other agents (for call_agent; nil = calling is unsupported)
+	Plugins         PluginRunner          // on-disk plugin runner (nil = use the process-level one; if neither exists, plugin tools are unavailable)
 	// Externals runs external connection tools (mcp__<connection>__<tool> / rpc__<connection>__<tool>).
 	// nil = use the process-level one; if neither exists, external tools are unavailable (the name falls through to ErrToolNotFound).
 	Externals ExternalRunner

@@ -207,6 +207,14 @@ func SetupRoutes(r *gin.RouterGroup) {
 		admin.POST("/llm-usage/purge", handler.LLMUsagePurge)
 
 		admin.GET("/audit", handler.ListAudit)
+		admin.GET("/audit/settings", handler.GetAuditSettings)
+		admin.PUT("/audit/settings", handler.SetAuditSettings)
+		admin.GET("/audit/purge-permissions", handler.ListAuditPurgePermissions)
+		admin.PUT("/audit/purge-permissions/:schema", handler.SetAuditPurgePermission)
+		admin.PUT("/audit/tenants/:schema/retention", handler.SetAuditTenantRetention)
+		admin.POST("/audit/purge/preview", handler.PreviewAuditPurge)
+		admin.POST("/audit/purge", handler.PurgeAudit)
+		admin.GET("/audit/actors", handler.ListAuditActors)
 		admin.GET("/audit/:id", handler.GetAudit)
 
 		admin.GET("/users", handler.ListUsers)

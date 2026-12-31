@@ -151,7 +151,11 @@ const BUILTIN_GROUP_CATEGORIES = {
   agent: true, skill: true, 'skill-own': true,
   'agent-admin': true, 'agent-endpoint': true, 'agent-version': true, 'skill-admin': true, 'skill-version': true,
   'tool-grant': true, 'custom-tool': true, 'custom-tool-version': true, 'flow-admin': true, 'flow-version': true,
-  'flow-endpoint': true, super: true
+  'flow-endpoint': true, 'connection-read': true, 'connection-admin': true,
+  'flow-read': true, 'custom-tool-read': true, 'tool-grant-read': true,
+  'agent-endpoint-read': true, 'flow-endpoint-read': true, 'agent-version-read': true,
+  'skill-version-read': true, 'custom-tool-version-read': true, 'flow-version-read': true,
+  super: true
 }
 
 /**

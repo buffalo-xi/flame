@@ -2204,7 +2204,7 @@ type listFlowsTool struct{}
 func (t *listFlowsTool) Meta() ToolMeta {
 	return ToolMeta{
 		Name:        "list_flows",
-		Category:    CategoryFlowAdmin,
+		Category:    CategoryFlowRead,
 		Description: "List this tenant's workflows (id / name / description / status / exposed endpoints).",
 		Parameters:  map[string]any{"type": "object", "properties": map[string]any{}},
 	}
@@ -2241,7 +2241,7 @@ type readFlowTool struct{}
 func (t *readFlowTool) Meta() ToolMeta {
 	return ToolMeta{
 		Name:     "read_flow",
-		Category: CategoryFlowAdmin,
+		Category: CategoryFlowRead,
 		Description: "Read one workflow: name, description, status, exposed endpoints, the entry parameter declaration (arguments) and the full diagram (each node's type and config). " +
 			"Call it before changing a flow so you work from the current state instead of rewriting from memory.",
 		Parameters: map[string]any{
@@ -2284,7 +2284,7 @@ type validateFlowTool struct{}
 func (t *validateFlowTool) Meta() ToolMeta {
 	return ToolMeta{
 		Name:     "validate_flow",
-		Category: CategoryFlowAdmin,
+		Category: CategoryFlowRead,
 		Description: "Statically check a workflow and return findings: nothing runs, no request is sent, no model is called, no script is executed. " +
 			"Give either `flow` (a saved workflow) or `diagram` (a definition you assembled yourself). " +
 			"Each finding carries severity (error = it cannot run as written; warning = it runs but probably does not do what you meant), a node_id, the config path and a hint. " +
@@ -2571,7 +2571,7 @@ type readFlowRunTool struct{}
 func (t *readFlowRunTool) Meta() ToolMeta {
 	return ToolMeta{
 		Name:     "read_flow_run",
-		Category: CategoryFlowAdmin,
+		Category: CategoryFlowRead,
 		Description: "Read the full detail of one workflow run: overall status, the released version it executed (`flow_version`, " +
 			"absent when the run worked on the draft), inputs / flow variables, " +
 			"and each node's input / output / local variables, error code, error stack, logs, retry count and error-handling action. " +

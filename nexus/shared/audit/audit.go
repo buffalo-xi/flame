@@ -378,3 +378,37 @@ func Get(id, schema string) (*Row, error) {
 	}
 	return &r, nil
 }
+
+// ActorOption is a distinct actor seen in the audit log, for filter dropdowns.
+type ActorOption struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Kind   string `json:"kind"`
+	Schema string `json:"schema,omitempty"`
+}
+
+// Actors lists distinct actors recorded in the audit log (optionally restricted to one tenant schema).
+func Actors(schema string) ([]ActorOption, error) {
+	q := `SELECT actor_id::text, COALESCE(MAX(actor_name), ''), actor_kind, schema_name
+	        FROM ` + table() + ` WHERE actor_id IS NOT NULL`
+	var args []any
+	if schema != "" {
+		q += ` AND schema_name = $1`
+		args = append(args, schema)
+	}
+	q += ` GROUP BY actor_id, actor_kind, schema_name ORDER BY COALESCE(MAX(actor_name), '') ASC, actor_id ASC LIMIT 500`
+	rows, err := db.DB.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]ActorOption, 0)
+	for rows.Next() {
+		var a ActorOption
+		if err := rows.Scan(&a.ID, &a.Name, &a.Kind, &a.Schema); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}

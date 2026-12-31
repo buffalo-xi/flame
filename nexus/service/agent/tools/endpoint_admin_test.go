@@ -72,16 +72,26 @@ func withEndpointSwitches(t *testing.T, write, expose bool) {
 	t.Cleanup(func() { writeEndpointsAllowed, exposeEndpointsAllowed = prevWrite, prevExpose })
 }
 
-// The ten tools must land in the two supervisor-only categories; a new tool in a plain category would show up in the
-// grant catalog of ordinary agents.
-func TestEndpointToolsAreSupervisorOnly(t *testing.T) {
+// The list tools are ordinary read-only groups; the write tools stay supervisor-only.
+func TestEndpointToolsSplitReadAndWrite(t *testing.T) {
+	read := map[string]string{
+		"list_agent_endpoints": CategoryAgentEndpointRead,
+		"list_flow_endpoints":  CategoryFlowEndpointRead,
+	}
+	for name, category := range read {
+		tool, ok := Get(name)
+		if !ok {
+			t.Fatalf("%s is not registered", name)
+		}
+		if got := tool.Meta().Category; got != category || IsSupervisorOnlyTool(name) {
+			t.Errorf("%s category = %q, want ordinary read group %q", name, got, category)
+		}
+	}
 	want := map[string]string{
-		"list_agent_endpoints":   CategoryAgentEndpoint,
 		"create_agent_endpoint":  CategoryAgentEndpoint,
 		"delete_agent_endpoint":  CategoryAgentEndpoint,
 		"expose_agent_endpoint":  CategoryAgentEndpoint,
 		"retract_agent_endpoint": CategoryAgentEndpoint,
-		"list_flow_endpoints":    CategoryFlowEndpoint,
 		"create_flow_endpoint":   CategoryFlowEndpoint,
 		"delete_flow_endpoint":   CategoryFlowEndpoint,
 		"expose_flow_endpoint":   CategoryFlowEndpoint,

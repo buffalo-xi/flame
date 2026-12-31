@@ -154,7 +154,7 @@ docker compose -f deploy/poc/docker-compose.yml down        # 停掉两个容器
 docker compose -f deploy/poc/docker-compose.yml down -v     # 连卷一起删（数据全没）
 ```
 
-从旧镜像升级：`nexus/platform/sql` 下的平台脚本每次启动都会重跑，但租户的**表结构与定义域文件**（`agents/main/AGENT.md`、四个受保护技能）只在创建租户时写入一次，保留的卷等于让新代码跑在旧形状上——演示环境请用 `down -v` 重建卷，这才是诚实的升级路径。
+从旧镜像升级：`nexus/platform/sql` 下的平台脚本每次启动都会重跑，但租户的**表结构与定义域文件**（`agents/main/AGENT.md`、五个受保护技能）只在创建租户时写入一次，保留的卷等于让新代码跑在旧形状上——演示环境请用 `down -v` 重建卷，这才是诚实的升级路径。
 
 ## 排障
 
@@ -162,7 +162,7 @@ docker compose -f deploy/poc/docker-compose.yml down -v     # 连卷一起删（
 |---|---|
 | 页面能开，所有接口 503 | 硬依赖还没起全——`docker compose ... logs -f flame \| tail -50` 看 `readiness` |
 | 登录被拒 | 管理员种子没跑成功（看日志里的 bootstrap 输出），或密码不是 `12345678` |
-| 启动停在 `check the preinstalled assets of t0` | 租户丢了 `main` 或四个受保护技能之一（只有手工改库才会这样）；换个干净的卷重启，或把那一行补回去 |
+| 启动停在 `check the preinstalled assets of t0` | 租户丢了 `main` 或五个受保护技能之一（只有手工改库才会这样）；换个干净的卷重启，或把那一行补回去 |
 | 控制台正常，但每次回答都报模型错误 | 还没配供应商/模型（上面的第 2 步） |
 | 浏览器工具报「不可用」 | Chromium 起不来，最常见的原因是把 compose 里的 `shm_size` 删了 |
 | `flame-litellm` 一直重启 | 它先于 flame 初始化完就开始连库：`docker compose ... logs flame-litellm`，报 `pg_hba` 就是放行 compose 网段的那行 trust 缺失，报连接被拒就是 PG 还没起来 |

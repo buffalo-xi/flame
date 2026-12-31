@@ -3,15 +3,16 @@
 The platform runtime screen is **read-only**: it answers how much capacity the pools have left, what is running
 right now, and how many LLM tokens tenants have consumed.
 
-## Three tabs
+## Four tabs
 
-The screen has three tabs, and **only the visible one refreshes** (switching away stops the polling):
+The screen has four tabs, and **only the visible one refreshes** (switching away stops polling):
 
 | Tab | Content | Cost |
 |---|---|---|
 | Sandbox & browser (default) | pool health and capacity | two HTTP scrapes |
 | Running now | what each tenant runs and for how long | one Redis read per tenant |
 | LLM usage | LLM token/call usage per tenant in a chosen date range (default last 30 days; Today / 7 days / 30 days or custom), plus raw-record retention days, the per-tenant "Allow tenant cleanup" switch (on by default), and a manual cleanup dialog (all tenants or one, preview before delete). Every non-deleted tenant is listed, including tenants with zero usage in the range, so the switch can be set before the first call | one ledger query |
+| Audit log | management actions across the platform and every tenant (tenant filter, date range, action, result); click a row for the redacted before/after JSON | one audit query |
 
 The pools tab links to "See what is running" at the bottom — the two are two halves of one question: how busy the pool
 is, then who is taking it.

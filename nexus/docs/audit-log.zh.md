@@ -34,3 +34,26 @@
 - 查不到 id 时返回错误码 `audit.not_found`。
 
 审计日志只追加，不提供清理接口。
+
+## 清理与保留期
+
+审计日志的查看页只读，但提供受限的清理机制：
+
+- **平台管理员**：在平台控制台「运行 → 审计日志」的「保留期与清理权限」对话框中设置 `retention_days`
+  （0 = 永久保留；大于 0 时每小时后台任务删除超过该天数的记录），并按租户开关清理权限；「清理日志」可按
+  日期范围清理全部租户（含平台自身）或指定租户，确认前先预览条数。平台自身记录（`schema_name=''`）只能
+  由平台管理员清理。
+- **按租户保留天数**：每个租户可通过 `platform.audit_tenant_settings.retention_days` 覆盖全局保留期
+  （未设置/NULL = 跟随全局缺省；0 = 该租户永久保留；大于 0 为该租户天数）。自动清理与手动清理都按各租户生效
+  的保留期执行（清理全部租户时按 schema 分别截断）。
+- **永久保留（`retention_days = 0`）**：既不自动清理，也禁止手动清理；必须先把保留天数设为大于 0 才允许清理。
+- **保留期下限**：`retention_days > 0` 时，手动清理（平台或租户）不能删除晚于 `now - retention_days` 的记录；
+  跨截止点的范围会截断到截止点（预览返回 `effective_to`），完全落在保留期内的范围返回 `audit.purge_retention`。
+- **租户管理员**：默认**不允许**清理审计日志，需要平台管理员为该租户打开
+  `audit_purge_grants.purge_allowed`；开启后「运行 → 审计日志」才显示「清理日志」按钮，且只能清理本租户
+  的记录；未授权时接口返回 `audit.purge_forbidden`。
+- 每次手动清理都会写入一条 `audit.purge` 审计记录（操作人、范围、日期、删除条数）；自动保留期清理在
+  实际删除记录时写入 `audit.retention_purge`。被清理的记录本身不可恢复。
+
+存储：`platform.audit_settings`（单行 `id=1`）、`platform.audit_purge_grants` 与
+`platform.audit_tenant_settings`（均由 `001_platform.sql` 创建）。

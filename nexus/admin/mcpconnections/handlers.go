@@ -1,13 +1,11 @@
 package mcpconnections
 
 import (
-	"fmt"
-
 	"flame/nexus/service/mcp/client"
 	"flame/nexus/shared/auth"
+	sharedconn "flame/nexus/shared/connections"
 	"flame/nexus/shared/models"
 	mcprepo "flame/nexus/shared/repository/mcpconnections"
-	"flame/nexus/shared/svcpath"
 	"flame/tools/xhttp"
 
 	"github.com/gin-gonic/gin"
@@ -183,29 +181,12 @@ func SetMcpConnectionEnabled(c *gin.Context) {
 	xhttp.OkJSON(c, "Success", nil, "")
 }
 
-// validateMcpConnectionName checks the connection identifier (name): non-empty and ASCII letters and digits only
-func validateMcpConnectionName(name string) error {
-	if name == "" {
-		return fmt.Errorf("the connection identifier (name) cannot be empty")
-	}
-	for _, r := range name {
-		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9')) {
-			return fmt.Errorf("the connection identifier (name) accepts ASCII letters and digits only, with no spaces or special characters")
-		}
-	}
-	return nil
-}
+// validateMcpConnectionName checks the connection identifier (name) using the shared rule.
+func validateMcpConnectionName(name string) error { return sharedconn.ValidateName(name) }
 
-// rejectSelfLink stops an MCP connection from pointing at the tenant's own service endpoint
-// (/service/mcp/{schema}).
-// The test is whether the schema in the URL path equals the caller's tenant, regardless of
-// domain / IP; pointing at another tenant (a cross-tenant link) is allowed. An empty URL (stdio
-// transport) is skipped.
+// rejectSelfLink delegates to the shared self-link rule.
 func rejectSelfLink(schema, rawURL string) error {
-	if s := svcpath.SchemaFromURL(rawURL, "mcp"); s != "" && s == schema {
-		return fmt.Errorf("a connection cannot point at the tenant itself (%s)", s)
-	}
-	return nil
+	return sharedconn.RejectSelfLink(schema, "mcp", rawURL)
 }
 
 // DeleteMcpConnection deletes an MCP connection

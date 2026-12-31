@@ -37,12 +37,13 @@ func (f *fakeCustomToolAdmin) Delete(_ context.Context, name string, force bool)
 
 func (f *fakeCustomToolAdmin) ListAll(context.Context) ([]CustomToolSpec, error) { return f.list, nil }
 
-// All four meta tools must sit in CategoryCustomTool: the category is the only supervisor-only criterion, and leaving it off opens
-// them to every agent (the permission boundary of generative calls is decided by the category).
-func TestCustomToolMetaToolsAreSupervisorOnly(t *testing.T) {
-	for _, name := range []string{
-		"create_custom_tool", "update_custom_tool", "delete_custom_tool", "list_custom_tools",
-	} {
+// The write tools sit in CategoryCustomTool (supervisor-only); list_custom_tools is the ordinary read group.
+func TestCustomToolMetaToolsSplitReadAndWrite(t *testing.T) {
+	tool, ok := Get("list_custom_tools")
+	if !ok || tool.Meta().Category != CategoryCustomToolRead || IsSupervisorOnlyTool("list_custom_tools") {
+		t.Errorf("list_custom_tools must be in ordinary read group %q", CategoryCustomToolRead)
+	}
+	for _, name := range []string{"create_custom_tool", "update_custom_tool", "delete_custom_tool"} {
 		tool, ok := Get(name)
 		if !ok {
 			t.Fatalf("%s is not registered", name)

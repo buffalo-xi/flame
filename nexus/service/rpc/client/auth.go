@@ -13,6 +13,7 @@ import (
 //
 //	{"type":"none"}
 //	{"type":"bearer","token":"xxxx"}
+//	{"type":"api_key","headers":{"X-API-Key":"xxxx"}}
 //	{"type":"oauth","client_id":"...","client_secret":"..."}
 type AuthConfig struct {
 	Type         string            `json:"type"`          // none | bearer | oauth
@@ -56,7 +57,8 @@ func buildAuthorizationHeader(raw xsql.JSONB) (string, error) {
 	}
 
 	switch strings.ToLower(cfg.Type) {
-	case "none", "":
+	case "none", "", "api_key":
+		// api_key carries its credential in AuthConfig.Headers (customHeaders); no Authorization header is derived here.
 		return "", nil
 
 	case "bearer":

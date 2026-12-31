@@ -81,7 +81,7 @@ type listFlowVersionsTool struct{}
 func (t *listFlowVersionsTool) Meta() ToolMeta {
 	return ToolMeta{
 		Name:     "list_flow_versions",
-		Category: CategoryFlowVersion,
+		Category: CategoryFlowVersionRead,
 		Description: "List a workflow's versions, newest first: the number, whether it is the one **production runs** (`current`), the note, who released it and when. " +
 			"Read-only and always available (no tenant switch). " +
 			"`draft_changed` says whether the draft differs from the current version, i.e. whether release_flow_version would produce a new definition at all. " +
@@ -136,7 +136,7 @@ type readFlowVersionTool struct{}
 func (t *readFlowVersionTool) Meta() ToolMeta {
 	return ToolMeta{
 		Name:     "read_flow_version",
-		Category: CategoryFlowVersion,
+		Category: CategoryFlowVersionRead,
 		Description: "Read one existing version **whole**: the header (which version, whether production runs it, note, who released it and when) plus the definition as it was frozen - name, description, diagram, flow / env variables, entry arguments and limits. " +
 			"**Read-only: the draft is not touched.** That is what makes it the way to compare \"what production runs\" against \"what I am editing\". " +
 			"Use this when you only need to see an old version: apply_flow_version loads the same content but overwrites the draft. " +

@@ -131,7 +131,7 @@ type listSkillVersionsTool struct{}
 func (t *listSkillVersionsTool) Meta() ToolMeta {
 	return ToolMeta{
 		Name:     "list_skill_versions",
-		Category: CategorySkillVersion,
+		Category: CategorySkillVersionRead,
 		Description: "List a tenant-level skill's versions, newest first: the number, whether it is the one **production runs** (`current`), the note, who released it, when, how many files it froze. " +
 			"Read-only and always available (no tenant switch). " +
 			"`draft_changed` says whether the draft differs from the current version, i.e. whether release_skill_version would produce a new definition at all. " +
@@ -180,7 +180,7 @@ type readSkillVersionTool struct{}
 func (t *readSkillVersionTool) Meta() ToolMeta {
 	return ToolMeta{
 		Name:     "read_skill_version",
-		Category: CategorySkillVersion,
+		Category: CategorySkillVersionRead,
 		Description: "Read one existing version of a tenant-level skill **whole**: the header (which version, whether production runs it, note, who released it and when), the definition as it was frozen (name, description, metadata, the user-command declaration, the visibility declaration and the `tool_deps` it declares) and the file manifest. " +
 			"By default the content of `SKILL.md` comes back; pass `file` with a path from `files` (e.g. `references/style.md`) to read another one, capped at " + fmt.Sprint(MaxVersionFileBytes) + " bytes (`truncated: true` says it was cut). " +
 			"**Read-only: the draft is not touched.** That is what makes it the way to compare \"what production reads\" against \"what I am editing\". " +

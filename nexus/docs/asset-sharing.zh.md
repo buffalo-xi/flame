@@ -42,8 +42,8 @@ P0 规则：
 
 - 一次只上架**一个**单元。
 - agent 的租户级技能依赖**不内联**，安装时按名字匹配目标租户已有技能，缺失进 `warnings`。内联打包（bundle）留 P1。
-- **几乎任何实体都能上架 / 导出**：受保护名（`main` / `skill-authoring` / `agent-authoring` /
-  `custom-tool-authoring`）、超权智能体、废弃态一概不阻断，只以 `warnings` 提示。
+- **几乎任何实体都能上架 / 导出**：受保护名（`main` / `skill-authoring` / `agent-authoring` / `custom-tool-authoring` / `flow-authoring` /
+  `connection-authoring`）、超权智能体、废弃态一概不阻断，只以 `warnings` 提示。
   内容与身份分开处理 —— `agent_relations` 不随包走（跨租户无法重映射）；而
   `is_supervisor` / `tools_unrestricted` / `skill_discovery` 三个开关与默认回复语言 `default_language` **随包走**
   （见 §7、§12.1）：它们描述「这个智能体怎么跑」，装完按包生效并在 `warnings` 里点名，不静默降权。

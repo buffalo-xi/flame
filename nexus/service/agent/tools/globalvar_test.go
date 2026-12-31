@@ -10,19 +10,18 @@ import (
 	globalvarsrepo "flame/nexus/shared/repository/globalvars"
 )
 
-// The global variable list belongs to the management surface: the category must be flow-admin and the execution layer must only
-// let the super agent through.
-func TestListGlobalVarsToolIsSupervisorOnly(t *testing.T) {
+// The global variable list is a read tool in the ordinary flow-read group.
+func TestListGlobalVarsToolIsReadOnly(t *testing.T) {
 	tool, ok := Get("list_global_vars")
 	if !ok {
 		t.Fatal("list_global_vars is not registered")
 	}
 	m := tool.Meta()
-	if m.Category != CategoryFlowAdmin {
-		t.Errorf("category = %q, want %q", m.Category, CategoryFlowAdmin)
+	if m.Category != CategoryFlowRead {
+		t.Errorf("category = %q, want %q", m.Category, CategoryFlowRead)
 	}
-	if !IsSupervisorOnlyTool("list_global_vars") {
-		t.Error("list_global_vars should be classified as super-agent only")
+	if IsSupervisorOnlyTool("list_global_vars") {
+		t.Error("list_global_vars must be an ordinary grantable read tool")
 	}
 	if strings.TrimSpace(m.Description) == "" {
 		t.Error("the description must not be empty: the model relies on it to decide when to look things up")
@@ -32,39 +31,27 @@ func TestListGlobalVarsToolIsSupervisorOnly(t *testing.T) {
 	}
 }
 
-// A non-super agent must be refused by the execution layer even if it writes the tool name by hand.
-func TestListGlobalVarsRejectedForNonSupervisor(t *testing.T) {
-	_, err := ExecuteTool(context.Background(), &Context{
-		Schema: "t0", AgentName: "poet", IsSupervisor: false,
-	}, "list_global_vars", map[string]any{})
-	if err == nil {
-		t.Fatal("a non-super agent must not be able to run list_global_vars")
-	}
-	if !strings.Contains(err.Error(), "supervisor") {
-		t.Fatalf("the error should say it is a permission problem, got: %v", err)
-	}
-}
-
-// read_global_var is the point read of the same surface, so it carries the same category and the same permission.
-func TestReadGlobalVarToolIsSupervisorOnly(t *testing.T) {
+// read_global_var is an ordinary read tool, but a secret value (include_secret=true) stays supervisor-only.
+func TestReadGlobalVarToolIsReadOnlyAndSecretGuarded(t *testing.T) {
 	tool, ok := Get("read_global_var")
 	if !ok {
 		t.Fatal("read_global_var is not registered")
 	}
 	m := tool.Meta()
-	if m.Category != CategoryFlowAdmin {
-		t.Errorf("category = %q, want %q", m.Category, CategoryFlowAdmin)
+	if m.Category != CategoryFlowRead {
+		t.Errorf("category = %q, want %q", m.Category, CategoryFlowRead)
 	}
-	if !IsSupervisorOnlyTool("read_global_var") {
-		t.Error("read_global_var should be classified as super-agent only")
+	if IsSupervisorOnlyTool("read_global_var") {
+		t.Error("read_global_var must be an ordinary grantable read tool")
 	}
 	if strings.TrimSpace(m.Description) == "" {
 		t.Error("the description must not be empty: the model relies on it to decide when to read a value")
 	}
-	if _, err := ExecuteTool(context.Background(), &Context{
+	_, err := ExecuteTool(context.Background(), &Context{
 		Schema: "t0", AgentName: "poet", IsSupervisor: false,
-	}, "read_global_var", map[string]any{"name": "DB_HOST"}); err == nil || !strings.Contains(err.Error(), "supervisor") {
-		t.Fatalf("err = %v, want a supervisor permission error", err)
+	}, "read_global_var", map[string]any{"name": "CRM_TOKEN", "include_secret": true})
+	if err == nil || !strings.Contains(err.Error(), "supervisor") {
+		t.Fatalf("err = %v, want a supervisor error for include_secret", err)
 	}
 }
 

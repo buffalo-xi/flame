@@ -34,6 +34,9 @@ func TenantPolicyOf(name string) string {
 			return tenantpolicy.AgentsWriteVersions
 		}
 
+	case name == "create_mcp_connection" || name == "create_rpc_connection":
+		return tenantpolicy.AgentsManageConnections
+
 	case strings.HasSuffix(name, "_endpoint"):
 		// create / delete build the slot (unexposed until someone says otherwise); expose / retract decide whether an
 		// outside caller can reach the tenant. Retract shares the expose key so an agent can always undo its own exposure.

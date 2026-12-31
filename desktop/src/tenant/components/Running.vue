@@ -1,15 +1,31 @@
 <template>
   <div ref="pageRef" class="running">
-    <!-- Three tabs, three data sources, deliberately never one table:
+    <!-- One source per page, never one table:
          running      = the cross-instance ledger (Redis), alive only, polled while visible;
          history      = flow_run_records (workflow executions, written when a run ends);
          agentHistory = agent_run_records (agent answers, including stateless MCP / RPC calls with no session). -->
-    <el-tabs v-model="tab" class="running-tabs">
-      <el-tab-pane :label="$t('running.tabRunning')" name="running" />
-      <el-tab-pane :label="$t('running.tabHistory')" name="history" />
-      <el-tab-pane :label="$t('running.tabAgentHistory')" name="agentHistory" />
-      <el-tab-pane :label="$t('running.tabLlmUsage')" name="llmUsage" />
-    </el-tabs>
+    <div class="running-tabs">
+      <el-button :class="{ active: tab === 'running' }" @click="tab = 'running'">
+        <el-icon><VideoPlay /></el-icon>
+        <span>{{ $t('running.tabRunning') }}</span>
+      </el-button>
+      <el-button :class="{ active: tab === 'history' }" @click="tab = 'history'">
+        <el-icon><Clock /></el-icon>
+        <span>{{ $t('running.tabHistory') }}</span>
+      </el-button>
+      <el-button :class="{ active: tab === 'agentHistory' }" @click="tab = 'agentHistory'">
+        <el-icon><ChatDotRound /></el-icon>
+        <span>{{ $t('running.tabAgentHistory') }}</span>
+      </el-button>
+      <el-button :class="{ active: tab === 'llmUsage' }" @click="tab = 'llmUsage'">
+        <el-icon><DataLine /></el-icon>
+        <span>{{ $t('running.tabLlmUsage') }}</span>
+      </el-button>
+      <el-button :class="{ active: tab === 'audit' }" @click="tab = 'audit'">
+        <el-icon><Document /></el-icon>
+        <span>{{ $t('running.tabAudit') }}</span>
+      </el-button>
+    </div>
 
     <!-- 运行台账 = 租户里「正在跑什么」：agent 与 flow 都在这里。
          数据来自后端跨实例台账（Redis），不是各页的内存状态，所以刷新/换页面都还在。 -->
@@ -120,6 +136,9 @@
     <template v-if="llmUsageMounted">
       <LlmUsage v-show="tab === 'llmUsage'" ref="llmUsageRef" :panel-anchor="pageRef" class="running-history" />
     </template>
+    <template v-if="auditMounted">
+      <AuditLog v-show="tab === 'audit'" :active="tab === 'audit'" :panel-anchor="pageRef" class="running-history" />
+    </template>
 
     <HistoryDetailPanel :visible="traceVisible" :anchor="pageRef" :title="$t('running.trace.title')"
                         :width="560" @close="traceVisible = false">
@@ -132,11 +151,13 @@
 import { ref, computed, h, watch, onUnmounted, onActivated, onDeactivated } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox, ElButton, ElTag } from 'element-plus'
+import { VideoPlay, Clock, ChatDotRound, DataLine, Document } from '@element-plus/icons-vue'
 import adminApi from '../config/admin.js'
 import { api } from '../config/api.js'
 import RunHistory from './RunHistory.vue'
 import AgentHistory from './AgentHistory.vue'
 import LlmUsage from './LlmUsage.vue'
+import AuditLog from './AuditLog.vue'
 import HistoryDetailPanel from './HistoryDetailPanel.vue'
 import RunTrace from './RunTrace.vue'
 import HelpButton from '../../help/HelpButton.vue'
@@ -158,6 +179,7 @@ const agentHistoryMounted = ref(false)
 const agentHistoryRef = ref(null)
 const llmUsageMounted = ref(false)
 const llmUsageRef = ref(null)
+const auditMounted = ref(false)
 
 // Run-id lookup: open the unified call chain of any run (flow or agent) in a detail panel
 const traceLookup = ref('')
@@ -484,6 +506,10 @@ watch(tab, (v) => {
     else llmUsageMounted.value = true
     return
   }
+  if (v === 'audit') {
+    auditMounted.value = true
+    return
+  }
   if (historyMounted.value) {
     historyRef.value?.reload()
   } else {
@@ -529,18 +555,43 @@ onUnmounted(stopTimers)
   box-sizing: border-box;
 }
 
-/* 页签：el-tabs 头部自带 15px 下边距，清零后由 .running 的 gap: 12px 统一给间距 */
+/* 页签：与智能体页的「全部 / 正常 / 废弃」按钮组同一套样式（圆角按钮 + 图标 + 选中浅灰底）。 */
 .running-tabs {
   flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
 
-.running-tabs :deep(.el-tabs__header) {
-  margin: 0;
+.running-tabs :deep(.el-button + .el-button) {
+  margin-left: 0;
 }
 
-.running-tabs :deep(.el-tabs__nav-wrap::after) {
-  height: 1px;
-  background-color: #ebeef5;
+.running-tabs :deep(.el-button) {
+  border-radius: 10px;
+  padding: 6px 16px;
+  font-size: 14px;
+  background: none;
+  border: 2px solid white;
+  color: #666;
+  transition: all 0.3s ease;
+}
+
+.running-tabs :deep(.el-button:hover) {
+  background-color: #e6e6e6;
+  color: #333;
+  border: 2px solid white;
+}
+
+.running-tabs :deep(.el-button.active) {
+  background-color: #e0e0e0;
+  color: #333;
+  border: 2px solid white;
+}
+
+.running-tabs :deep(.el-button .el-icon) {
+  margin-right: 6px;
+  font-size: 16px;
 }
 
 /* 历史 tab 自己撑满剩余高度（内部是「筛选条 + 表格 + 加载更多」三段） */

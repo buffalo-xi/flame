@@ -149,7 +149,7 @@ type listAgentVersionsTool struct{}
 func (t *listAgentVersionsTool) Meta() ToolMeta {
 	return ToolMeta{
 		Name:     "list_agent_versions",
-		Category: CategoryAgentVersion,
+		Category: CategoryAgentVersionRead,
 		Description: "List an agent's versions, newest first: the number, whether it is the one **production runs** (`current`), the note, who released it, when, how many files and private skills it froze. " +
 			"Read-only and always available (no tenant switch). " +
 			"`draft_changed` says whether the draft differs from the current version, i.e. whether release_agent_version would produce a new definition at all. " +
@@ -197,7 +197,7 @@ type readAgentVersionTool struct{}
 func (t *readAgentVersionTool) Meta() ToolMeta {
 	return ToolMeta{
 		Name:     "read_agent_version",
-		Category: CategoryAgentVersion,
+		Category: CategoryAgentVersionRead,
 		Description: "Read one existing version **whole**: the header (which version, whether production runs it, note, who released it and when), the definition as it was frozen (name, description, the two switches, the default reply language and the private skills' metadata) and the file manifest it froze. " +
 			"By default the content of `AGENT.md` comes back; pass `file` with a path from `files` (e.g. `skills/verse/SKILL.md`) to read another one, capped at " + fmt.Sprint(MaxVersionFileBytes) + " bytes (`truncated: true` says it was cut). " +
 			"**Read-only: the draft is not touched.** That is what makes it the way to compare \"what production runs\" against \"what I am editing\". " +

@@ -3,16 +3,16 @@
     <div class="rt-nav">
       <span class="rt-title">{{ t('platform.runtime.title') }}</span>
       <div class="rt-tabs">
-        <button
+        <el-button
           v-for="tab in tabs"
           :key="tab.key"
-          type="button"
           class="rt-tab"
           :class="{ active: active === tab.key }"
           @click="active = tab.key"
         >
-          {{ tab.label }}
-        </button>
+          <el-icon><component :is="tab.icon" /></el-icon>
+          <span>{{ tab.label }}</span>
+        </el-button>
       </div>
       <span class="rt-spacer"></span>
       <HelpButton topic="page-platform-runtime" />
@@ -24,6 +24,7 @@
       <PoolsTab v-if="active === 'pools'" @go-runs="active = 'runs'" />
       <RunsTab v-else-if="active === 'runs'" />
       <LlmUsageTab v-else-if="active === 'llmUsage'" />
+      <AuditTab v-else-if="active === 'audit'" />
     </div>
   </div>
 </template>
@@ -31,10 +32,12 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { Monitor, VideoPlay, DataLine, Document } from '@element-plus/icons-vue'
 import HelpButton from '../../help/HelpButton.vue'
 import PoolsTab from './runtime/PoolsTab.vue'
 import RunsTab from './runtime/RunsTab.vue'
 import LlmUsageTab from './runtime/LlmUsageTab.vue'
+import AuditTab from './runtime/AuditTab.vue'
 
 const { t } = useI18n()
 
@@ -42,9 +45,10 @@ const { t } = useI18n()
 const active = ref('pools')
 
 const tabs = computed(() => [
-  { key: 'pools', label: t('platform.runtime.tabPools') },
-  { key: 'runs', label: t('platform.runtime.runsTitle') },
-  { key: 'llmUsage', label: t('platform.runtime.tabLlmUsage') }
+  { key: 'pools', label: t('platform.runtime.tabPools'), icon: Monitor },
+  { key: 'runs', label: t('platform.runtime.runsTitle'), icon: VideoPlay },
+  { key: 'llmUsage', label: t('platform.runtime.tabLlmUsage'), icon: DataLine },
+  { key: 'audit', label: t('platform.runtime.tabAudit'), icon: Document }
 ])
 </script>
 
@@ -61,7 +65,7 @@ const tabs = computed(() => [
   overflow: hidden;
 }
 
-/* Page header: the title and the two tabs stay put while a tab's cards scroll under them. */
+/* Page header: the title and the tabs stay put while a tab's cards scroll under them. */
 .rt-nav {
   flex-shrink: 0;
   display: flex;
@@ -84,25 +88,35 @@ const tabs = computed(() => [
   gap: 4px;
 }
 
-.rt-tab {
-  padding: 5px 12px;
-  font-size: 13px;
-  color: #606266;
+.rt-tabs :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+
+.rt-tabs :deep(.el-button) {
+  border-radius: 10px;
+  padding: 6px 16px;
+  font-size: 14px;
   background: none;
-  border: 0;
-  border-radius: 6px;
-  cursor: pointer;
+  border: 2px solid white;
+  color: #666;
+  transition: all 0.3s ease;
 }
 
-.rt-tab:hover {
-  color: #1890ff;
-  background: #f5f9ff;
+.rt-tabs :deep(.el-button:hover) {
+  background-color: #e6e6e6;
+  color: #333;
+  border: 2px solid white;
 }
 
-.rt-tab.active {
-  color: #1890ff;
-  background: #eef5ff;
-  font-weight: 500;
+.rt-tabs :deep(.el-button.active) {
+  background-color: #e0e0e0;
+  color: #333;
+  border: 2px solid white;
+}
+
+.rt-tabs :deep(.el-button .el-icon) {
+  margin-right: 6px;
+  font-size: 16px;
 }
 
 .rt-spacer {

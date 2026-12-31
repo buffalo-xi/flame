@@ -131,6 +131,49 @@ CREATE TABLE platform.audit_logs (
 
 
 --
+-- Name: audit_purge_grants; Type: TABLE; Schema: platform; Owner: -
+--
+
+-- Per-tenant permission to purge its own audit rows. Default is DENY (no row = not allowed; only a platform admin can grant).
+CREATE TABLE platform.audit_purge_grants (
+    tenant_id character varying(32) NOT NULL,
+    purge_allowed boolean DEFAULT false NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid
+);
+
+
+--
+-- Name: audit_settings; Type: TABLE; Schema: platform; Owner: -
+--
+
+-- Single row id=1: retention_days = 0 means keep forever; a positive value lets the hourly worker delete entries older than it.
+CREATE TABLE platform.audit_settings (
+    id smallint DEFAULT 1 NOT NULL,
+    retention_days integer DEFAULT 0 NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    CONSTRAINT audit_settings_id_check CHECK ((id = 1)),
+    CONSTRAINT audit_settings_retention_days_check CHECK ((retention_days >= 0))
+);
+
+
+--
+-- Name: audit_tenant_settings; Type: TABLE; Schema: platform; Owner: -
+--
+
+-- Per-tenant audit retention override: NULL / no row = follow platform.audit_settings.retention_days (the default);
+-- 0 = keep this tenant's audit rows forever; positive N = keep only N days for this tenant.
+CREATE TABLE platform.audit_tenant_settings (
+    tenant_id character varying(32) NOT NULL,
+    retention_days integer,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    CONSTRAINT audit_tenant_settings_retention_days_check CHECK (((retention_days IS NULL) OR (retention_days >= 0)))
+);
+
+
+--
 -- Name: capability_gates; Type: TABLE; Schema: platform; Owner: -
 --
 
@@ -542,6 +585,7 @@ CREATE TABLE platform.tenant_settings (
     agents_publish_versions boolean DEFAULT true NOT NULL,
     agents_write_endpoints boolean DEFAULT true NOT NULL,
     agents_expose_endpoints boolean DEFAULT true NOT NULL,
+    agents_manage_connections boolean DEFAULT true NOT NULL,
     updated_by uuid,
     updated_at timestamp with time zone DEFAULT now() NOT NULL
 );
@@ -587,6 +631,13 @@ COMMENT ON COLUMN platform.tenant_settings.agents_write_endpoints IS 'Agents may
 --
 
 COMMENT ON COLUMN platform.tenant_settings.agents_expose_endpoints IS 'Agents may expose / retract endpoints to callers outside the tenant';
+
+
+--
+-- Name: COLUMN tenant_settings.agents_manage_connections; Type: COMMENT; Schema: platform; Owner: -
+--
+
+COMMENT ON COLUMN platform.tenant_settings.agents_manage_connections IS 'Whether agents may create MCP/RPC connections (supervisor tools only, default on)';
 
 
 --
@@ -640,6 +691,30 @@ ALTER TABLE ONLY platform.agent_configs
 
 ALTER TABLE ONLY platform.audit_logs
     ADD CONSTRAINT audit_logs_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: audit_purge_grants audit_purge_grants_pkey; Type: CONSTRAINT; Schema: platform; Owner: -
+--
+
+ALTER TABLE ONLY platform.audit_purge_grants
+    ADD CONSTRAINT audit_purge_grants_pkey PRIMARY KEY (tenant_id);
+
+
+--
+-- Name: audit_settings audit_settings_pkey; Type: CONSTRAINT; Schema: platform; Owner: -
+--
+
+ALTER TABLE ONLY platform.audit_settings
+    ADD CONSTRAINT audit_settings_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: audit_tenant_settings audit_tenant_settings_pkey; Type: CONSTRAINT; Schema: platform; Owner: -
+--
+
+ALTER TABLE ONLY platform.audit_tenant_settings
+    ADD CONSTRAINT audit_tenant_settings_pkey PRIMARY KEY (tenant_id);
 
 
 --
@@ -870,6 +945,13 @@ CREATE INDEX audit_logs_action_time_idx ON platform.audit_logs USING btree (acti
 --
 
 CREATE INDEX audit_logs_actor_time_idx ON platform.audit_logs USING btree (actor_id, occurred_at DESC);
+
+
+--
+-- Name: audit_logs_occurred_idx; Type: INDEX; Schema: platform; Owner: -
+--
+
+CREATE INDEX audit_logs_occurred_idx ON platform.audit_logs USING btree (occurred_at);
 
 
 --

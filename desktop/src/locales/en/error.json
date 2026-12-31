@@ -36,7 +36,10 @@
       "overwrite_unsupported": "{kind} packages do not support overwrite import yet; a suggested name is provided instead"
     },
     "audit": {
-      "not_found": "Audit entry not found"
+      "not_found": "Audit entry not found",
+      "purge_forbidden": "The platform administrator has not allowed this tenant to purge audit logs",
+      "purge_retention": "The selected range is inside the retention window: only data older than {days} days can be purged",
+      "retention_forever": "Audit retention is set to keep forever; manual purge is disabled. Set a positive retention window first."
     },
     "tool": {
       "has_release": "v{version} is still live, so deleting it would make production calls lose this tool immediately. Unrelease it in the version panel first, then delete.",

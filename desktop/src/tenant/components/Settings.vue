@@ -110,13 +110,6 @@
             <div class="nav-card-count">{{ t('settings.nav.configCount') }}</div>
           </div>
         </div>
-        <div class="nav-card" :class="{ active: activeTab === 'audit' }" @click="activeTab = 'audit'">
-          <div class="nav-card-icon"><el-icon><Document /></el-icon></div>
-          <div class="nav-card-body">
-            <div class="nav-card-title">{{ t('settings.tabs.audit.title') }}</div>
-            <div class="nav-card-count">{{ t('settings.nav.auditCount') }}</div>
-          </div>
-        </div>
         <div class="nav-card" :class="{ active: activeTab === 'agentPermissions' }" @click="activeTab = 'agentPermissions'">
           <div class="nav-card-icon"><el-icon><Operation /></el-icon></div>
           <div class="nav-card-body">
@@ -189,8 +182,6 @@
         <!-- 智能体权限（platform.tenant_settings）：租户把哪些写动作交给超 Agent -->
         <AgentPermissionsTab v-show="activeTab === 'agentPermissions'" :active="activeTab === 'agentPermissions'" />
 
-        <!-- 管理审计：谁在什么时候改了什么（只读） -->
-        <AuditTab v-show="activeTab === 'audit'" :active="activeTab === 'audit'" />
       </div>
     </div>
   </div>
@@ -199,7 +190,7 @@
 <script setup>
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Cpu, Connection, Lock, Link, User, Tools, Search, Odometer, Key, Operation, Document } from '@element-plus/icons-vue'
+import { Cpu, Connection, Lock, Link, User, Tools, Search, Odometer, Key, Operation } from '@element-plus/icons-vue'
 import apiConfig, { api } from '../config/api.js'
 import { provideSidePanel } from './settings/useSidePanel.js'
 import LlmTab from './settings/tabs/LlmTab.vue'
@@ -211,7 +202,6 @@ import ServerAuthTab from './settings/tabs/ServerAuthTab.vue'
 import ConnectionTab from './settings/tabs/ConnectionTab.vue'
 import GlobalVarsTab from './settings/tabs/GlobalVarsTab.vue'
 import AgentPermissionsTab from './settings/tabs/AgentPermissionsTab.vue'
-import AuditTab from './settings/tabs/AuditTab.vue'
 import { useBindings } from './settings/useBindings.js'
 import { useUsers } from './settings/useUsers.js'
 import HelpButton from '../../help/HelpButton.vue'
@@ -236,7 +226,7 @@ watch(() => props.tab, (v) => {
 // 做成 computed：切语言时这两行要跟着变（原来的静态对象只会在启动时取一次语言）。
 const TAB_KEYS = [
   'llm', 'mcp', 'rpc', 'mcpserverconfig', 'rpcserverconfig', 'svcauthbindings',
-  'users', 'globalVars', 'tenantQuota', 'flowConfig', 'agentConfig', 'agentPermissions', 'audit'
+  'users', 'globalVars', 'tenantQuota', 'flowConfig', 'agentConfig', 'agentPermissions'
 ]
 const tabMeta = computed(() => Object.fromEntries(TAB_KEYS.map((k) => [k, {
   title: t(`settings.tabs.${k}.title`),
@@ -325,7 +315,7 @@ const userOverrideNames = computed(() => USER_OVERRIDE_KEYS.map((key) => ({
 // 名字与关键词都走语言包：英文界面下得能用英文词搜到，故整体做成 computed。
 const PAGE_KEYS = [
   'llm', 'mcp', 'rpc', 'mcpserverconfig',
-  'rpcserverconfig', 'svcauthbindings', 'users', 'tenantQuota', 'agentPermissions', 'audit'
+  'rpcserverconfig', 'svcauthbindings', 'users', 'tenantQuota', 'agentPermissions'
 ]
 const settingsPages = computed(() => PAGE_KEYS.map((tab) => ({
   tab,

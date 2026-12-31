@@ -24,7 +24,8 @@ nexus/platform/provision/template/
     ├── skills/skill-authoring/SKILL.md
     ├── skills/agent-authoring/SKILL.md
     ├── skills/custom-tool-authoring/SKILL.md
-    └── skills/flow-authoring/SKILL.md
+    ├── skills/flow-authoring/SKILL.md
+    └── skills/connection-authoring/SKILL.md
 ```
 
 Go 侧整体嵌入：
@@ -73,9 +74,9 @@ var templateAssets embed.FS
 | 来源 | 内容 |
 | --- | --- |
 | `nexus/sql/main_core_tool_grants.sql` | main 的 6 个 required 组：`builtin:file` / `exec` / `shell` / `agent` / `skill` / `agent-admin` |
-| `nexus/sql/supervisor_on_demand_groups.sql` | 超级智能体的 11 个 allow 组：`builtin:` `skill-own` / `skill-admin` / `skill-version` / `tool-grant` / `agent-version` / `agent-endpoint` / `custom-tool` / `custom-tool-version` / `flow-admin` / `flow-version` / `flow-endpoint`。幂等；**存量**租户拿到后续新增组只有这一条路径（模板 `seed.sql` 只物化新租户） |
-| 同上 | 技能工具依赖：`skill-authoring`→`skill-own`+`skill-admin`+`skill-version`；`agent-authoring`→`tool-grant`+`skill-admin`+`agent-version`+`agent-endpoint`；`custom-tool-authoring`→`custom-tool`+`custom-tool-version`；`flow-authoring`→`flow-admin`+`flow-version`+`flow-endpoint` |
-| 同上 | main 绑定这四份技能（起步套件，system prompt 会带上它们的说明） |
+| `nexus/sql/supervisor_on_demand_groups.sql` | 超级智能体的 22 个 allow 组：写组 `builtin:` `skill-own` / `skill-admin` / `skill-version` / `tool-grant` / `agent-version` / `agent-endpoint` / `custom-tool` / `custom-tool-version` / `flow-admin` / `flow-version` / `flow-endpoint` / `connection-admin`，以及只读组 `skill-version-read` / `tool-grant-read` / `agent-version-read` / `agent-endpoint-read` / `custom-tool-read` / `custom-tool-version-read` / `flow-read` / `flow-version-read` / `flow-endpoint-read` / `connection-read`。幂等；**存量**租户拿到后续新增组只有这一条路径（模板 `seed.sql` 只物化新租户） |
+| 同上 | 技能工具依赖：`skill-authoring`→`skill-own`+`skill-admin`+`skill-version-read`+`skill-version`；`agent-authoring`→`tool-grant-read`+`tool-grant`+`skill-admin`+`agent-version-read`+`agent-version`+`agent-endpoint-read`+`agent-endpoint`；`custom-tool-authoring`→`custom-tool-read`+`custom-tool`+`custom-tool-version-read`+`custom-tool-version`；`flow-authoring`→`flow-read`+`flow-admin`+`flow-version-read`+`flow-version`+`flow-endpoint-read`+`flow-endpoint`；`connection-authoring`→`connection-read`+`connection-admin` |
+| 同上 | main 绑定这五份技能（起步套件，system prompt 会带上它们的说明） |
 | 同上（`seed.sql`） | 一个大模型供应商 `DeepSeek`（协议 `openai`、`https://api.deepseek.com`、图标 `/static/llm/compatible.png`、**`api_key` 留空**、**`enabled = false`**：没有 key 本来就调不通，而启用态的供应商是只读的，种成启用会挡住第一次填 key）及其模型 `deepseek-flash`（`gateway_model` 同名，`context_window` 120000，`extra_params` 为 `{"thinking": {"type": "disabled"}}`，`is_default = false`，避免一个没有 key 的模型占住默认位） |
 
 固定 uuid（seed 里的授权行 / 绑定行靠它引用）：
@@ -87,6 +88,7 @@ var templateAssets embed.FS
 | skill `agent-authoring` | `a0000000-0000-4000-8000-000000000012` |
 | skill `custom-tool-authoring` | `a0000000-0000-4000-8000-000000000013` |
 | skill `flow-authoring` | `a0000000-0000-4000-8000-000000000014` |
+| skill `connection-authoring` | `a0000000-0000-4000-8000-000000000015` |
 | 供应商 `DeepSeek` | `a0000000-0000-4000-8000-000000000021` |
 | 模型 `deepseek-flash` | `a0000000-0000-4000-8000-000000000022`（引用上面的供应商） |
 
@@ -134,7 +136,7 @@ cd d:/proj/flame/nexus
 $dst = "platform/provision/template/files"
 New-Item -ItemType Directory -Force "$dst/agents","$dst/skills" | Out-Null
 Copy-Item -Recurse -Force "data/tenants/t0/agents/main" "$dst/agents/"
-foreach ($s in 'skill-authoring','agent-authoring','custom-tool-authoring','flow-authoring') {
+foreach ($s in 'skill-authoring','agent-authoring','custom-tool-authoring','flow-authoring','connection-authoring') {
   Copy-Item -Recurse -Force "data/tenants/t0/skills/$s" "$dst/skills/"
 }
 ```

@@ -32,14 +32,14 @@ database columns / state values and the mirror JSON, the frontend, the docs, and
 
 ## System definition-domain files and built-in tool copy must be English
 
-"System entities" = `main` (the preinstalled super agent) + the four preinstalled skills (`skill-authoring` /
-`agent-authoring` / `custom-tool-authoring` / `flow-authoring`); the single source of truth for that list is
+"System entities" = `main` (the preinstalled super agent) + the five preinstalled skills (`skill-authoring` /
+`agent-authoring` / `custom-tool-authoring` / `flow-authoring` / `connection-authoring`); the single source of truth for that list is
 `protectedAgents` / `protectedSkills` in `nexus/shared/models/protected.go` — **do not invent a second list**. These files are
 part of the product's system prompt, so whatever is written into them must be **English**, regardless of the user's or
 tenant's language:
 
 - coverage: `nexus/platform/provision/template/files/agents/main/AGENT.md`;
-  `nexus/platform/provision/template/files/skills/{skill-authoring,agent-authoring,custom-tool-authoring,flow-authoring}/**`
+  `nexus/platform/provision/template/files/skills/{skill-authoring,agent-authoring,custom-tool-authoring,flow-authoring,connection-authoring}/**`
   (`SKILL.md`, `references/`, `templates/`, and the comments and prose inside `scripts/`);
 - after changing them you must sync the same files under `nexus/data/tenants/t0/` (templates are only materialised when a new
   tenant is provisioned), verify each one with `Get-FileHash`, and compare the file sets on both sides (the template is

@@ -56,8 +56,9 @@ const loading = ref(false)
 // Keys map one-to-one onto platform.tenant_settings.settings; the backend applies its default when a key is absent
 const KEYS = [
   'agents_write_global_vars', 'agents_write_versions', 'agents_publish_versions',
-  'agents_write_endpoints', 'agents_expose_endpoints'
+  'agents_write_endpoints', 'agents_expose_endpoints', 'agents_manage_connections'
 ]
+// All six write switches default on.
 const switches = ref(KEYS.map((key) => ({ key, value: true, saving: false })))
 
 const load = async () => {

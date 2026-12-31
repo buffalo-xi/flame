@@ -45,3 +45,30 @@ fails the request.
 - A detail lookup for an unknown id returns `audit.not_found`.
 
 The audit log is append-only; no cleanup API is provided.
+
+## Purge and retention
+
+The audit log is append-only in the read views, but it can be cleaned up under explicit controls:
+
+- **Platform administrator**: in the platform console's Runtime → Audit log tab, the "Retention & permissions"
+  dialog sets `retention_days` (0 = keep forever; a positive value lets the hourly worker delete entries older
+  than that) and toggles each tenant's purge permission. The "Purge log" dialog deletes entries by date range for
+  all tenants (including platform rows) or one tenant, after a preview count. Platform audit rows
+  (`schema_name=''`) can only be purged by a platform administrator.
+- **Per-tenant retention**: each tenant may override the global retention with `platform.audit_tenant_settings.retention_days`
+  (unset/NULL = follow the global default; 0 = keep this tenant's entries forever; positive = days). Auto pruning and
+  manual purge both use the tenant's effective window (per-schema when purging all tenants).
+- **Keep forever (`retention_days = 0`)**: neither automatic pruning nor manual purge can delete entries; a positive
+  retention window must be configured before any purge is allowed.
+- **Retention floor**: when `retention_days > 0`, manual purge (platform or tenant) cannot delete entries newer than
+  `now - retention_days`; a range crossing the cutoff is clamped to it (preview returns `effective_to`), and a range
+  entirely inside the retention window returns `audit.purge_retention`.
+- **Tenant administrator**: audit purge is **off by default** and requires the platform administrator to grant
+  `audit_purge_grants.purge_allowed` for that tenant. When granted, Running → Audit log shows "Purge log" for
+  the tenant's own rows only; otherwise the API returns `audit.purge_forbidden`.
+- Every manual purge records an `audit.purge` entry (actor, scope, date range, deleted count); automatic
+  retention pruning records `audit.retention_purge` when it deletes rows. Purged rows themselves are gone and
+  cannot be recovered.
+
+Storage: `platform.audit_settings` (single row `id=1`), `platform.audit_purge_grants` and
+`platform.audit_tenant_settings` (all created by `001_platform.sql`).

@@ -380,8 +380,8 @@ type listCustomToolsTool struct{}
 func (t *listCustomToolsTool) Meta() ToolMeta {
 	return ToolMeta{
 		Name:     "list_custom_tools",
-		Category: CategoryCustomTool,
-		Description: "List every custom tool in this tenant (including locked / deprecated ones; supervisor only). " +
+		Category: CategoryCustomToolRead,
+		Description: "List every custom tool in this tenant (including locked / deprecated ones; read-only). " +
 			"The model only sees granted custom__* tools in its catalog and can never see ungranted or locked ones — this tool covers that blind spot.",
 		Parameters: map[string]any{
 			"type":       "object",

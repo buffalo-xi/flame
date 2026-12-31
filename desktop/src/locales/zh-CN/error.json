@@ -36,7 +36,10 @@
       "overwrite_unsupported": "{kind}暂不支持覆盖导入：同名时会给出建议名，改名后重试即可"
     },
     "audit": {
-      "not_found": "审计记录不存在"
+      "not_found": "审计记录不存在",
+      "purge_forbidden": "平台管理员尚未允许本租户清理审计日志",
+      "purge_retention": "所选范围位于保留期内：只能清理保留期（{days} 天）之前的记录",
+      "retention_forever": "审计保留期为 0（永久保留），禁止手动清理；请先设置大于 0 的保留天数"
     },
     "tool": {
       "has_release": "v{version} 仍在线上，删除会让正式调用立刻拿不到这个工具。请先在版本面板「取消发布」，再删除。",

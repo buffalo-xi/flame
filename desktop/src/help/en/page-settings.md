@@ -2,22 +2,14 @@
 
 The left side is the section navigation; the search box at the top jumps to a setting and highlights it.
 
-## The thirteen sections
+## The twelve sections
 
 LLM configuration, MCP connection (outbound), RPC connection (outbound), MCP authentication (inbound), RPC
 authentication (inbound), service credentials, user management, global variables, tenant quota, flow
-runtime parameters, agent runtime parameters, agent permissions, audit log.
+runtime parameters, agent runtime parameters, agent permissions.
 
 "Outbound" is us calling someone else's service; "inbound" is how others authenticate when calling us —
 two directions, not to be mixed up.
-
-## Audit log
-
-Read-only trail of management changes in this tenant: who, when, which action, target and result, with
-before/after JSON snapshots for high-risk actions (users, quotas, settings, endpoints, assets, LLM providers).
-Passwords, API keys, tokens and secrets are masked before they reach the table; generic mutations are still
-recorded by the request middleware, so an entry exists even when a handler has no explicit snapshot. Filter by
-date range, action prefix, actor id or result, and click a row to see the before/after detail.
 
 ## Global variables
 
@@ -38,8 +30,10 @@ Whether it may write them is controlled by "Allow writing global variables" on t
 
 ## Agent permissions
 
-Five switches decide which **write** operations the super agent may perform for you. All are on by
-default, and a change applies to the next tool call (the backend reads the switches per call, no caching):
+Six switches decide which **write** operations the super agent may perform for you. All six are **on by default**; **Allow
+managing MCP/RPC connections** lets the super agent create streamable_http connections that reach external services (a
+token is sent as Bearer by default, or in a custom header such as X-API-Key; stdio is never accepted) - turn it off to make connection creation read-only.
+A change applies to the next tool call (the backend reads the switches per call, no caching):
 
 - **Allow writing global variables**: create, change or delete through `update_global_var`. A write is
   tenant-wide and immediate — there is no release step to undo it, so one wrong value reaches every flow,
@@ -56,6 +50,12 @@ default, and a change applies to the next tool call (the backend reads the switc
   the most consequential switch on the page, because once exposed a service credential is enough for an outside
   caller to get in. Retracting keeps the record and its configuration, it just stops answering outside callers.
   Exposing needs a released version (the supervisor's own endpoints are exempt).
+
+- **Allow managing MCP/RPC connections** (on by default): create streamable_http MCP / RPC connections through
+  `create_mcp_connection` / `create_rpc_connection`. Stdio is never accepted; pass the credential as `token`, optionally
+  with `header_name` (empty = `Authorization: Bearer <token>`, e.g. `X-API-Key` = raw token in that header). Listing
+  connections and their tools (`list_connections` / `list_connection_tools`) is read-only and always available to the
+  super agent.
 
 The last two belong together: expose and retract share one switch for the same reason as the versioning pair —
 allowed to expose but not to retract would leave the agent unable to undo an exposure it caused.

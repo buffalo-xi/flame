@@ -245,10 +245,18 @@ func (f *fakeFlows) UpdateEnvVars(_ context.Context, id, name string, set json.R
 	return &FlowInfo{ID: id, Name: name}, nil
 }
 
-// The flow meta tools must all sit in CategoryFlowAdmin: the category is the only supervisor-only criterion, and an untagged tool
-// opens "create / delete a flow + expose an endpoint" - actions that change the external capability surface - to every agent.
-func TestFlowMetaToolsAreSupervisorOnly(t *testing.T) {
-	for _, name := range []string{"create_flow", "list_flows", "read_flow", "delete_flow", "run_flow", "read_flow_run",
+// The flow write tools stay supervisor-only; the read tools live in the ordinary flow-read group.
+func TestFlowMetaToolsSplitReadAndWrite(t *testing.T) {
+	for _, name := range []string{"list_flows", "read_flow", "read_flow_run", "validate_flow"} {
+		tool, ok := Get(name)
+		if !ok {
+			t.Fatalf("%s is not registered", name)
+		}
+		if got := tool.Meta().Category; got != CategoryFlowRead || IsSupervisorOnlyTool(name) {
+			t.Errorf("%s category = %q, want ordinary read group %q", name, got, CategoryFlowRead)
+		}
+	}
+	for _, name := range []string{"create_flow", "delete_flow", "run_flow",
 		"create_edge", "update_edge", "delete_edge",
 		"create_node", "insert_node", "update_node", "delete_node",
 		"update_flow_arguments", "update_flow_vars", "update_flow_env_vars"} {

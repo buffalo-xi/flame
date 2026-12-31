@@ -156,7 +156,7 @@ func (t *createAgentTool) Meta() ToolMeta {
 					"Editable later with update_agent(default_language=…)"},
 				"is_supervisor": map[string]any{"type": "boolean", "description": "Whether to create it directly as a supervisor (optional, default false). " +
 					"When true the starter kit is materialized as well: the core tool group (including builtin:agent-admin), unrestricted tools, discovery of unbound skills, " +
-					"and the agent-authoring / skill-authoring / custom-tool-authoring / flow-authoring skills bound"},
+					"and the agent-authoring / skill-authoring / custom-tool-authoring / flow-authoring / connection-authoring skills bound"},
 			},
 			"required": []any{"name", "agent_md"},
 		},
@@ -1220,13 +1220,13 @@ type searchToolsTool struct{}
 func (t *searchToolsTool) Meta() ToolMeta {
 	return ToolMeta{
 		Name:     "search_tools",
-		Category: CategoryToolGrant,
-		Description: "Search the **grantable** tool catalog (supervisor only): builtin tools / connections (MCP, RPC) / plugins / custom tools / local endpoints / tool groups. " +
+		Category: CategoryToolGrantRead,
+		Description: "Search the **grantable** tool catalog (read-only; ordinary grantable group): builtin tools / connections (MCP, RPC) / plugins / custom tools / local endpoints / tool groups. " +
 			"The returned refs can be pasted straight into grant_agent_tool (e.g. builtin:file for a whole group, mcp:fs for a whole connection, mcp:fs:read_file for a single tool). " +
 			"With query omitted it only lists the group overview (group ref + member count + first member refs + availability) and does not expand to individual tools; " +
 			"with a query it expands the matching tools (the keyword matches connection name / tool name / description / ref fragment, e.g. fs, read_file, mcp). " +
-			"Passing agent filters the catalog by that agent's identity (tools marked \"supervisor only\" never appear for a non-supervisor) " +
-			"and fills in the refs it has already been granted (granted) — look it up before granting, do not write refs from memory.",
+			"Supervisors may pass agent to filter the catalog by another agent's identity and see its current grants (tools marked \"supervisor only\" never appear for a non-supervisor); " +
+			"an ordinary caller always searches its own identity. Look refs up before granting, do not write refs from memory.",
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -1236,7 +1236,7 @@ func (t *searchToolsTool) Meta() ToolMeta {
 				},
 				"agent": map[string]any{
 					"type":        "string",
-					"description": "Optional. Target agent name: filter the catalog by its identity and fill in its current grant state. Omit to use the caller's own identity",
+					"description": "Optional (supervisor only). Target agent name: filter the catalog by its identity and fill in its current grant state. Omit to use the caller's own identity",
 				},
 			},
 		},
@@ -1250,6 +1250,9 @@ func (t *searchToolsTool) Execute(ctx context.Context, c *Context, args map[stri
 	// By default the caller's own identity and grant state are used
 	name, id := c.AgentName, c.AgentID
 	if want := argString(args, "agent"); want != "" && want != c.AgentName {
+		if !c.IsSupervisor {
+			return nil, errors.New("searching another agent's catalog and grant state is supervisor only; omit agent to search your own identity")
+		}
 		if c.Agents == nil {
 			return nil, errors.New("agent manager not available")
 		}

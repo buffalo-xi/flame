@@ -47,6 +47,7 @@ Common mappings (**examples, not exhaustive**; the runtime list and the skill de
 | Look up or change a tenant **global variable** (names / types, the value of one, or a write) | `flow-authoring` | `list_global_vars` / `read_global_var` / `update_global_var` |
 | **Release / roll back / take offline / load / delete a version** of a skill, an agent, a custom tool or a workflow (also "revert to the previous one", "take it off production") | the matching `skill-authoring` / `agent-authoring` / `custom-tool-authoring` / `flow-authoring` | that domain's six version tools, e.g. `list_skill_versions` / `release_skill_version` / `rollback_skill_version` / `unrelease_skill_version` / `apply_skill_version` / `delete_skill_version` |
 | **Expose / retract** an agent's or a workflow's endpoints, add / delete an endpoint slot, or just ask what is exposed ("let outside callers reach it" / "close it again" / "is it reachable from outside?") | `agent-authoring` / `flow-authoring` | `list_*_endpoints` / `create_*_endpoint` / `delete_*_endpoint` / `expose_*_endpoint` / `retract_*_endpoint` |
+| Inspect / create **MCP or RPC connections**, view their tools, or grant `mcp:<connection>` / `rpc:<connection>` refs | `connection-authoring` | `list_connections` / `list_connection_tools` / `create_mcp_connection` / `create_rpc_connection` |
 
 There is no separate "release" or "endpoint" skill: the version and endpoint tools arrive with the domain's authoring
 skill. So an operational request ("put it back on v2", "close the outside door") is **not** a reason to say the capability is
@@ -202,12 +203,12 @@ for a long-term binding, **grant only for this one call and revoke immediately a
 
 ### System entity files are always written in English
 
-`main` and the four built-in skills (`skill-authoring` / `agent-authoring` / `custom-tool-authoring` / `flow-authoring`) are
-the system prompt itself. Whenever you create or change their files — `AGENT.md`, `SKILL.md`, `references/`, `templates/`,
+`main` and the five built-in skills (`skill-authoring` / `agent-authoring` / `custom-tool-authoring` /
+`flow-authoring` / `connection-authoring`) are the system prompt itself. Whenever you create or change their files — `AGENT.md`, `SKILL.md`, `references/`, `templates/`,
 samples, comments in their scripts — the content you write must be **English**, no matter what language the user is speaking.
 This is the one exception to "follow the user's language": the **reply** still follows the user, the **file content** does not.
 
-- covered paths: `/agents/main/AGENT.md`; `/skills/{skill-authoring,agent-authoring,custom-tool-authoring,flow-authoring}/**`
+- covered paths: `/agents/main/AGENT.md`; `/skills/{skill-authoring,agent-authoring,custom-tool-authoring,flow-authoring,connection-authoring}/**`
   (including `references/`, `templates/`, `scripts/` and any nested subdirectory);
 - why: these files ship as the product's own system prompts and are maintained in one language. Mixing languages inside the
   system prompt makes behaviour differ by locale and makes review impossible;

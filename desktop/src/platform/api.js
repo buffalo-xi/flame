@@ -256,6 +256,16 @@ export const api = {
 
   // 管理审计（platform.audit_logs）
   listAudit: (params) => request(`/audit${qs(params)}`),
+  listAuditActors: (params) => request(`/audit/actors${qs(params)}`),
+  getAuditSettings: () => request('/audit/settings'),
+  setAuditSettings: (body) => request('/audit/settings', { method: 'PUT', body }),
+  listAuditPurgePermissions: () => request('/audit/purge-permissions'),
+  setAuditPurgePermission: (schema, body) =>
+    request(`/audit/purge-permissions/${seg(schema)}`, { method: 'PUT', body }),
+  setAuditTenantRetention: (schema, retentionDays) =>
+    request(`/audit/tenants/${seg(schema)}/retention`, { method: 'PUT', body: { retention_days: retentionDays } }),
+  auditPurgePreview: (body) => request('/audit/purge/preview', { method: 'POST', body }),
+  auditPurge: (body) => request('/audit/purge', { method: 'POST', body }),
   getAudit: (id) => request(`/audit/${seg(id)}`),
 
   // 平台用户管理（管理员）

@@ -275,6 +275,7 @@ func newAgentImpl(instance *models.Agent, schema string, arguments map[string]an
 		CustomToolVersions:   NewCustomToolVersionsManager(schema, userID),
 		GlobalVars:           NewGlobalVarsManager(schema, userID),
 		EndpointAdmin:        NewEndpointsAdmin(schema, userID),
+		ConnectionAdmin:      NewConnectionAdmin(schema, userID),
 		Relations:            NewAgentRelationsManager(schema, instance.ID, instance.Name, userID, instance.IsSupervisor),
 		Caller:               NewAgentCaller(schema, a.pushEvent, a.limits.MaxCallDepth),
 		Externals:            &externalToolRunner{},

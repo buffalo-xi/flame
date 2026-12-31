@@ -17,9 +17,9 @@
 --   只改 is_current 行、不动历史版本：历史快照是「当时发布的内容」，不该被篡改。
 --   当前版本就地改描述，等价于「发一版只改元数据的版本」，但不新增版本号。
 --
--- 范围（只动系统预置的 5 个实体）：
+-- 范围（只动系统预置的 6 个实体）：
 --   agents → name = 'main'（预置管理入口，受保护不可改名）
---   skills → name IN (四个受保护技能) AND agent_id IS NULL
+--   skills → name IN (五个受保护技能) AND agent_id IS NULL
 --            （限定租户级，避免误改某个 agent 私有空间里的同名技能）
 --   租户自建的 agent / skill（含 t0 的示例数据）一律不动。
 --
@@ -30,7 +30,7 @@ DECLARE
     s         text;
     main_desc text := 'Platform main agent: can create agents, skills and workflows';
     skill_names text[] := ARRAY[
-        'agent-authoring', 'skill-authoring', 'custom-tool-authoring', 'flow-authoring'
+        'agent-authoring', 'skill-authoring', 'custom-tool-authoring', 'flow-authoring', 'connection-authoring'
     ];
     -- 与 skill_names 一一对应。文本与 template/seed.sql 逐字相同（新老租户不能分叉），
     -- 内容取存量租户里更详细的那一版，而不是 seed 原来的短句。
@@ -39,7 +39,8 @@ DECLARE
         'Read before creating, updating or deleting an agent: naming rules, how to write AGENT.md, how tools and skills are configured, and create_agent / update_agent usage plus common pitfalls',
         'Read before creating, updating or deleting a skill: choosing the scope (shared vs private), how to write SKILL.md, naming rules, tool usage and common pitfalls',
         'Turning a fixed piece of business logic into a tenant-level script tool (custom__ prefix): deciding whether a tool is the right fit, argument and output schemas, the code protocol, and a verification checklist. Read before creating or updating a script tool',
-        'How to create and maintain workflows, and publish them as MCP / RPC endpoints'
+        'How to create and maintain workflows, and publish them as MCP / RPC endpoints',
+        'Read before inspecting MCP / RPC connections or their tools, connecting the tenant to an external MCP / RPC server, or granting mcp:<connection> / rpc:<connection> tool refs: connection tool boundaries, the tenant switch, secret global variable credentials and discovery failure handling'
     ];
 BEGIN
     FOR s IN
@@ -63,14 +64,14 @@ BEGIN
               USING 'main';
         END IF;
 
-        -- ③ 四个受保护技能的实体行（按名字批量更新，数组顺序一一对应）
+        -- ③ five protected skills' entity rows (batch update by name; arrays align by order)
         EXECUTE format(
             'UPDATE %I.skills SET description = d.dsc, updated_at = now()
                FROM unnest($1::text[], $2::text[]) AS d(nm, dsc)
               WHERE skills.name = d.nm AND skills.agent_id IS NULL', s)
           USING skill_names, skill_descs;
 
-        -- ④ 这四个技能的当前版本快照
+        -- ④ current version snapshots of the five skills
         IF to_regclass(format('%I.skill_versions', s)) IS NOT NULL THEN
             EXECUTE format(
                 'UPDATE %I.skill_versions v SET description = s.description
